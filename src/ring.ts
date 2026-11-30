@@ -65,6 +65,7 @@ export const RING: RingSite[] = [
   { name: 'board.saas', about: 'Board as a Service: five AI advisors and a chair debate your decision brief and write the minutes. First meeting free. API, CLI, MCP, TUI.', moshpit: true, keywords: ['board of advisors', 'advisory board', 'board meeting', 'business decision', 'ai advisors', 'cfo advice'] },
   { name: 'influencer.marketing.pit.world', about: 'autoinfluencer: your social media manager in your own voice. Native posts for every network, repurposing, value-adding replies, a posting calendar. Sign in with CoinPay; MCP, CLI and desktop too.', moshpit: false, keywords: ['social media manager', 'ai influencer', 'social media posts', 'content calendar', 'ghostwriter', 'linkedin posts', 'bluesky'] },
   { name: 'security.agent', keywords: ['ai agent security', 'ip reputation', 'malware hash', 'threatcrush', 'mcp security'], about: 'A security team for your AI agent. Sign in with ThreatCrush; check IPs, domains and files, read findings, and give your agent your own desktop.', moshpit: true },
+  { name: 'dbml.db', about: 'DBML for AI agents: validate, review and convert database schemas (DBML to SQL and back). Free API, MCP server and CLI.', moshpit: true, keywords: ['dbml', 'database schema', 'schema review', 'sql to dbml', 'dbml to sql', 'erd'] },
 ]
 
 let source: (() => ListingMember[]) | null = null
