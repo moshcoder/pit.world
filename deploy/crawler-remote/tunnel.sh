@@ -9,7 +9,7 @@
 #
 # Forwards after the host replace that default set. Since 2026-12-02 Redis and the crawler
 # live on vienna2 (install.sh --hub), so:
-#   dev2:   tunnel.sh vienna2  -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8818:127.0.0.1:8807
+#   dev2:   tunnel.sh vienna2  -R 127.0.0.1:5601:127.0.0.1:5601   (8818 is taken on dev2; nothing reads the hub's /stats from dev2)
 #   dev2:   tunnel.sh devchovy -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8817:127.0.0.1:8807
 #   vienna: tunnel.sh <vienna2> -L 127.0.0.1:6396:127.0.0.1:6396
 set -u
