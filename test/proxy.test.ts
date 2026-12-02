@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { decorate, isCrawlerFile, joinFooter, namesFromSitemap, proxiedName, proxyRequest, rewriteCookie, rewriteUrls, sweepCerts, Targets, unrewriteUrl, type Certs } from '../src/proxy.ts'
+import { decorate, isCrawlerFile, joinFooter, liveCerts, namesFromSitemap, proxiedName, proxyRequest, rewriteCookie, rewriteUrls, sweepCerts, Targets, unrewriteUrl, type Certs } from '../src/proxy.ts'
 
 describe('certificate sweep', () => {
   const sitemap = `<?xml version="1.0"?><urlset>
@@ -196,5 +196,68 @@ describe('robots.txt and sitemaps through the relay', () => {
     expect(rewriteUrls('Sitemap: https://chovy.hacker/sitemap.xml\n', 'chovy.hacker', 'chovy.hacker.w3bs.org')).toBe('Sitemap: https://chovy.hacker.w3bs.org/sitemap.xml\n')
     // A site that already prints its .pit.world URLs is left as it is.
     expect(rewriteUrls('<loc>https://built.indie.pit.world/</loc>', 'built.indie', 'built.indie.pit.world')).toBe('<loc>https://built.indie.pit.world/</loc>')
+  })
+})
+
+describe('liveCerts', () => {
+  function disk(opts: { served?: string[]; issued?: number; old?: number; command?: boolean } = {}) {
+    const root = mkdtempSync(join(tmpdir(), 'pit-certs-'))
+    const served = join(root, 'served')
+    const live = join(root, 'live')
+    mkdirSync(served)
+    mkdirSync(live)
+    for (const h of opts.served ?? []) writeFileSync(join(served, `${h}.crt`), 'x')
+    for (let i = 0; i < (opts.issued ?? 0); i++) mkdirSync(join(live, `n${i}.x.pit.world`))
+    for (let i = 0; i < (opts.old ?? 0); i++) {
+      const d = join(live, `old${i}.x.pit.world`)
+      mkdirSync(d)
+      const t = new Date(Date.now() - 10 * 86_400_000)
+      utimesSync(d, t, t)
+    }
+    const command = join(root, 'pit-proxy-cert')
+    if (opts.command !== false) {
+      writeFileSync(command, '#!/bin/sh\nexit 0\n')
+      chmodSync(command, 0o755)
+    }
+    return { served, dir: live, command }
+  }
+
+  it('answers has() from a snapshot read off the event loop', async () => {
+    const certs = liveCerts({ ...disk({ served: ['a.b.pit.world'] }) })
+    await certs.refresh!()
+    expect(certs.has('a.b.pit.world')).toBe(true)
+    expect(certs.has('c.d.pit.world')).toBe(false)
+  })
+
+  it('issues once per host per hour, under the weekly cap, counting only this week', async () => {
+    const certs = liveCerts({ ...disk({ issued: 1, old: 5 }), weeklyCap: 3 })
+    await certs.refresh!()
+    expect(certs.issue('a.b.pit.world')).toBe(true)
+    expect(certs.issue('a.b.pit.world')).toBe(false)
+    expect(certs.issue('c.d.pit.world')).toBe(true)
+    // 1 issued this week + 2 asked = the cap; the 5 older ones do not count.
+    expect(certs.issue('e.f.pit.world')).toBe(false)
+  })
+
+  it('asks for nothing without the issuing command, or when the live dir is unreadable', async () => {
+    const none = liveCerts({ ...disk({ command: false }) })
+    await none.refresh!()
+    expect(none.issue('a.b.pit.world')).toBe(false)
+    const blind = liveCerts({ ...disk(), dir: '/nonexistent/pit-live' })
+    await blind.refresh!()
+    expect(blind.issue('a.b.pit.world')).toBe(false)
+  })
+
+  it('a sweep refreshes the snapshot first, so a certificate made since is seen', async () => {
+    const d = disk()
+    const certs = liveCerts({ ...d })
+    await certs.refresh!()
+    writeFileSync(join(d.served, 'live.streaming.pit.world.crt'), 'x')
+    const r = await sweepCerts({
+      certs,
+      sitemap: async () => '<urlset><url><loc>https://pit.moshcode.sh/n/live.streaming</loc></url></urlset>',
+      reachable: async () => true,
+    })
+    expect(r.missing).toEqual([])
   })
 })
