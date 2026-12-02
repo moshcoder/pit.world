@@ -266,7 +266,7 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect(names).not.toContain('acme-plumbing.com')
     expect((await h.listings.get('acme-plumbing.com'))!.ring).toBe(false)
     expect(await (await h.request('/b/acme-plumbing.com/edit')).text()).not.toContain('Leave the ring')
-    expect(names.slice(0, 23)).toEqual([
+    expect(names.slice(0, 24)).toEqual([
       'pit.world',
       'seo.rank',
       'family.ancestry',
@@ -289,6 +289,7 @@ describe('the pit.world ring: claimed listings join it', () => {
       'influencer.marketing.pit.world',
       'security.agent',
       'dbml.db',
+      'dev.agents',
       'sk33p.pwa.pit.world',
     ])
     expect(ring.sites.at(-1)).toMatchObject({ name: 'acme.pit.world', listing: true, moshpit: false, feed: 'https://acme.pit.world/rss.xml' })
