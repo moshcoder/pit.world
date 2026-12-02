@@ -68,6 +68,7 @@ import { Rewards } from './rewards.js'
 import { mountRewards, rewardsOnSignIn, rewardsSections } from './rewards-routes.js'
 import { Boards, serviceRequest } from './services.js'
 import { createDailyStitcher, DAILY_STITCHER_HOST } from './daily-stitcher.js'
+import { createWebFetch, WEB_FETCH_HOST } from './web-fetch.js'
 import { Cache, normalizeQuery, search, SearchUnavailable, type Keys, type SearchResult } from './search.js'
 import { parseVertical, searchMedia, thumbAllowed, type MediaResult, type Vertical } from './verticals.js'
 import { AudioRegistry, embedHosts, FIXED_FRAME_HOSTS, proxyAudio, showEpisodes, showPage } from './players.js'
@@ -1897,6 +1898,8 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   // This is a pit.world-owned exact host, not a claimed Moshpit registry name.
   // Provision its dedicated multi-label certificate before HSTS browsers connect.
   if (import.meta.main && !certs.has(DAILY_STITCHER_HOST)) certs.issue(DAILY_STITCHER_HOST)
+  // web.fetch.pit.world is pit.world's own page reader, not a relayed name: same dedicated certificate.
+  if (import.meta.main && !certs.has(WEB_FETCH_HOST)) certs.issue(WEB_FETCH_HOST)
   // These are pit.world-owned hosts with explicit app routes, including the
   // one-label auctions.pit.world host that does not represent a Moshpit name.
   if (import.meta.main) for (const host of AUCTION_HOSTS) if (!certs.has(host)) certs.issue(host)
@@ -1922,6 +1925,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     ownerSub: env.STITCHER_OWNER_SUB ?? null,
     bridgeKey: env.PIT_BRIDGE_KEY ?? null,
   })
+  const webFetch = createWebFetch()
   const server = Bun.serve({
     port: options.port ?? Number(process.env.PORT ?? 8787),
     hostname: options.hostname ?? process.env.HOST ?? '127.0.0.1',
@@ -1942,6 +1946,16 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
         if (proto !== 'https' || host !== AUCTION_HOST) return Response.redirect(url, 301)
         // threatcrush-disable-next-line js-ssrf-outbound-request  not an outbound request: Hono's in-process dispatch of the incoming auction house request
         return app.fetch(request, { ip: forwarded || peer })
+      }
+      if (host === WEB_FETCH_HOST) {
+        if (proto !== 'https') {
+          const url = new URL(request.url)
+          url.protocol = 'https:'
+          url.host = WEB_FETCH_HOST
+          return Response.redirect(url, 301)
+        }
+        // threatcrush-disable-next-line js-ssrf-outbound-request  not an outbound request: Hono's in-process dispatch of the incoming reader request
+        return webFetch.fetch(request, { ip: forwarded || peer })
       }
       if (host === DAILY_STITCHER_HOST) {
         if (proto !== 'https') {
