@@ -68,7 +68,7 @@ import { Rewards } from './rewards.js'
 import { mountRewards, rewardsOnSignIn, rewardsSections } from './rewards-routes.js'
 import { Boards, serviceRequest } from './services.js'
 import { createDailyStitcher, DAILY_STITCHER_HOST } from './daily-stitcher.js'
-import { createWebFetch, WEB_FETCH_HOST } from './web-fetch.js'
+import { createWebFetch, gatewayScreenshotter, WEB_FETCH_HOST } from './web-fetch.js'
 import { Cache, normalizeQuery, search, SearchUnavailable, type Keys, type SearchResult } from './search.js'
 import { parseVertical, searchMedia, thumbAllowed, type MediaResult, type Vertical } from './verticals.js'
 import { AudioRegistry, embedHosts, FIXED_FRAME_HOSTS, proxyAudio, showEpisodes, showPage } from './players.js'
@@ -1925,7 +1925,11 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     ownerSub: env.STITCHER_OWNER_SUB ?? null,
     bridgeKey: env.PIT_BRIDGE_KEY ?? null,
   })
-  const webFetch = createWebFetch()
+  // Screenshots go to the c0mpute gateway pit.world already speaks to (`c0mpute speech serve`
+  // auctions crawl.screenshot to a worker's headless Chromium); C0MPUTE_SCREENSHOT_* overrides it.
+  const shotUrl = env.C0MPUTE_SCREENSHOT_URL ?? env.C0MPUTE_SPEECH_URL
+  const shotToken = env.C0MPUTE_SCREENSHOT_TOKEN ?? env.C0MPUTE_SPEECH_TOKEN
+  const webFetch = createWebFetch({ screenshot: shotUrl && shotToken ? gatewayScreenshotter(shotUrl, shotToken) : null })
   const server = Bun.serve({
     port: options.port ?? Number(process.env.PORT ?? 8787),
     hostname: options.hostname ?? process.env.HOST ?? '127.0.0.1',
