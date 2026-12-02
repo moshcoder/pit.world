@@ -21,7 +21,8 @@
  * nginx picks it by SNI. A name without one is issued on its first plain-http visit,
  * capped well under Let's Encrypt's 50 a week for pit.world.
  */
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { access, readdir, stat } from 'node:fs/promises'
 import { lookup } from 'node:dns/promises'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
@@ -98,32 +99,83 @@ export type Certs = {
   has(host: string): boolean
   /** Ask for one in the background; false when refused (cap reached, or asked recently). */
   issue(host: string): boolean
+  /** Re-read what is on disk without blocking the server (sweepCerts awaits it first). */
+  refresh?(): Promise<void>
 }
 
-/** Certificates under /etc/letsencrypt/live, issued by /usr/local/bin/pit-proxy-cert. */
-export function liveCerts(options: { dir?: string; served?: string; command?: string; weeklyCap?: number } = {}): Certs {
+/** What liveCerts knows about the disk, read in the background. */
+type CertSnapshot = { served: Set<string>; issuedThisWeek: number; canIssue: boolean; at: number }
+
+/**
+ * Certificates under /etc/letsencrypt/live, issued by /usr/local/bin/pit-proxy-cert.
+ *
+ * has() and issue() answer from a snapshot of the disk that refresh() rebuilds with
+ * async fs calls, never from a synchronous readdir/stat: this runs on the one thread
+ * that serves every *.pit.world request, and when the disk is congested (dev2,
+ * 2026-12-02) a few hundred sync stats per sweep froze it for minutes, filled the
+ * listen queue and made Caddy answer 502 for every name.
+ */
+export function liveCerts(options: { dir?: string; served?: string; command?: string; weeklyCap?: number; maxAgeMs?: number } = {}): Certs {
   const dir = options.dir ?? '/etc/letsencrypt/live'
+  const servedDir = options.served ?? '/etc/nginx/pit-proxy-certs'
   const command = options.command ?? '/usr/local/bin/pit-proxy-cert'
   const cap = options.weeklyCap ?? 30
+  const maxAge = options.maxAgeMs ?? 60_000
   const asked = new Map<string, number>()
-  const issuedThisWeek = () => {
+  let snap: CertSnapshot | null = null
+  let reading: Promise<void> | null = null
+
+  const read = async (): Promise<CertSnapshot> => {
+    const served = new Set<string>()
+    for (const f of await readdir(servedDir).catch(() => [] as string[])) if (f.endsWith('.crt')) served.add(f.slice(0, -4))
+    let issuedThisWeek = cap
     try {
       const weekAgo = Date.now() - 7 * 86_400_000
-      return readdirSync(dir).filter((d) => d.endsWith(PROXY_SUFFIX) && statSync(`${dir}/${d}`).mtimeMs > weekAgo).length
+      const names = (await readdir(dir)).filter((d) => d.endsWith(PROXY_SUFFIX))
+      const times = await Promise.all(names.map((d) => stat(`${dir}/${d}`).then((s) => s.mtimeMs, () => 0)))
+      issuedThisWeek = times.filter((t) => t > weekAgo).length
     } catch {
-      return cap
+      // Unreadable: count as at the cap, as before, so nothing is asked for blind.
     }
+    const canIssue = await access(command).then(() => true, () => false)
+    return { served, issuedThisWeek, canIssue, at: Date.now() }
   }
+  const refresh = (): Promise<void> => {
+    reading ??= read()
+      .then((s) => { snap = s })
+      .catch(() => {})
+      .finally(() => { reading = null })
+    return reading
+  }
+  // Kept fresh in the background; a stale snapshot only delays an answer by maxAge.
+  const stale = () => !snap || Date.now() - snap.at > maxAge
+  void refresh()
+
   return {
     // The copy nginx serves from (pit-proxy-cert makes it), not certbot's original.
-    has: (host) => existsSync(`${options.served ?? '/etc/nginx/pit-proxy-certs'}/${host}.crt`),
-    issue(host) {
-      if (Date.now() - (asked.get(host) ?? 0) < 3_600_000 || issuedThisWeek() + asked.size >= cap || !existsSync(command)) return false
-      asked.set(host, Date.now())
-      // The host was built from a validated Moshpit name, and spawn passes it as one argument, never through a shell.
-      spawn(command, [host], { stdio: 'ignore', detached: true }).unref()
-      return true
+    // Before the first snapshot (startup only) one sync check is the honest answer.
+    has(host) {
+      if (stale()) void refresh()
+      return snap ? snap.served.has(host) : existsSync(`${servedDir}/${host}.crt`)
     },
+    issue(host) {
+      if (stale()) void refresh()
+      // Asked before the first snapshot (startup): ask again once it is in.
+      if (!snap) {
+        void refresh().then(() => { if (snap) tryIssue(snap, host) })
+        return false
+      }
+      return tryIssue(snap, host)
+    },
+    refresh,
+  }
+
+  function tryIssue(s: CertSnapshot, host: string): boolean {
+    if (Date.now() - (asked.get(host) ?? 0) < 3_600_000 || s.issuedThisWeek + asked.size >= cap || !s.canIssue) return false
+    asked.set(host, Date.now())
+    // The host was built from a validated Moshpit name, and spawn passes it as one argument, never through a shell.
+    spawn(command, [host], { stdio: 'ignore', detached: true }).unref()
+    return true
   }
 }
 
@@ -228,6 +280,7 @@ export type SweepDeps = {
  */
 export async function sweepCerts(deps: SweepDeps): Promise<{ names: number; missing: string[]; asked: string[] }> {
   const names = namesFromSitemap(await deps.sitemap())
+  await deps.certs.refresh?.()
   const missing: string[] = []
   const asked: string[] = []
   for (const name of names) {
