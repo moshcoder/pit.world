@@ -1,16 +1,28 @@
 /**
- * /build by invoice: the same $49 + $2 a month, billed through pay.agent.
+ * /build by invoice, billed through pay.agent. Two plans:
+ *
+ *   monthly  $9 now (the build and the first 30 days), then $2 a month from
+ *            day 31 (a second invoice CoinPay repeats monthly).
+ *   yearly   $20 now: the build free and the first year online, then $20 a
+ *            year (one invoice CoinPay repeats yearly). Most popular, and 35%
+ *            under the monthly plan's first year ($9 + 11 x $2 = $31).
  *
  * pay.agent sends real CoinPay invoices as profullstack (its API key lives in
- * the pit.world vault): one for $49 (the build and the first 30 days) and one
- * for $2 that CoinPay repeats monthly from day 31. We keep nothing; the order
- * goes to the builder by email and the buyer goes to their $49 invoice.
+ * the pit.world vault). We keep nothing; the order goes to the builder by
+ * email and the buyer goes to the invoice due now.
  */
 import { scoreSubmission, substance } from '@profullstack/form-guard'
 import type { Mailer } from './newsletter.js'
 
-export const BUILD_USD = 49
+export const BUILD_USD = 9
 export const HOSTING_USD = 2
+export const YEARLY_USD = 20
+
+export type BuildPlan = 'monthly' | 'yearly'
+/** The monthly plan's first year: the build month plus 11 more months. */
+export const MONTHLY_FIRST_YEAR_USD = BUILD_USD + 11 * HOSTING_USD
+/** How much less the yearly plan costs than the monthly plan's first year, in whole percent. */
+export const YEARLY_SAVE_PCT = Math.round((1 - YEARLY_USD / MONTHLY_FIRST_YEAR_USD) * 100)
 
 export type BuildInvoicing = {
   /** https://pay.agent.pit.world, or a local instance. */
@@ -29,7 +41,7 @@ export type BuildInvoicing = {
   guard?: { secret?: string; minAgeMs?: number }
 }
 
-export type BuildOrder = { email: string; name: string; idea: string }
+export type BuildOrder = { email: string; name: string; idea: string; plan: BuildPlan }
 
 export class OrderError extends Error {}
 
@@ -44,7 +56,9 @@ export function readOrder(form: Record<string, unknown>): BuildOrder {
   const idea = str('idea', 2000)
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new OrderError('Which email should the invoice go to?')
   if (idea.length < 10) throw new OrderError('Tell us what the app should do, in a sentence or two.')
-  return { email, name: str('name', 80), idea }
+  // A page cached from before the plans existed posts no plan: that was the monthly offer.
+  const plan: BuildPlan = str('plan', 10) === 'yearly' ? 'yearly' : 'monthly'
+  return { email, name: str('name', 80), idea, plan }
 }
 
 /** Selling to us, not buying: no idea that mentions these is an app. */
@@ -59,7 +73,7 @@ const CANNED = [/interested in (scheduling|booking) a (brief|quick|short) (consu
  * pleasantries are taken out (form-guard's substance()), so a real buyer who
  * opens with the same line and then describes an app still gets an invoice.
  */
-export function looksLikeSpam(order: BuildOrder): boolean {
+export function looksLikeSpam(order: Pick<BuildOrder, 'idea'>): boolean {
   if (SELLING.test(order.idea)) return true
   const canned = scoreSubmission({ message: order.idea }).signals.includes('contentless_request') || CANNED.some((re) => re.test(order.idea))
   if (!canned) return false
@@ -70,7 +84,7 @@ export function looksLikeSpam(order: BuildOrder): boolean {
   return rest.length < 20
 }
 
-export async function orderByInvoice(cfg: BuildInvoicing, order: BuildOrder, now = new Date()): Promise<{ build: Invoice; hosting: Invoice }> {
+export async function orderByInvoice(cfg: BuildInvoicing, order: BuildOrder, now = new Date()): Promise<{ build: Invoice; hosting: Invoice | null }> {
   const doFetch = cfg.fetch ?? fetch
   const base = cfg.payAgentUrl.replace(/\/+$/, '')
   const send = async (body: Record<string, unknown>): Promise<Invoice> => {
@@ -85,16 +99,34 @@ export async function orderByInvoice(cfg: BuildInvoicing, order: BuildOrder, now
     return { id: data.id, number: data.number ?? '', url: data.url, ...(data.warning ? { warning: data.warning } : {}) }
   }
   const summary = order.idea.split('\n')[0]!.slice(0, 120)
-  const build = await send({ amount_usd: BUILD_USD, description: `App build, including the first 30 days online: ${summary}`, due_date: day(now) })
-  const hosting = await send({
-    amount_usd: HOSTING_USD,
-    description: `Hosting, $${HOSTING_USD} a month after the first 30 days: ${summary}`,
-    due_date: day(new Date(now.getTime() + 30 * 86_400_000)),
-    recurrence: 'monthly',
-  })
+  let build: Invoice
+  let hosting: Invoice | null = null
+  let lines: string
+  let dueNow: number
+  if (order.plan === 'yearly') {
+    // One invoice: the build is free with a year paid up front; CoinPay sends the next one a year on.
+    build = await send({
+      amount_usd: YEARLY_USD,
+      description: `App build (free with the year) and the first year online, then $${YEARLY_USD} a year: ${summary}`,
+      due_date: day(now),
+      recurrence: 'yearly',
+    })
+    lines = `Plan: yearly, $${YEARLY_USD} a year, build free.\n$${YEARLY_USD} now, repeats yearly: ${build.url} (${build.number})`
+    dueNow = YEARLY_USD
+  } else {
+    build = await send({ amount_usd: BUILD_USD, description: `App build, including the first 30 days online: ${summary}`, due_date: day(now) })
+    hosting = await send({
+      amount_usd: HOSTING_USD,
+      description: `Hosting, $${HOSTING_USD} a month after the first 30 days: ${summary}`,
+      due_date: day(new Date(now.getTime() + 30 * 86_400_000)),
+      recurrence: 'monthly',
+    })
+    lines = `Plan: monthly, $${BUILD_USD} then $${HOSTING_USD}/mo.\n$${BUILD_USD} build: ${build.url} (${build.number})\n$${HOSTING_USD}/mo hosting from day 31: ${hosting.url} (${hosting.number})`
+    dueNow = BUILD_USD
+  }
   if (cfg.mailer && cfg.notifyTo) {
-    const text = `New pit.world build, by invoice.\n\nFrom: ${order.name || '(no name)'} <${order.email}>\n\nIdea:\n${order.idea}\n\n$${BUILD_USD} build: ${build.url} (${build.number})\n$${HOSTING_USD}/mo hosting from day 31: ${hosting.url} (${hosting.number})\n\nStart the build on chovy.com once the $${BUILD_USD} is paid.`
-    await cfg.mailer({ to: cfg.notifyTo, subject: `pit.world build: ${summary.slice(0, 60)}`, text, html: `<pre>${text.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]!)}</pre>`, replyTo: order.email }).catch((e) => console.error('build order email:', e instanceof Error ? e.message : e))
+    const text = `New pit.world build, by invoice.\n\nFrom: ${order.name || '(no name)'} <${order.email}>\n\nIdea:\n${order.idea}\n\n${lines}\n\nStart the build on chovy.com once the $${dueNow} is paid.`
+    await cfg.mailer({ to: cfg.notifyTo, subject: `pit.world build (${order.plan}): ${summary.slice(0, 60)}`, text, html: `<pre>${text.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]!)}</pre>`, replyTo: order.email }).catch((e) => console.error('build order email:', e instanceof Error ? e.message : e))
   }
   return { build, hosting }
 }

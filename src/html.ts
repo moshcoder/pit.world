@@ -10,6 +10,7 @@ import type { CrawlStatus } from './crawl-status.js'
 import { KIND_LABELS, type SubmitKind, SUBMIT_MAX } from './submit-kinds.js'
 import { LINKS, MOSHPIT_ROOT_SHA256, type NetworkStats, type Resolution } from './moshpit.js'
 import type { Promo } from './promoted.js'
+import { BUILD_USD, HOSTING_USD, MONTHLY_FIRST_YEAR_USD, YEARLY_SAVE_PCT, YEARLY_USD } from './build-invoice.js'
 import { ringFooter, ringFooterCssUrl, ringFooterOptions, setRingFooterOptions } from './ring-footer.js'
 import { proxyUrl, ringBar, ringSites, RSS_RING, siteHref, type RingSite } from './ring.js'
 import { LABELS, type Provider, type SearchResult } from './search.js'
@@ -258,7 +259,7 @@ export function homePage(stats: NetworkStats | null, options: { newsletter?: boo
     </ul>
     <p class="default"><a href="/about#default">Make pit.world your default search →</a></p>
     <p class="default"><a href="/connect">Connect to the Moshpit network →</a></p>
-    <p class="default"><a href="/build">Build an app: $49, then $2 a month →</a></p>
+    <p class="default"><a href="/build">Build an app: $${BUILD_USD} + $${HOSTING_USD}/mo, or $${YEARLY_USD} a year with the build free →</a></p>
   </header>
   ${businessDirectoryHome(options.businesses ?? [], options.votes)}
   ${networkPanel(stats)}
@@ -1305,15 +1306,41 @@ function buildInvoiceForm(o: BuildPageOptions, opts: { hiddenIdea?: string; butt
   <input id="inv-email" name="email" type="email" required maxlength="254" autocomplete="email" value="${esc(v.email ?? '')}">
   <label for="inv-name">Your name <span class="small">(optional)</span></label>
   <input id="inv-name" name="name" maxlength="80" autocomplete="name" value="${esc(v.name ?? '')}">
+  ${planPicker(v.plan === 'monthly' ? 'monthly' : 'yearly')}
   ${o.guard ?? '<input class="hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">'}
   <button class="btn" type="submit">${opts.button ?? 'Send me the invoice →'}</button>
   <p class="small">Your idea and email go to pay.agent (for the invoices) and to the builder. Nothing is kept on pit.world.</p>
 </form>`
 }
 
-const BUILD_PRICES = `<div class="prices">
-  <div><b>$49</b><span>to build it, including the first 30 days</span><p>One small app: pages, a database, sign-in and payments where it needs them, on your own subdomain, online for its first month.</p></div>
-  <div><b>$2</b><span>a month after that, to keep it online</span><p>Hosting for that one app. Stop paying and it is paused, not deleted; pay again and it is back.</p></div>
+const POPULAR_BADGES = `<span class="plan-badges"><span class="badge badge-popular">Most popular</span><span class="badge badge-save">Save ${YEARLY_SAVE_PCT}%</span></span>`
+
+/** The plan choice inside the invoice form: yearly first and picked by default. */
+function planPicker(picked: 'monthly' | 'yearly'): string {
+  const on = (p: string) => (p === picked ? ' checked' : '')
+  return `<fieldset class="plan-pick">
+  <legend>Plan</legend>
+  <label class="plan-option plan-best"><input type="radio" name="plan" value="yearly"${on('yearly')}>
+    <span><b>Yearly: $${YEARLY_USD} now</b>${POPULAR_BADGES}<br><span class="small">The build is free, and the first year online. Then $${YEARLY_USD} a year.</span></span></label>
+  <label class="plan-option"><input type="radio" name="plan" value="monthly"${on('monthly')}>
+    <span><b>Monthly: $${BUILD_USD} now</b><br><span class="small">The build and the first 30 days. Then $${HOSTING_USD} a month from day 31.</span></span></label>
+</fieldset>`
+}
+
+const BUILD_PRICES = `<div class="plans">
+  <div class="plan">
+    <p class="plan-name">Monthly</p>
+    <p class="plan-price"><b>$${BUILD_USD}</b><span>to build it, with the first 30 days online</span></p>
+    <p class="plan-then">then <b>$${HOSTING_USD} a month</b> to keep it online</p>
+    <p>One small app: pages, a database, sign-in and payments where it needs them, on your own subdomain. Stop paying and it is paused, not deleted.</p>
+  </div>
+  <div class="plan plan-best">
+    ${POPULAR_BADGES}
+    <p class="plan-name">Yearly, paid up front</p>
+    <p class="plan-price"><b>$${YEARLY_USD}</b><span>a year</span></p>
+    <p class="plan-then"><b>The build is free</b>, plus a full year online. <s>$${MONTHLY_FIRST_YEAR_USD}</s> on the monthly plan.</p>
+    <p>The same app and hosting, one payment a year. Then $${YEARLY_USD} a year; stop and it is paused, not deleted.</p>
+  </div>
 </div>`
 
 const BUILD_DETAILS = `<h2>What you get</h2>
@@ -1324,7 +1351,7 @@ const BUILD_DETAILS = `<h2>What you get</h2>
 <li><b>An open stack.</b> MIT-licensed packages pulled out of 170 products that run on them, with a CLI, a terminal app and an MCP server where it makes sense.</li>
 </ul>
 
-<h2 id="specs">What the $2 a month runs on</h2>
+<h2 id="specs">What the hosting runs on</h2>
 <table class="methods"><tbody>
 <tr><th scope="row">Your app</th><td>One app, running as its own always-on Node.js process (current Node, v22 or newer), restarted automatically if it crashes.</td></tr>
 <tr><th scope="row">Memory</th><td>Up to 1 GB of RAM for your app. It is slowed down above 768 MB and restarted if it goes past 1 GB, so a leak in one app cannot take down the others.</td></tr>
@@ -1346,15 +1373,18 @@ const BUILD_DETAILS = `<h2>What you get</h2>
 <p>No. Describe what you want the way you would to a friend. The agents ask when something is unclear.</p>
 <h3>What does "small app" mean?</h3>
 <p>One focused product: a booking page, a shop for a few items, a directory, a tool for your team. Bigger builds are possible on chovy.com and priced there.</p>
-<h3>What does the $49 cover?</h3>
-<p>The build, and the first 30 days online. The $2 a month starts on day 31.</p>
-<h3>What happens if I stop paying the $2?</h3>
-<p>The app is paused, not deleted. Pay again and it comes back as it was.</p>
+<h3>What does the $${BUILD_USD} cover?</h3>
+<p>The build, and the first 30 days online. The $${HOSTING_USD} a month starts on day 31.</p>
+<h3>Why is the build free on the yearly plan?</h3>
+<p>Pay $${YEARLY_USD} for a year of hosting up front and we build the app for nothing. That is $${MONTHLY_FIRST_YEAR_USD - YEARLY_USD} less than the monthly plan's first year ($${BUILD_USD} plus 11 months at $${HOSTING_USD}). After the first year it is $${YEARLY_USD} a year.</p>
+<h3>What happens if I stop paying?</h3>
+<p>On either plan the app is paused, not deleted. Pay again and it comes back as it was.</p>
 <h3>Who builds it?</h3>
 <p><a href="https://chovy.com">Chovy</a>, an AI product team by Profullstack, Inc., the people behind pit.world.</p>`
 
-const BUILD_TITLE = 'We build it. We host it. $49, then $2 a month · pit.world'
-const BUILD_DESCRIPTION = 'Describe the app in plain words. An AI product team plans it, builds it on the open source Profullstack stack and shows you it working. $49 to build, including the first 30 days, then $2 a month to keep it online. Paid in crypto through CoinPay.'
+const BUILD_TITLE = `We build it. We host it. $${BUILD_USD} + $${HOSTING_USD}/mo, or $${YEARLY_USD} a year · pit.world`
+const BUILD_DESCRIPTION = `Describe the app in plain words. An AI product team plans it, builds it on the open source Profullstack stack and shows you it working. $${BUILD_USD} to build, including the first 30 days, then $${HOSTING_USD} a month. Or pay $${YEARLY_USD} for a year up front and the build is free. Paid in crypto through CoinPay.`
+const BUILD_PRICE_LINE = `$${BUILD_USD} to build, including the first 30 days, then $${HOSTING_USD} a month to keep it online. Or pay $${YEARLY_USD} for a year up front and the build is free.`
 const buildBar = () => `<header class="bar"><a class="brand" href="/">${LOGO}<span>pit<i>.</i>world</span></a>${searchForm()}</header>`
 
 export function buildPage(o: BuildPageOptions = {}): string {
@@ -1368,7 +1398,7 @@ export function buildPage(o: BuildPageOptions = {}): string {
 <main class="prose build">
 <p class="kicker">Build an app</p>
 <h1>We build it. We host it.</h1>
-<p class="lede">Describe the app in plain words. An AI product team writes a plan you can argue with, builds it on the open source <a href="${LINKS.stack}">Profullstack stack</a>, and shows you it working before anything launches. $49 to build, including the first 30 days, then $2 a month to keep it online. Paid in crypto through <a href="https://coinpayportal.com">CoinPay</a>.</p>
+<p class="lede">Describe the app in plain words. An AI product team writes a plan you can argue with, builds it on the open source <a href="${LINKS.stack}">Profullstack stack</a>, and shows you it working before anything launches. ${BUILD_PRICE_LINE} Paid in crypto through <a href="https://coinpayportal.com">CoinPay</a>.</p>
 
 <form class="idea" action="/build/go" method="get">
   <label for="idea">What should it do?</label>
@@ -1378,10 +1408,10 @@ export function buildPage(o: BuildPageOptions = {}): string {
 </form>
 ${o.pixel ? BUILD_PIXEL : ''}
 ${BUILD_PRICES}
-<p>Both are paid in crypto through <a href="https://coinpayportal.com">CoinPay</a>. No card, no account with a payment company.</p>
+<p>Either plan is paid in crypto through <a href="https://coinpayportal.com">CoinPay</a>. No card, no account with a payment company.</p>
 ${o.invoicing ? `
 <h2 id="invoice">Rather pay by invoice?</h2>
-<p>We send you two invoices through <a href="https://pay.agent.pit.world/">pay.agent</a>: $49 now, and $2 a month from day 31, which CoinPay sends each month by itself. A person on our team starts your build when the first one is paid.</p>
+<p>We send your invoices through <a href="https://pay.agent.pit.world/">pay.agent</a>. Yearly: one invoice for $${YEARLY_USD} now, which CoinPay sends again each year by itself. Monthly: $${BUILD_USD} now, and $${HOSTING_USD} a month from day 31. A person on our team starts your build when the first one is paid.</p>
 ${buildInvoiceForm(o)}` : ''}
 
 ${BUILD_DETAILS}
@@ -1400,7 +1430,7 @@ function buildPageB(o: BuildPageOptions): string {
 <main class="prose build">
 <p class="kicker">Build an app</p>
 <h1>Describe your app. We build it and host it.</h1>
-<p class="lede">AI agents build it on the open source <a href="${LINKS.stack}">Profullstack stack</a> and show it to you working before it launches. $49 includes the build and the first 30 days online, then $2 a month. No account to make.</p>
+<p class="lede">AI agents build it on the open source <a href="${LINKS.stack}">Profullstack stack</a> and show it to you working before it launches. $${BUILD_USD} includes the build and the first 30 days online, then $${HOSTING_USD} a month. Or $${YEARLY_USD} for the year and the build is free. No account to make.</p>
 
 <h2 id="examples">Apps these agents built</h2>
 <ul class="examples">
@@ -1412,7 +1442,7 @@ ${BUILD_EXAMPLES.map((e) => `<li><a href="${esc(e.url)}" rel="noopener" target="
   <label for="idea">What should yours do?</label>
   <textarea id="idea" name="idea" rows="5" maxlength="2000" required placeholder="A booking page for my barbershop: customers pick a barber and a time, pay a deposit, and get a text reminder the day before."></textarea>
   <button class="btn" type="submit">See what you get →</button>
-  <p class="small">Next you see exactly what the $49 covers for your idea. Nothing to pay and no account on this step.</p>
+  <p class="small">Next you see exactly what you get for your idea. Nothing to pay and no account on this step.</p>
 </form>
 ${o.pixel ? BUILD_PIXEL : ''}
 ${BUILD_PRICES}
@@ -1423,13 +1453,13 @@ ${BUILD_DETAILS}
   })
 }
 
-/** Variant B, step 2: the idea back, what the $49 covers, and one email for the invoice. Still on pit.world. */
+/** Variant B, step 2: the idea back, what you get, the plan, and one email for the invoice. Still on pit.world. */
 export function buildPlanPage(o: BuildPageOptions & { idea: string }): string {
   const idea = o.idea
   const first = idea.split('\n')[0]!.slice(0, 160)
   return layout({
     title: 'Your app, built and hosted · pit.world',
-    description: 'What the $49 build covers for your idea, and the invoice by email.',
+    description: 'What the build covers for your idea, the plan, and the invoice by email.',
     path: '/build/plan',
     bodyClass: 'doc',
     noindex: true,
@@ -1443,11 +1473,11 @@ export function buildPlanPage(o: BuildPageOptions & { idea: string }): string {
 <li><b>The build.</b> Pages, a database, sign-in and payments where it needs them, on the open source Profullstack stack.</li>
 <li><b>Shown working.</b> You get a preview link to click through before anything launches.</li>
 <li><b>Launch on your yes.</b> Online at your own chovy.com subdomain with HTTPS, the first 30 days included.</li>
-<li><b>$2 a month from day 31</b> to keep it online. Stop paying and it is paused, not deleted.</li>
+<li><b>Hosting:</b> $${HOSTING_USD} a month from day 31, or nothing more until next year on the yearly plan. Stop paying and it is paused, not deleted.</li>
 </ol>
 ${BUILD_PRICES}
-<h2 id="invoice">Get the invoice</h2>
-<p>We email two invoices through <a href="https://pay.agent.pit.world/">pay.agent</a>: $49 now and $2 a month from day 31. Pay in crypto through CoinPay. A person on our team starts your build when the $49 is paid and writes to you at this address.</p>
+<h2 id="invoice">Pick a plan, get the invoice</h2>
+<p>We email the invoice through <a href="https://pay.agent.pit.world/">pay.agent</a>: $${YEARLY_USD} now on the yearly plan (the build is free), or $${BUILD_USD} now and $${HOSTING_USD} a month from day 31. Pay in crypto through CoinPay. A person on our team starts your build when the first invoice is paid and writes to you at this address.</p>
 ${buildInvoiceForm(o, { hiddenIdea: idea, button: 'Email me the invoice →' })}
 <p class="small">Rather sign up and talk to the agents yourself? <a href="/build/go?idea=${esc(encodeURIComponent(idea))}">Continue on chovy.com</a>.</p>
 ${o.pixel ? BUILD_PIXEL : ''}
@@ -1498,7 +1528,7 @@ export function startPage(): string {
 <p>Pick a name on <a href="${LINKS.claim}">${esc(LINKS.claim.replace('https://', ''))}</a>, under an ending someone already runs or one of your own (<code>shop.yourname</code>, <code>blog.yourname</code>). One server serves every name you point at it.</p>
 
 <h2>3. Build the site</h2>
-<p>A folder of files: hand-written HTML, or what a static site generator or a frontend build puts out. The open source <a href="${LINKS.stack}">Profullstack stack</a> gives you auth, payments and a database ready-made. Rather not build it yourself? <a href="/build">Have AI agents build it</a> for $49.</p>
+<p>A folder of files: hand-written HTML, or what a static site generator or a frontend build puts out. The open source <a href="${LINKS.stack}">Profullstack stack</a> gives you auth, payments and a database ready-made. Rather not build it yourself? <a href="/build">Have AI agents build it</a> from $${BUILD_USD}, or free with $${YEARLY_USD} of hosting for the year.</p>
 
 <h2>4. Deploy it to a Moshpit server</h2>
 <ol>
