@@ -148,6 +148,32 @@ describe('crawler status', () => {
     expect((await brief()).health).toBe('offline')
   })
 
+  it('a slow crawler never makes the page wait once there is a good report, and says the figures are old', async () => {
+    let slow = false
+    let asked = 0
+    const answers = (async (_: unknown, init?: RequestInit) => {
+      asked++
+      if (!slow) return Response.json(report())
+      // Hang until the leash fires, like vienna under load.
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('timeout'))))
+    }) as unknown as typeof fetch
+    const status = createCrawlStatus('http://127.0.0.1:8807', answers, 0, 60_000, 50)
+    expect((await status()).health).toBe('healthy')
+    slow = true
+    const started = Date.now()
+    const now = await status()
+    expect(Date.now() - started).toBeLessThan(40)
+    expect(now.health).toBe('healthy')
+    // Callers share one refresh rather than stacking up behind the leash.
+    await status()
+    await status()
+    expect(asked).toBe(2)
+    await new Promise((r) => setTimeout(r, 80))
+    const after = await status()
+    expect(after.health).toBe('healthy')
+    expect(after.summary).toContain('slow to answer')
+  })
+
   it('never answered at all is offline, with no stale report to fall back on', async () => {
     const down = createCrawlStatus('http://127.0.0.1:8807', (async () => {
       throw new Error('refused')

@@ -90,6 +90,9 @@ Environment=CRAWL_ARCHIVE_DIR=$ROOT/archive
 Environment=CRAWL_HEALTH_HOST=127.0.0.1
 Environment=CRAWL_HEALTH_PORT=8807
 MemoryMax=8G
+# It serves pit.world's search and /status: normal priority, not the page workers' Nice=5.
+# At 5 it lost to c0mpute's CPU image jobs on vienna and /stats stalled 15-20 s (2026-12-02).
+Nice=0
 
 [Install]
 WantedBy=$TARGET
