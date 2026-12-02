@@ -201,6 +201,16 @@ export function createApp(deps: Deps) {
   const network = deps.network ?? new W3bsNetwork(deps.fetch).start()
   const crawlStatus = deps.crawlStatus ?? createCrawlStatus(process.env.CRAWLER_STATUS_URL ?? 'http://127.0.0.1:8807')
   const app = new Hono<Env>()
+  // A token held by a website (public/widgets.js, client pit-sites) is the account's voice for the result tools
+  // and nothing else: any site on *.pit.world can ask for one, so it must not reach the account, tokens or admin.
+  const SITE_TOKEN_PATHS = /^\/api\/(vote|votes|summarize|listen|search|fp\/challenge|v1\/me|v1\/oauth\/revoke)(\/|$)/
+  app.use('*', async (c, next) => {
+    const bearer = (c.req.header('authorization') ?? '').replace(/^Bearer\s+/i, '')
+    if (bearer && deps.accounts?.accounts.siteToken(bearer) && !SITE_TOKEN_PATHS.test(c.req.path)) {
+      return c.json({ error: 'This token is for the result tools only (vote, summarize, listen).' }, 403, { 'access-control-allow-origin': '*' })
+    }
+    await next()
+  })
 
   // Training crawlers buy a day pass before anything else, and ahead of the header
   // middleware below, which would strip the pass and checkout cookies it sets.
@@ -391,6 +401,10 @@ export function createApp(deps: Deps) {
   })
   // JSON for scripts and other sites' pages (CORS: any origin may post an address; nothing is read back).
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' }
+  // Preflight for the result tools on other sites (public/widgets.js): votes, summaries, listen and the token exchange.
+  app.options('/api/*', (c) =>
+    c.body(null, 204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-fingerprint, authorization, x-summary-pass', 'access-control-max-age': '86400' }),
+  )
   app.options('/api/subscribe', (c) => c.body(null, 204, { ...cors, 'access-control-allow-headers': 'content-type, x-fingerprint' }))
   app.post('/api/subscribe', async (c) => {
     for (const [k, v] of Object.entries(cors)) c.header(k, v)
@@ -964,11 +978,13 @@ export function createApp(deps: Deps) {
 
   // --- votes -------------------------------------------------------------------
   // The fingerprint script, from our own origin (script-src 'self'): @profullstack/browser-fingerprint's client.
-  app.get('/fp.js', (c) => c.body(clientSource(), 200, CLIENT_HEADERS))
+  // Cross-origin too: public/widgets.js imports it from pit.world on other sites' pages.
+  app.get('/fp.js', (c) => c.body(clientSource(), 200, { ...CLIENT_HEADERS, 'access-control-allow-origin': '*' }))
   // A short-lived token the browser must hold before a vote counts; bound to the visitor's network.
   const challengeLimit = new RateLimiter(60, 30)
   app.get('/api/fp/challenge', async (c) => {
     c.header('cache-control', 'no-store')
+    c.header('access-control-allow-origin', '*')
     if (!challengeLimit.take(c.env?.ip || 'unknown')) return c.json({ error: 'rate limited' }, 429, { 'retry-after': '30' })
     return c.json({ token: await visitors.challenge(c.env?.ip || '') })
   })
@@ -1001,6 +1017,7 @@ export function createApp(deps: Deps) {
   })
   app.post('/api/vote', async (c) => {
     c.header('cache-control', 'no-store')
+    c.header('access-control-allow-origin', '*')
     const body = (await c.req.json().catch(() => ({}))) as VoteBody
     const { status, json } = await castVote(c, body)
     return c.json(json, status)
@@ -1024,6 +1041,9 @@ export function createApp(deps: Deps) {
     if (!c.req.path.startsWith('/api/corpus') || !c.res.headers.has('cache-control')) c.header('cache-control', 'no-store')
   })
 
+  /** Each hit's signed Share link, absolute, so a site built from this API can link to the hit's pit.world page. */
+  const withShare = <H extends { url: string; title: string; host: string; description?: string | null }>(hits: H[]) =>
+    hits.map((h) => ({ ...h, share: new URL(shares.href({ url: h.url, title: h.title, host: h.host, description: h.description ?? '' }), deps.accounts?.site ?? process.env.PIT_SITE ?? 'https://pit.world').toString() }))
   app.get('/api/search', async (c) => {
     const query = normalizeQuery(c.req.query('q') ?? '')
     if (!query) return c.json({ error: 'q is required' }, 400)
@@ -1040,7 +1060,7 @@ export function createApp(deps: Deps) {
       const [{ result, error }, promos] = await Promise.all([runMedia(vertical, query, n, lang), promoted.for(query, vertical)])
       if (!result) return c.json({ query, type: vertical, error, featured, promoted: promos }, 503)
       result.hits = votes.rerank(result.hits, query)
-      return c.json({ query, type: vertical, provider: result.provider, featured, results: result.hits, promoted: promos })
+      return c.json({ query, type: vertical, provider: result.provider, featured, results: withShare(result.hits), promoted: promos })
     }
     const lookup = parseLookup(query)
     const lookupDone = lookup ? runLookup(lookup, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(process.env.NICHEDB_API_KEY ? { key: process.env.NICHEDB_API_KEY } : {}) }) : null
@@ -1048,7 +1068,7 @@ export function createApp(deps: Deps) {
     const answered = lookupDone ? await lookupDone : null
     if (!result) return c.json({ query, error, featured, moshpit: resolution, ...(answered ? { lookup: answered } : {}) }, answered ? 200 : 503)
     result.hits = votes.rerank(result.hits, query, (h) => Boolean(h.featured))
-    return c.json({ query, provider: result.provider, featured, results: result.hits, moshpit: resolution, ...(answered ? { lookup: answered } : {}) })
+    return c.json({ query, provider: result.provider, featured, results: withShare(result.hits), moshpit: resolution, ...(answered ? { lookup: answered } : {}) })
   })
 
   app.get('/api/resolve', async (c) => {
@@ -1489,7 +1509,8 @@ export function createApp(deps: Deps) {
     const ext = c.req.param('file').split('.').pop()!
     // The service worker must be re-checked on every visit, or an old one lingers for an hour.
     const cacheControl = c.req.param('file') === 'sw.js' ? 'no-cache' : 'public, max-age=3600'
-    return c.body(await file.arrayBuffer(), 200, { 'content-type': TYPES[ext]!, 'cache-control': cacheControl })
+    // Scripts and styles load cross-origin as well (widgets.js is embedded on *.pit.world sites).
+    return c.body(await file.arrayBuffer(), 200, { 'content-type': TYPES[ext]!, 'cache-control': cacheControl, ...(ext === 'js' || ext === 'css' ? { 'access-control-allow-origin': '*' } : {}) })
   })
 
   // The Moshpit root, the same file the registry publishes, and an Apple profile that carries it.

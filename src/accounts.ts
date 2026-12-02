@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS replays (jti TEXT PRIMARY KEY, expires_at INTEGER NOT
 
   /** A one-time code for the CLI; only loopback http redirects are allowed (RFC 8252). */
   createCode(accountId: string, redirectUri: string, challenge: string): string {
-    if (!loopbackRedirect(redirectUri)) throw new Error('redirect_uri must be http://127.0.0.1:<port>/... or http://localhost:<port>/...')
+    if (!loopbackRedirect(redirectUri) && !siteRedirect(redirectUri)) throw new Error('redirect_uri must be a loopback http address or an https page on pit.world')
     if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new Error('code_challenge must be S256')
     const code = randomToken(24)
     this.db.query('INSERT INTO oauth_codes (code_hash, account_id, redirect_uri, challenge, expires_at) VALUES (?, ?, ?, ?, ?)').run(sha256(code), accountId, redirectUri, challenge, this.now() + 5 * 60_000)
@@ -220,6 +220,13 @@ CREATE TABLE IF NOT EXISTS replays (jti TEXT PRIMARY KEY, expires_at INTEGER NOT
     return this.account(row.account_id)
   }
 
+  /** True for a token a website holds (the pit-sites client labels them `site: <host>`): it may only use the result tools. */
+  siteToken(token: string | null | undefined): boolean {
+    if (!token?.startsWith('pw_')) return false
+    const row = this.db.query<{ label: string }, [string]>('SELECT label FROM api_tokens WHERE token_hash = ?').get(sha256(token))
+    return !!row && row.label.startsWith('site: ')
+  }
+
   tokens(accountId: string): ApiToken[] {
     return this.db.query<ApiToken, [string]>('SELECT id, label, created_at, last_used_at FROM api_tokens WHERE account_id = ? ORDER BY created_at DESC').all(accountId)
   }
@@ -230,6 +237,19 @@ CREATE TABLE IF NOT EXISTS replays (jti TEXT PRIMARY KEY, expires_at INTEGER NOT
 
   revokeTokenValue(token: string) {
     this.db.query('DELETE FROM api_tokens WHERE token_hash = ?').run(sha256(token))
+  }
+}
+
+/**
+ * A page on pit.world or one of its sites (https://<name>.pit.world/...): where the result tools
+ * (public/widgets.js) send people back after they sign in. Public client, so PKCE is what protects the code.
+ */
+export function siteRedirect(uri: string): boolean {
+  try {
+    const u = new URL(uri)
+    return u.protocol === 'https:' && !u.port && !u.username && !u.password && !u.hash && (u.hostname === 'pit.world' || u.hostname.endsWith('.pit.world'))
+  } catch {
+    return false
   }
 }
 

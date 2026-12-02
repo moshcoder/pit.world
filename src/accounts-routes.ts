@@ -11,7 +11,7 @@
  */
 import type { Context, Hono } from 'hono'
 import { createBridgeHost, createCoinPayClient, type BridgeClient } from '@profullstack/bridges'
-import { bridgeClient, loopbackRedirect, SESSION_COOKIE, type Account, type Accounts } from './accounts.js'
+import { bridgeClient, loopbackRedirect, SESSION_COOKIE, siteRedirect, type Account, type Accounts } from './accounts.js'
 import { docPage, esc } from './html.js'
 
 export type AccountDeps = {
@@ -35,6 +35,8 @@ export type AccountDeps = {
 const STATE_COOKIE = 'pw_cp_state'
 const CALLBACK = '/api/v1/coinpay/oauth/callback'
 export const CLI_CLIENT = 'pit-cli'
+/** Websites on *.pit.world that embed the result tools (public/widgets.js): vote, summarize and listen as you. */
+export const SITES_CLIENT = 'pit-sites'
 
 /** Paths that may set a cookie; server.ts strips Set-Cookie from every other response. */
 export const COOKIE_PATHS = /^\/(signin|signout|auth\/|account|api\/v1\/coinpay\/|bridge\/|oauth\/)/
@@ -265,7 +267,12 @@ ${extra}
     response_type: q('response_type') ?? '',
   })
   const cliProblem = (p: ReturnType<typeof cliParams>) =>
-    p.client_id !== CLI_CLIENT ? 'unknown client_id' : !loopbackRedirect(p.redirect_uri) ? 'redirect_uri must be a loopback http address' : p.response_type !== 'code' ? 'response_type must be code' : p.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(p.code_challenge) ? 'PKCE S256 is required' : null
+    p.client_id === CLI_CLIENT
+      ? !loopbackRedirect(p.redirect_uri) ? 'redirect_uri must be a loopback http address' : cliRest(p)
+      : p.client_id === SITES_CLIENT
+        ? !siteRedirect(p.redirect_uri) ? 'redirect_uri must be an https page on pit.world or a *.pit.world site' : cliRest(p)
+        : 'unknown client_id'
+  const cliRest = (p: ReturnType<typeof cliParams>) => p.response_type !== 'code' ? 'response_type must be code' : p.code_challenge_method !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(p.code_challenge) ? 'PKCE S256 is required' : null
 
   app.get('/oauth/authorize', (c) => {
     const p = cliParams((k) => c.req.query(k))
@@ -273,10 +280,13 @@ ${extra}
     if (problem) return page(c, 'Cannot sign in', `<h1>Cannot sign in</h1><p>${esc(problem)}.</p>`, 400)
     const me = current(c)
     if (!me) return c.redirect(`/signin?next=${encodeURIComponent(`/oauth/authorize?${new URL(c.req.url).searchParams}`)}`, 302)
+    const site = p.client_id === SITES_CLIENT ? new URL(p.redirect_uri).hostname : null
     return page(
       c,
-      'Allow the pit CLI',
-      `<h1>Allow the pit CLI?</h1><p>The <code>pit</code> command on your computer asks to act as <b>${esc(me.name ?? me.sub)}</b>. It gets a token you can revoke on <a href="/account">your account</a>.</p>
+      site ? `Allow ${site}` : 'Allow the pit CLI',
+      `${site
+        ? `<h1>Allow ${esc(site)}?</h1><p><b>${esc(site)}</b> asks to vote, summarize and listen on pit.world as <b>${esc(me.name ?? me.sub)}</b>. It gets a token kept in that site's page, which you can revoke on <a href="/account">your account</a>.</p>`
+        : `<h1>Allow the pit CLI?</h1><p>The <code>pit</code> command on your computer asks to act as <b>${esc(me.name ?? me.sub)}</b>. It gets a token you can revoke on <a href="/account">your account</a>.</p>`}
 <form method="post" action="/oauth/authorize">${Object.entries(p).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')}<button>Allow</button> <a href="/account">Cancel</a></form>`,
     )
   })
@@ -299,8 +309,12 @@ ${extra}
     const type = c.req.header('content-type') ?? ''
     const body: Record<string, string> = type.includes('json') ? ((await c.req.json().catch(() => ({}))) as Record<string, string>) : await form(c)
     if (body.grant_type !== 'authorization_code') return c.json({ error: 'unsupported_grant_type' }, 400)
-    if (body.client_id !== CLI_CLIENT) return c.json({ error: 'invalid_client' }, 401)
-    const out = accounts.exchangeCode(String(body.code ?? ''), String(body.redirect_uri ?? ''), String(body.code_verifier ?? ''), String(body.label ?? 'pit CLI'))
+    if (body.client_id !== CLI_CLIENT && body.client_id !== SITES_CLIENT) return c.json({ error: 'invalid_client' }, 401)
+    // A site's token is labelled with the site, whatever it asks to be called, so /account says where it lives.
+    const redirect = String(body.redirect_uri ?? '')
+    if (body.client_id === SITES_CLIENT && !siteRedirect(redirect)) return c.json({ error: 'invalid_grant' }, 400)
+    const label = body.client_id === SITES_CLIENT ? `site: ${new URL(redirect).hostname}` : String(body.label ?? 'pit CLI')
+    const out = accounts.exchangeCode(String(body.code ?? ''), redirect, String(body.code_verifier ?? ''), label)
     if (!out) return c.json({ error: 'invalid_grant' }, 400)
     return c.json({ access_token: out.token, token_type: 'Bearer', account: accountOut(out.account) })
   })
