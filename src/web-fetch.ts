@@ -18,14 +18,63 @@
  *
  * Agents get `?format=json` / `?format=text`, and `/shot?url=` for the image.
  */
+import { createBridgeClient, type BridgeClient } from '@profullstack/bridges'
 import { Hono } from 'hono'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { bridgeSecret } from './accounts.js'
 import { footerSnippet } from './footer.js'
 import { RateLimiter } from './ratelimit.js'
 import { ringFooter, ringFooterCss, ringFooterCssUrl } from './ring-footer.js'
 import { fetchRead, type Read } from './summarize.js'
+import { liveBrowserUrl, normalizeTarget } from './web-fetch-url.js'
+
+export { LIVE_BROWSER, liveBrowserUrl, normalizeTarget } from './web-fetch-url.js'
 
 export const WEB_FETCH_HOST = 'web.fetch.pit.world'
-export const LIVE_BROWSER = 'https://c0mpute.com/browse'
+const PIT_ORIGIN = 'https://pit.world'
+const SESSION_COOKIE = 'web_fetch_session'
+const BRIDGE_COOKIE = 'web_fetch_bridge'
+const SESSION_TTL = 30 * 24 * 60 * 60
+
+/** Who is signed in: a pit.world account, which is a CoinPay identity (OAuth 2.1 + PKCE). */
+export type Identity = { sub: string; name?: string | null }
+
+const parseCookies = (header: string | null | undefined): Record<string, string> =>
+  Object.fromEntries(
+    (header ?? '').split(';').flatMap((part) => {
+      const i = part.indexOf('=')
+      if (i <= 0) return []
+      try {
+        return [[part.slice(0, i).trim(), decodeURIComponent(part.slice(i + 1).trim())]]
+      } catch {
+        return []
+      }
+    }),
+  )
+
+const sign = (value: string, secret: string) => createHmac('sha256', secret).update(value).digest('base64url')
+
+/** A signed, expiring session cookie value; nothing is stored server-side. */
+export function sessionValue(identity: Identity, secret: string, now = Date.now()): string {
+  const payload = Buffer.from(JSON.stringify({ sub: identity.sub, name: identity.name ?? null, exp: now + SESSION_TTL * 1000 })).toString('base64url')
+  return `${payload}.${sign(payload, secret)}`
+}
+
+export function readSession(value: string | undefined, secret: string, now = Date.now()): Identity | null {
+  if (!value || value.length > 1800) return null
+  const [payload, signature, ...extra] = value.split('.')
+  if (!payload || !signature || extra.length) return null
+  const left = Buffer.from(signature)
+  const right = Buffer.from(sign(payload, secret))
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    if (typeof data.sub !== 'string' || !data.sub || data.sub.length > 300 || !Number.isFinite(data.exp) || data.exp <= now) return null
+    return { sub: data.sub, name: typeof data.name === 'string' ? data.name : null }
+  } catch {
+    return null
+  }
+}
 
 type Reader = (url: string) => Promise<Read>
 
@@ -34,24 +83,6 @@ export type Screenshotter = (url: string, opts: { fullPage: boolean }) => Promis
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
-
-/** A URL a visitor typed, made absolute: `example.com/x` reads as https. Null when it is not a web address. */
-export function normalizeTarget(raw: string | undefined | null): string | null {
-  const value = (raw ?? '').trim()
-  if (!value || value.length > 2048) return null
-  try {
-    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`)
-    if (!/^https?:$/.test(url.protocol) || !url.hostname.includes('.')) return null
-    return url.href
-  } catch {
-    return null
-  }
-}
-
-/** The live-browser hand-off: c0mpute.com/browse fills its address bar from `?u=` and asks before starting. */
-export function liveBrowserUrl(target: string): string {
-  return `${LIVE_BROWSER}?u=${encodeURIComponent(target)}`
-}
 
 /**
  * Screenshots from a c0mpute gateway (`POST <base>/v1/screenshot`), which
@@ -124,6 +155,8 @@ article h2{font-size:1.25rem;margin:0 0 4px}
 .live{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
 a.btn{display:inline-block;padding:10px 18px;border-radius:999px;background:var(--acid);color:#0a1400;font-weight:600;text-decoration:none}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}.api{margin-top:36px;color:var(--dim);font-size:.92rem}
+.acct{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:.86rem;color:var(--dim)}
+.acct a{color:var(--acid);text-decoration:none;font-weight:600}.acct form{display:inline}.acct button{all:unset;cursor:pointer;color:var(--dim);text-decoration:underline}
 .site-foot{max-width:860px;margin:0 auto;padding:12px 18px;color:var(--dim);font-size:.9rem;text-align:center}`
 
 /**
@@ -145,7 +178,7 @@ if(x.url===cur){const n=t[i]||t[i-1];location.href=n?href(n):'/'}else draw()};d.
 const n=document.createElement('a');n.className='newtab';n.href='/?new=1';n.textContent='+';n.setAttribute('aria-label','New tab');strip.append(n)};
 draw();const s=strip.querySelector('.on');if(s)s.scrollIntoView({inline:'nearest',block:'nearest'})})()`
 
-function page(opts: { body: string; title?: string; url?: string; tabTitle?: string; view?: View }): string {
+function page(opts: { body: string; title?: string; url?: string; tabTitle?: string; view?: View; account?: string }): string {
   const { url = '', view = 'reader' } = opts
   const viewLinks = url
     ? `<nav class="views" aria-label="View">${VIEWS.map(
@@ -157,7 +190,7 @@ function page(opts: { body: string; title?: string; url?: string; tabTitle?: str
 <link rel="stylesheet" href="${ringFooterCssUrl()}"><style>${STYLE}</style></head>
 <body data-url="${esc(url)}" data-title="${esc(opts.tabTitle ?? '')}" data-view="${view}">
 <header class="chrome"><div class="tabs" id="tabs" role="tablist" aria-label="Open pages"></div>
-<div class="bar"><a class="home" href="/?new=1">web<b>.</b>fetch</a>${form(url)}</div>${viewLinks}</header>
+<div class="bar"><a class="home" href="/?new=1">web<b>.</b>fetch</a>${form(url)}${opts.account ?? ''}</div>${viewLinks}</header>
 <main>${opts.body}</main>
 <p class="site-foot">web.fetch reads public pages only and keeps nothing it reads. Screenshots and live sessions run on the <a href="https://c0mpute.com/">c0mpute</a> network.</p>
 ${ringFooter()}
@@ -170,7 +203,8 @@ function form(value = ''): string {
   return `<form method="get" action="/" role="search"><input type="text" name="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Type an address, e.g. example.com" aria-label="Page address" value="${esc(value)}" required${value ? '' : ' autofocus'}><button class="go" type="submit">Go</button></form>`
 }
 
-const API = `<p class="api">For scripts and agents: <code>GET https://${WEB_FETCH_HOST}/?url=&lt;page&gt;&amp;format=json</code> returns <code>{url, title, text, state}</code>; <code>format=text</code> returns the text alone; <code>GET /shot?url=&lt;page&gt;</code> returns a JPEG rendered by a c0mpute worker (<code>&amp;full=1</code> for the whole page).</p>`
+const API = `<p class="api">For scripts and agents: <code>GET https://${WEB_FETCH_HOST}/?url=&lt;page&gt;&amp;format=json</code> returns <code>{url, title, text, state}</code>; <code>format=text</code> returns the text alone; <code>GET /shot?url=&lt;page&gt;</code> returns a JPEG rendered by a c0mpute worker (<code>&amp;full=1</code> for the whole page). Signed in (CoinPay, OAuth 2.1), you get higher limits: send <code>Authorization: Bearer &lt;token&gt;</code> from <code>pit login</code>.</p>
+<p class="api">From the terminal: <code>curl -fsSL https://pit.world/install.sh | sh</code>, then <code>pit login</code>, <code>pit fetch example.com</code>, <code>pit shot example.com -o page.jpg</code>, <code>pit live example.com</code>.</p>`
 
 const HOME = `<h1>A browser for any public page</h1><p class="lede">Open pages in tabs. Read them as clean text, see them exactly as a real browser renders them (a headless Chromium on the c0mpute network), or drive a live TronBrowser.</p>${API}`
 
@@ -201,15 +235,65 @@ class ShotCache {
   }
 }
 
-export function createWebFetch(
-  options: { read?: Reader; limiter?: RateLimiter; screenshot?: Screenshotter | null; shotLimiter?: RateLimiter } = {},
-) {
+export type WebFetchOptions = {
+  read?: Reader
+  limiter?: RateLimiter
+  screenshot?: Screenshotter | null
+  shotLimiter?: RateLimiter
+  /** PIT_BRIDGE_KEY: signs this host's CoinPay sign-in through pit.world's bridge, and its session cookie. */
+  bridgeKey?: string | null
+  bridge?: BridgeClient
+  /** A `pw_` token from `pit login` to its account (in-process: Accounts.tokenAccount). */
+  resolveBearer?: (token: string) => Identity | null | Promise<Identity | null>
+  now?: () => number
+}
+
+export function createWebFetch(options: WebFetchOptions = {}) {
   const read: Reader = options.read ?? ((url) => fetchRead(url))
   // Each read is an outbound fetch from pit.world: bound what one visitor can make it do.
   const limiter = options.limiter ?? new RateLimiter(20, 10)
   // Screenshots spend a worker's Chromium for a few seconds each: tighter.
   const shotLimiter = options.shotLimiter ?? new RateLimiter(8, 4)
   const screenshot = options.screenshot ?? null
+  // Signed in, limits are per account and larger; anonymous, per address.
+  const accountReads = new RateLimiter(120, 60)
+  const accountShots = new RateLimiter(40, 20)
+  const now = options.now ?? (() => Date.now())
+  const clientSecret = options.bridgeKey?.trim() ? bridgeSecret(options.bridgeKey.trim(), WEB_FETCH_HOST) : ''
+  const bridge =
+    options.bridge ??
+    (clientSecret
+      ? createBridgeClient({
+          authorizeUrl: `${PIT_ORIGIN}/bridge/authorize`,
+          tokenUrl: `${PIT_ORIGIN}/bridge/token`,
+          clientId: WEB_FETCH_HOST,
+          clientSecret,
+          redirectUri: `https://${WEB_FETCH_HOST}/auth/bridge/callback`,
+        })
+      : null)
+
+  const whoIs = async (request: Request): Promise<Identity | null> => {
+    const bearer = request.headers.get('authorization')?.match(/^Bearer\s+(pw_[A-Za-z0-9_-]{20,})$/i)?.[1]
+    if (bearer) return options.resolveBearer ? await options.resolveBearer(bearer) : null
+    return clientSecret ? readSession(parseCookies(request.headers.get('cookie'))[SESSION_COOKIE], clientSecret, now()) : null
+  }
+  const take = (who: Identity | null, ip: string, kind: 'read' | 'shot') =>
+    who ? (kind === 'read' ? accountReads : accountShots).take(`acct:${who.sub}`) : (kind === 'read' ? limiter : shotLimiter).take(ip)
+  const accountControl = (who: Identity | null, back: string): string =>
+    who
+      ? `<div class="acct"><span title="${esc(who.sub)}">${esc(who.name || 'Signed in')}</span><form method="post" action="/signout"><button type="submit">Sign out</button></form></div>`
+      : bridge
+        ? `<div class="acct"><a href="/signin?next=${encodeURIComponent(back)}">Sign in with CoinPay</a></div>`
+        : ''
+  const sameOrigin = (request: Request) => {
+    const origin = request.headers.get('origin')
+    try {
+      return !!origin && new URL(origin).origin === `https://${WEB_FETCH_HOST}`
+    } catch {
+      return false
+    }
+  }
+  const safeNext = (raw: string | undefined) => (raw && /^\/(?![/\\])/.test(raw) && raw.length < 2100 ? raw : '/')
   const shots = new ShotCache()
   const inflight = new Map<string, Promise<Shot>>()
   const app = new Hono<{ Bindings: { ip?: string } }>()
@@ -222,6 +306,38 @@ export function createWebFetch(
     c.body(ringFooterCss(), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }),
   )
 
+  // CoinPay sign-in (OAuth 2.1 + PKCE at pit.world, relayed to this host by the bridge).
+  app.get('/signin', async (c) => {
+    if (!bridge) return c.json({ error: 'sign-in is not configured here' }, 503)
+    const started = await bridge.begin({ returnTo: safeNext(c.req.query('next')), prompt: 'login' })
+    c.header('set-cookie', `${BRIDGE_COOKIE}=${encodeURIComponent(started.cookie)}; Path=/; Max-Age=${started.maxAge}; HttpOnly; Secure; SameSite=Lax`)
+    c.header('cache-control', 'no-store')
+    return c.redirect(started.url, 302)
+  })
+
+  app.get('/auth/bridge/callback', async (c) => {
+    if (!bridge || !clientSecret) return c.redirect('/?signin=unavailable', 302)
+    const result = await bridge.complete(c.req.url, parseCookies(c.req.header('cookie'))[BRIDGE_COOKIE])
+    c.header('set-cookie', `${BRIDGE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`)
+    c.header('cache-control', 'no-store')
+    if (!result.ok) return c.redirect(`/?signin=${encodeURIComponent(result.error)}`, 302)
+    const cookie = sessionValue({ sub: result.user.sub, name: result.user.name ?? null }, clientSecret, now())
+    c.header('set-cookie', `${SESSION_COOKIE}=${encodeURIComponent(cookie)}; Path=/; Max-Age=${SESSION_TTL}; HttpOnly; Secure; SameSite=Lax`, { append: true })
+    return c.redirect(safeNext(result.returnTo), 302)
+  })
+
+  app.post('/signout', (c) => {
+    if (!sameOrigin(c.req.raw)) return c.text('Forbidden', 403)
+    c.header('set-cookie', `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`)
+    return c.redirect('/', 303)
+  })
+
+  app.get('/whoami', async (c) => {
+    const who = await whoIs(c.req.raw)
+    c.header('cache-control', 'no-store')
+    return c.json({ signed_in: !!who, sub: who?.sub ?? null, name: who?.name ?? null, limits: who ? 'account' : 'anonymous' })
+  })
+
   app.get('/shot', async (c) => {
     const target = normalizeTarget(c.req.query('url'))
     if (!target) return c.json({ error: 'not a web address' }, 400)
@@ -232,7 +348,7 @@ export function createWebFetch(
     if (!shot) {
       let pending = inflight.get(key)
       if (!pending) {
-        if (!shotLimiter.take(c.env?.ip ?? '')) {
+        if (!take(await whoIs(c.req.raw), c.env?.ip ?? '', 'shot')) {
           c.header('retry-after', '60')
           return c.json({ error: 'too many screenshots, try again in a minute' }, 429)
         }
@@ -252,14 +368,17 @@ export function createWebFetch(
     const format = (c.req.query('format') ?? '').toLowerCase()
     const wantsJson = format === 'json' || (!format && /application\/json/.test(c.req.header('accept') ?? ''))
     const view: View = c.req.query('view') === 'shot' ? 'shot' : c.req.query('view') === 'live' ? 'live' : 'reader'
+    const who = await whoIs(c.req.raw)
+    const here = new URL(c.req.url)
+    const account = accountControl(who, `${here.pathname}${here.search}`)
     if (raw === undefined) {
       if (wantsJson) return c.json({ error: 'pass ?url=<page>' }, 400)
-      return c.html(page({ body: HOME }))
+      return c.html(page({ account, body: HOME }))
     }
     const target = normalizeTarget(raw)
     if (!target) {
       if (wantsJson || format === 'text') return c.json({ error: 'not a web address' }, 400)
-      return c.html(page({ body: `<p class="note">That is not a web address.</p>${HOME}` }), 400)
+      return c.html(page({ account, body: `<p class="note">That is not a web address.</p>${HOME}` }), 400)
     }
     const host = new URL(target).hostname
     c.header('cache-control', 'no-store')
@@ -270,20 +389,20 @@ export function createWebFetch(
         ? `<p class="src"><a href="${esc(target)}" rel="noopener noreferrer nofollow">${esc(target)}</a> · rendered by a headless Chromium on a c0mpute worker · <a href="/shot?url=${encodeURIComponent(target)}&amp;full=1">whole page</a></p>
 <div class="shot"><img src="/shot?url=${encodeURIComponent(target)}" alt="Screenshot of ${esc(target)}" onerror="this.replaceWith(Object.assign(document.createElement('p'),{className:'note',textContent:'The screenshot could not be taken. Try again, or use the Live browser.'}))"></div>`
         : `<p class="note">Screenshots are not available on this server right now. Try the Reader or the Live browser.</p>`
-      return c.html(page({ body, title: `${host} · screenshot · web.fetch`, url: target, tabTitle: host, view }))
+      return c.html(page({ account, body, title: `${host} · screenshot · web.fetch`, url: target, tabTitle: host, view }))
     }
     if (!wantsJson && format !== 'text' && view === 'live') {
       const body = `<div class="live"><h1>Drive ${esc(host)} in a real browser</h1>
 <p class="lede">A live TronBrowser runs on a c0mpute node and streams to this tab: click, type, scroll, open more tabs, and share a watch-only link. It costs $0.30 an hour from your c0mpute balance, charged in 5-minute blocks only while it runs, and stops at the time you choose.</p>
 <a class="btn" href="${esc(liveBrowserUrl(target))}" target="_blank" rel="noopener">Open ${esc(host)} live on c0mpute</a>
 <p class="src">You will be asked to sign in to c0mpute and confirm before anything starts.</p></div>`
-      return c.html(page({ body, title: `${host} · live · web.fetch`, url: target, tabTitle: host, view }))
+      return c.html(page({ account, body, title: `${host} · live · web.fetch`, url: target, tabTitle: host, view }))
     }
 
-    if (!limiter.take(c.env?.ip ?? '')) {
+    if (!take(who, c.env?.ip ?? '', 'read')) {
       c.header('retry-after', '60')
       if (wantsJson || format === 'text') return c.json({ error: 'too many reads, try again in a minute' }, 429)
-      return c.html(page({ body: `<p class="note">Too many reads from your address. Try again in a minute.</p>`, url: target, tabTitle: host }), 429)
+      return c.html(page({ account, body: `<p class="note">Too many reads from your address. Try again in a minute.</p>`, url: target, tabTitle: host }), 429)
     }
 
     const result = await read(target).catch((): Read => ({ text: '', state: 'down' }))
@@ -303,7 +422,7 @@ export function createWebFetch(
     const body = ok
       ? `<article><h2>${esc(title)}</h2><p class="src"><a href="${esc(target)}" rel="noopener noreferrer nofollow">${esc(target)}</a></p>${paragraphs(text)}</article>`
       : `<p class="note">${esc(STATE_MESSAGE[result.state] ?? 'The page could not be read.')}</p>`
-    return c.html(page({ body, title: ok ? `${title} · web.fetch` : 'web.fetch', url: target, tabTitle: ok ? title : host, view }), status)
+    return c.html(page({ account, body, title: ok ? `${title} · web.fetch` : 'web.fetch', url: target, tabTitle: ok ? title : host, view }), status)
   })
 
   return app
