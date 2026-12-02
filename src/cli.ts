@@ -57,6 +57,11 @@ const HELP = `pit: private search, and the Moshpit network (https://pit.world)
                                in the browser, one per device
   pit votes top KIND [--worst] best- (or worst-) voted items of a kind
   pit ring                     the pit.world web ring
+  pit fetch URL [--text]       a public page as readable text (web.fetch.pit.world); --json for {url,title,text,state}
+  pit shot URL [--full] [-o FILE]
+                               a screenshot from a c0mpute worker's headless Chromium (JPEG; default FILE: <host>.jpg)
+  pit live URL                 open URL in a live TronBrowser on c0mpute (c0mpute.com/browse, your c0mpute balance)
+                               fetch and shot use your pit login (CoinPay) for higher limits when you are signed in
   pit login [--no-browser]     sign in to your pit.world account (CoinPay, OAuth 2.1):
                                one account for every social.<name> and bbs.<name>.pit.world
   pit whoami                   your account and the pit.world sites you use
@@ -380,6 +385,12 @@ export async function main(argv: string[], out: Out = { log: (t) => console.log(
           if (s.recent.length) out.log(`Just claimed: ${s.recent.map((e) => `.${e.tld}`).join(' ')}`)
         }
         return 0
+      }
+      case 'fetch':
+      case 'shot':
+      case 'live': {
+        const { webFetchCommand } = await import('./web-fetch-cli.js')
+        return await webFetchCommand(command, words, { json, out, pitBase: client.base, token: (await import('./login.js')).savedToken })
       }
       case 'open': {
         const query = words.join(' ').trim()

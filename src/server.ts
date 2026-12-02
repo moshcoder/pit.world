@@ -1625,7 +1625,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     site,
     coinpay: env.PIT_COINPAY_CLIENT_ID && env.PIT_COINPAY_CLIENT_SECRET ? { clientId: env.PIT_COINPAY_CLIENT_ID, clientSecret: env.PIT_COINPAY_CLIENT_SECRET } : null,
     bridgeKey: env.PIT_BRIDGE_KEY ?? null,
-    extraClients: [...new Set([...((env.PIT_BRIDGE_CLIENTS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)), DAILY_STITCHER_HOST, AUCTION_HOST])],
+    extraClients: [...new Set([...((env.PIT_BRIDGE_CLIENTS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)), DAILY_STITCHER_HOST, AUCTION_HOST, WEB_FETCH_HOST])],
     admins: (env.PIT_ADMIN_SUBS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
   }
   const promotion = new Promotion(listings, site)
@@ -1929,7 +1929,16 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   // auctions crawl.screenshot to a worker's headless Chromium); C0MPUTE_SCREENSHOT_* overrides it.
   const shotUrl = env.C0MPUTE_SCREENSHOT_URL ?? env.C0MPUTE_SPEECH_URL
   const shotToken = env.C0MPUTE_SCREENSHOT_TOKEN ?? env.C0MPUTE_SPEECH_TOKEN
-  const webFetch = createWebFetch({ screenshot: shotUrl && shotToken ? gatewayScreenshotter(shotUrl, shotToken) : null })
+  const webFetch = createWebFetch({
+    screenshot: shotUrl && shotToken ? gatewayScreenshotter(shotUrl, shotToken) : null,
+    // CoinPay sign-in through pit.world's bridge (this host is a registered bridge client), and
+    // `pit login` tokens resolved in-process: signed-in readers get per-account limits.
+    bridgeKey: env.PIT_BRIDGE_KEY ?? null,
+    resolveBearer: (token) => {
+      const a = accounts.accounts.tokenAccount(token)
+      return a ? { sub: a.sub, name: a.name ?? null } : null
+    },
+  })
   const server = Bun.serve({
     port: options.port ?? Number(process.env.PORT ?? 8787),
     hostname: options.hostname ?? process.env.HOST ?? '127.0.0.1',
