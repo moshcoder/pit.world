@@ -184,6 +184,37 @@ describe('a visitor who disconnects mid-upload', () => {
   })
 })
 
+describe('one flooded name cannot take the relay down for every other name', () => {
+  it('answers 503 at once past the per-name cap, leaves other names alone, and gives slots back', async () => {
+    const access = { rootPem: '', resolve: async (name: string) => ({ nameRegistered: true, target: `${name}.example` }) }
+    const certs: Certs = { has: () => true, issue: () => false }
+    // TEST-NET-1 never answers, so these stay open; 127.0.0.1:443 refuses at once here, so those finish fast.
+    const slow = new Targets(undefined, async () => [{ address: '192.0.2.1' }])
+    const deps = { access, certs, targets: slow, maxInflight: 2 }
+    for (let i = 0; i < 2; i++) void proxyRequest(new Request('https://built.indie.pit.world/'), 'built.indie', '1.2.3.4', 'https', deps)
+    await new Promise((r) => setTimeout(r, 20))
+    const t0 = Date.now()
+    const busy = await proxyRequest(new Request('https://built.indie.pit.world/x'), 'built.indie', '1.2.3.4', 'https', deps)
+    expect(busy.status).toBe(503)
+    expect(busy.headers.get('retry-after')).toBe('10')
+    expect(Date.now() - t0).toBeLessThan(500)
+    // Another name is not counted against built.indie's cap: it is let through (still waiting on its upstream).
+    const other = proxyRequest(new Request('https://ghost.writer.pit.world/'), 'ghost.writer', '1.2.3.4', 'https', deps)
+    expect(await Promise.race([other.then((r) => r.status), new Promise((r) => setTimeout(() => r('pending'), 100))])).toBe('pending')
+    // Finished requests give their slot back: three failed uploads in a row under a cap of 2 are all 502, never 503.
+    const upload = () => {
+      const body = new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('partial'))
+          setTimeout(() => c.error(new DOMException('The connection was closed.', 'AbortError')), 5)
+        },
+      })
+      return proxyRequest(new Request('https://up.load.pit.world/form', { method: 'POST', body, duplex: 'half' } as RequestInit), 'up.load', '1.2.3.4', 'https', deps)
+    }
+    for (let i = 0; i < 3; i++) expect((await upload()).status).toBe(502)
+  }, 10_000)
+})
+
 describe('robots.txt and sitemaps through the relay', () => {
   it('knows which files list URLs that must name the fetched host', () => {
     for (const p of ['/robots.txt', '/sitemap.xml', '/sitemap-1.xml', '/sitemaps/pages.xml']) expect(isCrawlerFile(p)).toBe(true)

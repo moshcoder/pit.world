@@ -36,6 +36,14 @@ const ASSET_PATH = '/.pit/proxy.css'
 const ASSET = `${ASSET_PATH}?v=contrast-1`
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'proxy-authorization', 'proxy-authenticate', 'host', 'content-length', 'accept-encoding'])
 const MAX_REWRITE = 8 * 1024 * 1024
+/**
+ * Most upstream requests one name may have open at once. Every member site shares this one relay
+ * process, so without a cap a single flooded or slow site (2026-12-02: a headless swarm on built.indie,
+ * ~50 req/s against a backend that took up to 60 s) holds every socket and the whole of pit.world 502s.
+ * Past the cap that one name answers 503 + Retry-After at once and every other name keeps working.
+ */
+export const MAX_INFLIGHT_PER_NAME = Math.max(1, Number(process.env.PIT_PROXY_MAX_INFLIGHT) || 48)
+const inflight = new Map<string, number>()
 
 /** The Moshpit name a *.pit.world host stands for, or null for pit.world itself and anything that is not label.ending. */
 export function proxiedName(host: string | null | undefined): string | null {
@@ -318,7 +326,7 @@ const page = (status: number, title: string, body: string, extra: Record<string,
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...extra } },
   )
 
-export type ProxyDeps = { access: MoshpitAccess; certs: Certs; targets?: Targets }
+export type ProxyDeps = { access: MoshpitAccess; certs: Certs; targets?: Targets; maxInflight?: number }
 
 /** robots.txt and sitemaps: the files whose URLs must name the host the crawler fetched them from. */
 export const isCrawlerFile = (path: string) => path === '/robots.txt' || /^\/sitemap[a-z0-9_-]*\.xml$/i.test(path) || /^\/sitemaps\/[a-z0-9_.-]+\.xml$/i.test(path)
@@ -365,6 +373,11 @@ export async function proxyRequest(request: Request, name: string, ip: string, p
   })
 
   const root = deps.access.rootPem
+  const cap = deps.maxInflight ?? MAX_INFLIGHT_PER_NAME
+  const open = inflight.get(name) ?? 0
+  if (open >= cap)
+    return page(503, `${name} is busy`, `<p><code>${esc(name)}</code> has more visitors than it can answer right now. This page tries again on its own.</p>`, { refresh: '10', 'retry-after': '10' })
+  inflight.set(name, open + 1)
   const upstream = await new Promise<import('node:http').IncomingMessage | Error>((resolve) => {
     // threatcrush-disable-next-line js-ssrf-outbound-request  the address is the registry target's, checked public; TLS must chain to the Moshpit root for this name
     const req = httpsRequest({ host: target.address, port: 443, method: request.method, path: `${url.pathname}${url.search}`, servername: name, ca: root, headers, timeout: 60_000 }, resolve)
@@ -377,6 +390,10 @@ export async function proxyRequest(request: Request, name: string, ip: string, p
       body.on('error', (e) => req.destroy(e))
       body.pipe(req)
     } else req.end()
+  }).finally(() => {
+    const n = (inflight.get(name) ?? 1) - 1
+    if (n > 0) inflight.set(name, n)
+    else inflight.delete(name)
   })
   // An upstream that drops mid-response emits 'error' on the response stream; never let that be unhandled.
   if (!(upstream instanceof Error)) upstream.on('error', () => {})
