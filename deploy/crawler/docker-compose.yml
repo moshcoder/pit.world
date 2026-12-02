@@ -1,3 +1,7 @@
+# NOT RUN ON DEV2 SINCE 2026-12-02: the crawler, its Redis and Obscura moved to vienna2
+# (deploy/crawler-remote/install.sh --hub) because dev2's one disk kept filling. This file
+# stays for a single-box install.
+#
 # pitbot on one box: the crawler, pit.world's own Redis (never a shared one),
 # and Obscura browser servers for JavaScript pages. Nothing listens beyond
 # loopback; the crawler cannot reach the host's own services (bridge network,

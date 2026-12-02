@@ -5,21 +5,29 @@
 # systemd user units instead (no sudo; needs `loginctl enable-linger`, e.g. dev3).
 #
 #   bash install.sh --workers 8 --index
+#   bash install.sh --workers 2 --hub      # the box holding the queue (vienna2 since 2026-12-02)
 #
-# Reaches dev2's Redis and the site frontier through the tunnel dev2 keeps open
-# (deploy/crawler-remote/tunnel.sh on dev2): 127.0.0.1:6396 is dev2's Redis and
-# 127.0.0.1:5601 is pit-world-supabase's Postgres, both forwarded, neither public.
+# --hub: this box runs the crawler itself (roles site,page,render as pitbot-crawler.service,
+# health on 127.0.0.1:8807) plus Redis and two Obscura browsers in Docker (hub-compose.yml,
+# PITBOT_HUB_DATA in crawler.env). Workers elsewhere reach this Redis on their own
+# 127.0.0.1:6396 through an ssh tunnel (tunnel.sh); on the hub it is local. Before
+# 2026-12-02 all of that ran in Docker on dev2 (deploy/crawler), whose one disk kept filling.
+#
+# Reaches the queue Redis and the site frontier through tunnels (tunnel.sh):
+# 127.0.0.1:6396 is the hub's Redis (local on the hub) and 127.0.0.1:5601 is dev2's
+# pit-world-supabase Postgres, forwarded by dev2; neither is public.
 #
 # Layout: ~/pitbot/{app (checkout of moshcoder/pit.world), crawler.env (0600),
 # data/index.db, archive/, poll.log}. crawler.env holds CRAWL_DATABASE_URL (host
 # 127.0.0.1:5601) and anything else secret; this script never writes secrets.
 set -euo pipefail
 
-WORKERS=4; INDEX=0; MODE=system
+WORKERS=4; INDEX=0; HUB=0; MODE=system
 while [ $# -gt 0 ]; do
   case "$1" in
     --workers) WORKERS=$2; shift 2 ;;
     --index) INDEX=1; shift ;;
+    --hub) HUB=1; shift ;;
     --user) MODE=user; shift ;;
     *) echo "unknown option $1" >&2; exit 1 ;;
   esac
@@ -75,6 +83,32 @@ Environment=CRAWL_HEALTH_PORT=0
 WantedBy=$TARGET
 EOF
 
+if [ $HUB = 1 ]; then
+  [ $MODE = system ] || { echo "--hub needs system units (sudo) and Docker" >&2; exit 1; }
+  touch "$ROOT/hub"
+  (cd "$APP" && docker compose -f deploy/crawler-remote/hub-compose.yml --env-file "$ROOT/crawler.env" -p pitbot-hub up -d --wait)
+  # The crawler: starts sites, reads pages, renders JavaScript pages. No index here: that is
+  # the publish role's, on the index box.
+  $WRITE "$UNIT_DIR/pitbot-crawler.service" >/dev/null <<EOF
+[Unit]
+Description=pitbot crawler (roles site,page,render; health on 127.0.0.1:8807)
+After=network-online.target docker.service
+Wants=docker.service
+
+[Service]
+$COMMON
+Environment=CRAWL_ROLES=site,page,render
+Environment=CRAWL_INDEX_PATH=:memory:
+Environment=CRAWL_HEALTH_HOST=127.0.0.1
+Environment=CRAWL_HEALTH_PORT=8807
+Environment=OBSCURA_MCP_URLS=http://127.0.0.1:3101/mcp,http://127.0.0.1:3102/mcp
+MemoryMax=3G
+
+[Install]
+WantedBy=$TARGET
+EOF
+fi
+
 if [ $INDEX = 1 ]; then
   # The publish role: drains the outbox into the index and the archive, serves the API.
   $WRITE "$UNIT_DIR/pitbot-index.service" >/dev/null <<EOF
@@ -107,6 +141,7 @@ for unit in $($SCTL list-units --plain --no-legend 'pitbot-pages@*' | awk '{prin
   if [ "$n" -gt "$WORKERS" ]; then $SCTL disable --now "$unit" >/dev/null 2>&1; fi
 done
 if [ $INDEX = 1 ]; then $SCTL enable --now pitbot-index >/dev/null 2>&1; fi
+if [ $HUB = 1 ]; then $SCTL enable --now pitbot-crawler >/dev/null 2>&1; fi
 
 # Deploy on merge and ship sealed archive hours, from the user's crontab.
 POLL="*/5 * * * * bash $APP/deploy/crawler-remote/poll.sh >> $ROOT/poll.log 2>&1  # pitbot remote deploy-on-merge"
