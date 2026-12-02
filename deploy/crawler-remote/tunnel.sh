@@ -6,12 +6,18 @@
 # All three ends bind 127.0.0.1 only. Blocks while the link is up; cron restarts it:
 #
 #   * * * * * flock -n /tmp/pitbot-tunnel.lock bash .../deploy/crawler-remote/tunnel.sh devchovy >> ~/www/pit-crawler/tunnel.log 2>&1
+#
+# Forwards after the host replace that default set. Since 2026-12-02 Redis and the crawler
+# live on vienna2 (install.sh --hub), so:
+#   dev2:   tunnel.sh vienna2  -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8818:127.0.0.1:8807
+#   dev2:   tunnel.sh devchovy -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8817:127.0.0.1:8807
+#   vienna: tunnel.sh <vienna2> -L 127.0.0.1:6396:127.0.0.1:6396
 set -u
-HOST=${1:?usage: tunnel.sh <ssh-host>}
+HOST=${1:?usage: tunnel.sh <ssh-host> [ssh forward options...]}
+shift
+if [ $# -eq 0 ]; then
+  set -- -R 127.0.0.1:6396:127.0.0.1:6396 -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8817:127.0.0.1:8807
+fi
 echo "$(date -u +%FT%TZ) tunnel to $HOST up"
-ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-  -R 127.0.0.1:6396:127.0.0.1:6396 \
-  -R 127.0.0.1:5601:127.0.0.1:5601 \
-  -L 127.0.0.1:8817:127.0.0.1:8807 \
-  "$HOST"
+ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$@" "$HOST"
 echo "$(date -u +%FT%TZ) tunnel to $HOST down (exit $?)"

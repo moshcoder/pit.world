@@ -163,7 +163,10 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     healthPort: num(env.CRAWL_HEALTH_PORT, 8797, 0),
     // Loopback on a host; 0.0.0.0 inside a container, whose port is published on the host's loopback.
     healthHost: env.CRAWL_HEALTH_HOST ?? '127.0.0.1',
-    indexPath: env.CRAWL_INDEX_PATH ?? './data/index.db',
+    // Only the publish role writes or serves the index. Any other process that opened the
+    // SQLite file kept a dead copy on disk: dev2's site/page/render crawler held a frozen 60 GB
+    // index.db for weeks after the index moved to Postgres on vienna (2026-12-02).
+    indexPath: roles.includes('publish') || !roles.length ? (env.CRAWL_INDEX_PATH ?? './data/index.db') : ':memory:',
     indexDatabaseUrl: env.CRAWL_INDEX_DATABASE_URL ?? '',
     indexMaxBytes: num(env.CRAWL_INDEX_MAX_BYTES, 60 * 1024 ** 3, 0),
     indexMinFreeBytes: num(env.CRAWL_INDEX_MIN_FREE_BYTES, 0, 0),

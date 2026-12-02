@@ -1,0 +1,44 @@
+# pitbot's hub on a remote box (install.sh --hub): the queue Redis every worker shares and the
+# Obscura browsers for JavaScript pages. The crawler itself (site,page,render) runs natively as
+# pitbot-crawler.service next to it, so it reaches the site frontier through the same
+# 127.0.0.1:5601 tunnel as the page workers. Moved off dev2 to vienna2 on 2026-12-02 (dev2's one
+# disk kept filling; vienna2 has 3.2 TB free on /mnt/vdb).
+#
+#   docker compose -f hub-compose.yml --env-file ~/pitbot/crawler.env -p pitbot-hub up -d
+#
+# PITBOT_HUB_DATA (crawler.env) puts Redis' AOF on the big disk, e.g. /mnt/vdb/pitbot/hub.
+name: pitbot-hub
+
+services:
+  redis:
+    image: redis:8-alpine
+    # Same settings as deploy/crawler/docker-compose.yml, for the same reasons: orphaned
+    # temp-*.rdb / temp-rewriteaof-*.aof from killed forks swept at start, no RDB snapshots,
+    # 4 GB of data with room for a rewrite fork.
+    command:
+      - sh
+      - -c
+      - >-
+        rm -f /data/temp-*.rdb /data/temp-rewriteaof-*.aof;
+        exec redis-server --appendonly yes --save "" --maxmemory 4gb --maxmemory-policy noeviction
+    volumes: ['${PITBOT_HUB_DATA:?set PITBOT_HUB_DATA in crawler.env}/redis:/data']
+    ports: ['127.0.0.1:6396:6379']
+    mem_limit: 8g
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 15s
+
+  obscura-1: &obscura
+    image: h4ckf0r0day/obscura
+    command: ['mcp', '--http', '--host', '0.0.0.0', '--port', '3000', '--user-agent', 'Mozilla/5.0 (compatible; pitbot/0.1; +https://pit.world/bot)']
+    environment:
+      OBSCURA_MCP_TOKEN: ${OBSCURA_MCP_TOKEN:?set OBSCURA_MCP_TOKEN in crawler.env}
+    ports: ['127.0.0.1:3101:3000']
+    # 1g was OOM-killed every 10-20 min on dev2 (2026-11-08).
+    mem_limit: 8g
+    restart: unless-stopped
+
+  obscura-2:
+    <<: *obscura
+    ports: ['127.0.0.1:3102:3000']
