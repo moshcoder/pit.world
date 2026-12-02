@@ -242,6 +242,46 @@ export function articleText(html: string): string {
 
 const PAGE_TITLE = /<title[^>]*>([\s\S]*?)<\/title>/i
 
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", mdash: '—', ndash: '–', hellip: '…', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', middot: '·', copy: '©', reg: '®', trade: '™', times: '×', rarr: '→', larr: '←', bull: '•', deg: '°', euro: '€', pound: '£' }
+
+/** Named and numeric HTML entities, decoded. */
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m
+    }
+    return ENTITIES[e.toLowerCase()] ?? m
+  })
+}
+
+/**
+ * The whole readable page, one block per line: headings, paragraphs, list
+ * items, table rows (cells joined with " · ") and text in plain divs all keep
+ * their own line, so a data page (a report, a table, a dashboard) reads as
+ * itself instead of only its <p> prose (articleText) or one flattened run of
+ * words (htmlText). Menus, headers, footers, forms, scripts and styles go.
+ */
+export function readableText(html: string): string {
+  const BLOCK = 'p|div|section|article|main|li|ul|ol|dl|dt|dd|tr|table|thead|tbody|tfoot|h[1-6]|blockquote|pre|figure|figcaption|summary|details|caption'
+  const body = html
+    .replace(/<(head|title|script|style|noscript|svg|nav|header|footer|form|aside|iframe|template|button|select|dialog)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(td|th)>\s*<(td|th)\b[^>]*>/gi, ' · ')
+    .replace(new RegExp(`<\\/?(?:${BLOCK})\\b[^>]*>`, 'gi'), '\n')
+    .replace(/<[^>]+>/g, '')
+  const out: string[] = []
+  for (const raw of decodeEntities(body).split('\n')) {
+    const line = raw.replace(/[ \t\u00a0]+/g, ' ').trim()
+    if (!line || line === '·') continue
+    // The same line twice in a row is layout (a label repeated for mobile), not content.
+    if (out[out.length - 1] === line) continue
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
 export function htmlText(html: string): string {
   const title = PAGE_TITLE.exec(html)?.[1] ?? ''
   const meta = /<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(html)?.[1] ?? ''
@@ -300,7 +340,7 @@ const INTERSTITIAL = /(not a (ro)?bot|verify(ing)? you are human|just a moment|e
  * Only `blocked` is the site's doing, so only `blocked` ever counts against it (src/reader-health.ts).
  */
 export type ReadState = 'ok' | 'blocked' | 'down' | 'private'
-export type Read = { text: string; state: ReadState; title?: string; article?: string }
+export type Read = { text: string; state: ReadState; title?: string; article?: string; readable?: string }
 
 /** Statuses that mean the site turned the reader away, not that it is broken for everyone. */
 const REFUSED = new Set([401, 403, 429, 451, 503])
@@ -412,7 +452,13 @@ export async function fetchRead(raw: string, fetchImpl: Fetch = fetch, resolve: 
     reader.cancel().catch(() => {})
     const text = htmlText(html)
     if (INTERSTITIAL.test(text.slice(0, 600))) return { text: '', state: 'blocked' }
-    return { text, state: enough(text) ? 'ok' : 'blocked', title: PAGE_TITLE.exec(html)?.[1]?.replace(/\s+/g, ' ').trim() ?? '', article: articleText(html) }
+    return {
+      text,
+      state: enough(text) ? 'ok' : 'blocked',
+      title: decodeEntities(PAGE_TITLE.exec(html)?.[1]?.replace(/\s+/g, ' ').trim() ?? ''),
+      article: articleText(html),
+      readable: readableText(html),
+    }
   }
   return { text: '', state: 'down' }
 }

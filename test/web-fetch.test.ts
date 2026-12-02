@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { RateLimiter } from '../src/ratelimit.js'
-import { fetchRead, type Read } from '../src/summarize.js'
+import { fetchRead, readableText, type Read } from '../src/summarize.js'
 import { createWebFetch, normalizeTarget, WEB_FETCH_HOST } from '../src/web-fetch.js'
 
 const ARTICLE = 'The quick brown fox jumps over the lazy dog. '.repeat(10)
@@ -101,5 +101,50 @@ describe('web.fetch.pit.world', () => {
       expect((await fetchRead(url, spy)).state).toBe('private')
     }
     expect(fetched).toBe(false)
+  })
+})
+
+describe('the page and its footer', () => {
+  it('serves the footer stylesheet it links (the host is its own app)', async () => {
+    const { get } = app(ok)
+    const page = await (await get('/')).text()
+    const href = /<link rel="stylesheet" href="([^"]+)"/.exec(page)?.[1] ?? ''
+    expect(href.startsWith('/pfs-footer.css')).toBe(true)
+    const css = await get(href)
+    expect(css.status).toBe(200)
+    expect(css.headers.get('content-type')).toContain('text/css')
+  })
+
+  it('shows the whole readable page, one paragraph per line, over the <p>-only article', async () => {
+    const readable = ['Overall', '55/100', 'RSI(14) · 53.5', ...Array.from({ length: 30 }, (_, i) => `Row ${i} of the report with enough words to count.`)].join('\n')
+    const { get } = app(async () => ({ text: ARTICLE, state: 'ok', title: 'Report', article: ARTICLE, readable }))
+    const html = await (await get('/?url=example.com/report')).text()
+    expect(html).toContain('<p>Overall</p>')
+    expect(html).toContain('<p>55/100</p>')
+    expect(html).toContain('<p>RSI(14) · 53.5</p>')
+    const json = (await (await get('/?url=example.com/report&format=json')).json()) as { text: string }
+    expect(json.text).toBe(readable)
+  })
+})
+
+describe('readableText', () => {
+  it('keeps headings, items and table rows on their own lines and drops the chrome', () => {
+    const html = `<html><head><title>T</title><style>.x{}</style></head><body>
+<nav><a href="/">Home</a></nav><header>Site header</header>
+<main><h1>WCC &mdash; WESCO</h1><div class="k">Overall</div><div class="v">55/100</div>
+<ul><li>Catalyst &amp; one</li><li>Catalyst two</li></ul>
+<table><tr><th>RSI(14)</th><td>53.5</td></tr><tr><th>MACD</th><td>-7.938</td></tr></table>
+<p>Prose with&nbsp;a&#160;space &#x27;quoted&#x27;.</p><p>Prose with&nbsp;a&#160;space &#x27;quoted&#x27;.</p>
+<script>var secret = 1</script></main><footer>Footer links</footer></body></html>`
+    expect(readableText(html).split('\n')).toEqual([
+      'WCC — WESCO',
+      'Overall',
+      '55/100',
+      'Catalyst & one',
+      'Catalyst two',
+      'RSI(14) · 53.5',
+      'MACD · -7.938',
+      "Prose with a space 'quoted'.",
+    ])
   })
 })
