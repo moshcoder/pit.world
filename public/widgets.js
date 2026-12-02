@@ -80,19 +80,24 @@ async function finishSignIn() {
 
 // ---- the row under each result -------------------------------------------------------------------------
 const CSS = `
-.pit-tools{display:flex;flex-wrap:wrap;align-items:center;gap:.375rem;margin-top:.375rem;font-size:.8125rem}
-.pit-tools button,.pit-tools a.pit-btn{font:inherit;line-height:1.2;padding:.2rem .55rem;border:1px solid color-mix(in srgb,currentColor 35%,transparent);border-radius:999px;background:transparent;color:inherit;cursor:pointer;text-decoration:none;min-width:0}
-.pit-tools button:hover,.pit-tools a.pit-btn:hover{border-color:currentColor}
-.pit-tools button[aria-pressed="true"]{background:currentColor}
-.pit-tools button[aria-pressed="true"]>span{filter:invert(1)}
-.pit-tools button:disabled{opacity:.6;cursor:progress}
-.pit-vote{display:inline-flex;align-items:center;gap:.25rem}
-.pit-vote output{min-width:1.25em;text-align:center;font-variant-numeric:tabular-nums}
-.pit-out{flex-basis:100%;margin:.25rem 0 0;font-size:.875rem}
+.pit-tools{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin-top:.5rem;font-size:.8125rem;line-height:1}
+.pit-tools [hidden]{display:none!important}
+.pit-tools.pit-tools button,.pit-tools.pit-tools a.pit-btn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;font:inherit;font-size:.8125rem;line-height:1;height:1.75rem;padding:0 .7rem;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:999px;color:inherit;cursor:pointer;white-space:nowrap;transition:border-color .12s,background-color .12s}
+.pit-tools.pit-tools button:hover,.pit-tools.pit-tools a.pit-btn:hover{border-color:currentColor;background:color-mix(in srgb,currentColor 8%,transparent)}
+.pit-tools.pit-tools button:focus-visible,.pit-tools.pit-tools a.pit-btn:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.pit-tools.pit-tools button:disabled{opacity:.55;cursor:progress}
+.pit-vote{display:inline-flex;align-items:center;height:1.75rem;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:999px;overflow:hidden}
+.pit-tools.pit-tools .pit-vote button{border:0;border-radius:0;height:100%;padding:0 .55rem;font-size:.625rem}
+.pit-vote output{min-width:1.1em;padding:0 .1rem;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.pit-vote output:empty{min-width:0;padding:0;width:1px;height:60%;background:color-mix(in srgb,currentColor 28%,transparent)}
+.pit-tools.pit-tools .pit-up[aria-pressed="true"]{color:#ff6a00;background:color-mix(in srgb,#ff6a00 16%,transparent)}
+.pit-tools.pit-tools .pit-down[aria-pressed="true"]{color:#6d7dff;background:color-mix(in srgb,#6d7dff 16%,transparent)}
+.pit-out{flex-basis:100%;margin:.35rem 0 0;font-size:.875rem;line-height:1.5}
 .pit-out[data-kind="wait"],.pit-out[data-kind="err"]{opacity:.8}
-.pit-out audio{display:block;width:100%;max-width:28rem;margin-top:.25rem}
-.pit-account{font-size:.8125rem;opacity:.85;margin:.5rem 0}
-.pit-account button{font:inherit;background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer}`
+.pit-out audio{display:block;width:100%;max-width:28rem;margin-top:.35rem}
+.pit-tools.pit-tools .pit-out button{height:auto;padding:0;border:0;text-decoration:underline}
+.pit-account{font-size:.8125rem;opacity:.85;margin:.75rem 0}
+.pit-account button{all:unset;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}`
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag)
