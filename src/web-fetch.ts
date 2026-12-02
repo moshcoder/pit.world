@@ -11,7 +11,7 @@
 import { Hono } from 'hono'
 import { footerSnippet } from './footer.js'
 import { RateLimiter } from './ratelimit.js'
-import { ringFooter, ringFooterCssUrl } from './ring-footer.js'
+import { ringFooter, ringFooterCss, ringFooterCssUrl } from './ring-footer.js'
 import { fetchRead, type Read } from './summarize.js'
 
 export const WEB_FETCH_HOST = 'web.fetch.pit.world'
@@ -71,9 +71,10 @@ function form(value = ''): string {
 
 const API = `<p class="api">For scripts and agents: <code>GET https://${WEB_FETCH_HOST}/?url=&lt;page&gt;&amp;format=json</code> returns <code>{url, title, text, state}</code>; <code>format=text</code> returns the text alone.</p>`
 
+/** One paragraph per line: readable text keeps each heading, row and item on its own line. */
 function paragraphs(text: string): string {
   return text
-    .split(/\n{2,}|(?<=[.!?])\s{2,}/)
+    .split(/\n+|(?<=[.!?])\s{2,}/)
     .map((p) => p.trim())
     .filter(Boolean)
     .map((p) => `<p>${esc(p)}</p>`)
@@ -88,6 +89,11 @@ export function createWebFetch(options: { read?: Reader; limiter?: RateLimiter }
 
   app.get('/health', (c) => c.json({ ok: true, site: WEB_FETCH_HOST }))
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /?\nAllow: /$\n'))
+  // The footer stylesheet the page links (relative): pit.world's own host serves it, but this
+  // host is its own app, so without this route the footer rendered unstyled (2026-12-02).
+  app.get('/pfs-footer.css', (c) =>
+    c.body(ringFooterCss(), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }),
+  )
 
   app.get('/', async (c) => {
     const raw = c.req.query('url')
@@ -109,7 +115,10 @@ export function createWebFetch(options: { read?: Reader; limiter?: RateLimiter }
     }
 
     const result = await read(target).catch((): Read => ({ text: '', state: 'down' }))
-    const text = (result.article && result.article.length > 200 ? result.article : result.text) ?? ''
+    // The whole page with its structure (readableText) beats the <p>-only article, which
+    // dropped everything a data page holds in divs, lists and tables (2026-12-02, an
+    // advis0r stock report came back as 14 lines of its ~320).
+    const text = (result.readable && result.readable.length > 200 ? result.readable : result.article && result.article.length > 200 ? result.article : result.text) ?? ''
     const ok = result.state === 'ok' && text.length > 0
     const status = ok ? 200 : result.state === 'private' ? 400 : 502
     c.header('cache-control', 'no-store')
