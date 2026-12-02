@@ -266,7 +266,7 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect(names).not.toContain('acme-plumbing.com')
     expect((await h.listings.get('acme-plumbing.com'))!.ring).toBe(false)
     expect(await (await h.request('/b/acme-plumbing.com/edit')).text()).not.toContain('Leave the ring')
-    expect(names.slice(0, 22)).toEqual([
+    expect(names.slice(0, 23)).toEqual([
       'pit.world',
       'seo.rank',
       'family.ancestry',
@@ -288,6 +288,7 @@ describe('the pit.world ring: claimed listings join it', () => {
       'board.saas',
       'influencer.marketing.pit.world',
       'security.agent',
+      'dbml.db',
       'sk33p.pwa.pit.world',
     ])
     expect(ring.sites.at(-1)).toMatchObject({ name: 'acme.pit.world', listing: true, moshpit: false, feed: 'https://acme.pit.world/rss.xml' })
@@ -296,7 +297,8 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect((await h.request('/ring/next?from=https%3A%2F%2Fmums.flower%2F&direct=1')).headers.get('location')).toBe('https://board.saas/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Fboard.saas%2F&direct=1')).headers.get('location')).toBe('https://influencer.marketing.pit.world/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Finfluencer.marketing.pit.world%2F&direct=1')).headers.get('location')).toBe('https://security.agent/')
-    expect((await h.request('/ring/next?from=https%3A%2F%2Fsecurity.agent%2F&direct=1')).headers.get('location')).toBe('https://sk33p.pwa.pit.world/')
+    expect((await h.request('/ring/next?from=https%3A%2F%2Fsecurity.agent%2F&direct=1')).headers.get('location')).toBe('https://dbml.db/')
+    expect((await h.request('/ring/next?from=https%3A%2F%2Fdbml.db%2F&direct=1')).headers.get('location')).toBe('https://sk33p.pwa.pit.world/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Fsk33p.pwa.pit.world%2F&direct=1')).headers.get('location')).toBe('https://acme.pit.world/')
     expect((await h.request('/ring/next?from=acme.pit.world')).headers.get('location')).toBe('https://pit.world/')
     expect((await h.request('/ring/prev', { headers: { referer: 'https://www.acme.pit.world/about' } })).headers.get('location')).toBe('https://sk33p.pwa.pit.world/')
