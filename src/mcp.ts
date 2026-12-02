@@ -17,7 +17,7 @@ const PRODUCT_GRAPH = 'https://nichedb.dev/api/v1/products'
  * Tools the remote endpoint (https://pit.world/mcp, anyone, no sign-in) never
  * offers: they write. The promo tools are never registered there either.
  */
-export const PUBLIC_MCP_DENY: ReadonlySet<string> = new Set(['submit_urls', 'edit_listing'])
+export const PUBLIC_MCP_DENY: ReadonlySet<string> = new Set(['submit_urls', 'edit_listing', 'submit_domains'])
 
 export function createMcpServer(client = new PitClient(), opts: { public?: boolean } = {}): McpServer {
   // Typed loosely: the SDK's generic tool() signature recurses past TypeScript's
@@ -61,6 +61,37 @@ export function createMcpServer(client = new PitClient(), opts: { public?: boole
         ? `${r.queued} queued. ${r.accepted.map((a) => `${a.kind}: ${a.url}`).slice(0, 100).join('; ')}${r.rejected.length ? `. Refused: ${r.rejected.map((x) => `${x.url} (${x.error})`).join('; ')}` : ''}. Progress: https://pit.world/status`
         : r.message ?? 'Not submitted.'
       return { content: [{ type: 'text', text }], ...(r.ok ? {} : { isError: true }) }
+    },
+  )
+
+  server.tool(
+    'submit_domains',
+    'Submit domains to the pit.world Directory (pit.world/directory). Each one is validated (DNS, HTTPS, not parked, not already listed), scanned (ThreatCrush reputation, adult, noindex), described and screenshotted (c0mpute), filed in the right category with no human review, and queued for pit.world search. Adult sites go under Adult (18+) only. 50 a day anonymous, 1,000 with a pit login token (PIT_TOKEN). Returns a batchId for batch_status.',
+    { domains: z.union([z.string().min(3).max(200_000), z.array(z.string().min(3).max(2000)).min(1).max(1000)]) },
+    async ({ domains }: { domains: string | string[] }) => {
+      try {
+        const r = await client.bulkSubmit(domains, process.env.PIT_TOKEN ?? process.env.PIT_ADMIN_TOKEN)
+        const refused = r.rejected.slice(0, 50).map((x) => `${x.input} (${x.reason})`)
+        return { content: [{ type: 'text', text: `batchId ${r.batchId}: ${r.accepted} accepted${r.duplicates ? `, ${r.duplicates} duplicates` : ''}${r.truncated ? `, ${r.truncated} over today's allowance` : ''}.${refused.length ? ` Refused: ${refused.join('; ')}.` : ''} Follow with batch_status, or watch ${client.base}/directory/submit#batch=${r.batchId}` }] }
+      } catch (err) {
+        return { content: [{ type: 'text', text: (err as Error).message }], isError: true }
+      }
+    },
+  )
+
+  server.tool(
+    'batch_status',
+    'Progress of a pit.world Directory bulk submission (submit_domains): per domain, which of validate / scan / enrich / publish passed, where it was listed, and why anything was rejected.',
+    { batchId: z.string().min(3).max(64) },
+    async ({ batchId }: { batchId: string }) => {
+      try {
+        const b = await client.bulkStatus(batchId)
+        const lines = b.items.map((i) => `${i.origin} ${i.state}${i.url ? ` ${i.url}` : ''}${i.category ? ` (${i.category})` : ''}${i.reason ? `: ${i.reason}` : ''}`)
+        const counts = Object.entries(b.counts).map(([k, v]) => `${v} ${k}`).join(', ')
+        return { content: [{ type: 'text', text: `${b.finished ? 'finished' : 'running'}: ${counts} of ${b.total}\n${lines.join('\n')}` }] }
+      } catch (err) {
+        return { content: [{ type: 'text', text: (err as Error).message }], isError: true }
+      }
     },
   )
 

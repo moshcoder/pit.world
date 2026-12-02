@@ -219,6 +219,10 @@ export type Entry = {
   source?: string
   sourceUrl?: string
   tags?: string[]
+  /** Bulk submissions: served screenshot and favicon paths, and the long description. */
+  shot?: string
+  icon?: string
+  details?: string
 }
 
 type State = { seen: Record<string, number>; meta: Record<string, SiteMeta> }
@@ -273,6 +277,9 @@ const fromSite = (s: DirectorySite): Entry => ({
   source: s.source,
   ...(s.sourceUrl ? { sourceUrl: s.sourceUrl } : {}),
   ...(s.tags.length ? { tags: s.tags } : {}),
+  ...(s.shot ? { shot: s.shot } : {}),
+  ...(s.icon ? { icon: s.icon } : {}),
+  ...(s.details ? { details: s.details } : {}),
 })
 
 export class Directory {
@@ -417,6 +424,12 @@ export const PER_PAGE = 100
 /** How many of a subcategory's sites its parent category page shows before linking to the rest. */
 const PREVIEW = 30
 
+/** The source of sites filed by the bulk submit flow (src/bulk-directory.ts). */
+export const BULK_SOURCE = 'bulk'
+const siteAnchor = (host: string) => `site-${host}`
+/** A filed site's own page: screenshot, description, where it is filed. */
+export const siteHref = (host: string) => `/directory/site/${encodeURIComponent(host)}`
+
 const inPath = (e: Entry, path: string) => e.paths.some((p) => p === path || p.startsWith(`${path}/`))
 const count = (v: View, path: string) => v.entries.filter((e) => inPath(e, path)).length
 const href = (path: string) => `/directory/${path}`
@@ -450,20 +463,20 @@ function siteList(v: View, list: Entry[], here = ''): string {
   return `<ul class="dir-sites">${list
     .map(
       (e) =>
-        `<li><a href="${esc(e.url)}"${e.source ? ' rel="nofollow noopener"' : ''}>${esc(e.name)}</a>${badges(e, v.now)}${e.about ? ` - ${esc(e.about)}` : ''} <span class="dir-host">${esc(e.host)}</span>${via(e)}${here ? crossList(e, here) : ''}</li>`,
+        `<li id="${esc(siteAnchor(e.host))}">${e.icon ? `<img class="dir-icon" src="${esc(e.icon)}" alt="" width="16" height="16" loading="lazy"> ` : ''}<a href="${esc(e.url)}"${e.source ? ' rel="nofollow noopener"' : ''}>${esc(e.name)}</a>${badges(e, v.now)}${e.about ? ` - ${esc(e.about)}` : ''} <span class="dir-host">${esc(e.host)}</span>${via(e)}${e.source === BULK_SOURCE ? ` <a class="dir-more" href="${esc(siteHref(e.host))}">details</a>` : ''}${here ? crossList(e, here) : ''}</li>`,
     )
     .join('')}</ul>`
 }
 
 const searchBox = (q = '') =>
-  `<form class="dir-search" action="/directory" method="get" role="search"><input type="search" name="q" value="${esc(q)}" placeholder="Search the directory" aria-label="Search the directory"><button type="submit">Search</button> <a href="/directory/new">What's New</a> · <a href="/ring/random">Random Link</a></form>`
+  `<form class="dir-search" action="/directory" method="get" role="search"><input type="search" name="q" value="${esc(q)}" placeholder="Search the directory" aria-label="Search the directory"><button type="submit">Search</button> <a href="/directory/new">What's New</a> · <a href="/ring/random">Random Link</a> · <a href="/directory/submit">Submit Sites</a></form>`
 
 const legend = (v: View) =>
   `<p class="dir-legend"><span class="dir-new">NEW!</span> added in the last two weeks · <span class="dir-cool">&#9733;</span> in the <a href="/ring">pit.world ring</a> · <span class="dir-via">via</span> first listed on a sister directory${v.down ? ` · ${v.down} site${v.down === 1 ? '' : 's'} not answering right now, listed again when they are back` : ''}</p>`
 
 const footer = `<h2>Add your site</h2>
 <p>Every <code>*.pit.world</code> site is listed on its own: register a Moshpit name and it is relayed at <code>&lt;name&gt;.pit.world</code> and shows up here within the hour, filed by what its homepage says it is. A good <code>&lt;title&gt;</code> and meta description get you filed in the right place. <a href="/connect">Get on Moshpit</a> · <a href="/b">claim your listing</a> · <a href="/api/directory">this directory as JSON</a>.</p>
-<p>Any other site: launch it on ${Object.values(SOURCES)
+<p>Any other site: <a href="/directory/submit">submit it here</a> (one or a thousand at once; each is checked, described and filed on its own), or launch it on ${Object.values(SOURCES)
   .map((s) => `<a href="${esc(s.home)}">${esc(s.label)}</a>`)
   .join(', ')} and it is filed here within the hour and read into <a href="/status">pit.world's own index</a>.</p>`
 
@@ -568,6 +581,69 @@ ${searchBox()}
 ${days.length ? days.map((d) => `<h2>${d}</h2>${siteList(v, list.filter((e) => day(e.added) === d), '')}`).join('') : '<p>Nothing new since the directory opened. New Moshpit names and pit.world sites land here the day they go live.</p>'}
 ${launched.length ? `<h2>New from our sister directories</h2>${siteList(v, launched, '')}` : ''}
 ${legend(v)}`,
+  })
+}
+
+/** "computers/software" as "Computers & Internet > Software", linked; null when the path is not in the tree. */
+function pathCrumbs(path: string): string | null {
+  if (path === ADULT.slug) return `<a href="${href(ADULT.slug)}" rel="nofollow">${esc(ADULT.name)}</a>`
+  const [c, s] = path.split('/')
+  const category = CATEGORIES.find((x) => x.slug === c)
+  const sub = category?.subs.find((x) => x.slug === s)
+  return category && sub ? `<a href="${href(category.slug)}">${esc(category.name)}</a> &gt; <a href="${href(path)}">${esc(sub.name)}</a>` : null
+}
+
+/**
+ * One filed site's page (/directory/site/<host>): its screenshot, both descriptions, tags and where
+ * it is filed. An adult entry has a page only for a signed-in member (v.adult is null otherwise), and
+ * that page is never indexed. Null when the host is not filed.
+ */
+export function directorySite(v: View, host: string): { html: string; adult: boolean } | null {
+  const wanted = siteHost(host)
+  if (!wanted) return null
+  const open = v.entries.find((e) => e.host === wanted)
+  const adult = open ? null : (v.adult?.find((e) => e.host === wanted) ?? null)
+  const e = open ?? adult
+  if (!e) return null
+  const where = e.paths.map(pathCrumbs).filter(Boolean)
+  const body = `<p class="dir-crumbs"><a href="/directory">Top</a> &gt; ${where[0] ?? 'Directory'}</p>
+<h1 class="dir-site-name">${e.icon ? `<img class="dir-icon" src="${esc(e.icon)}" alt="" width="24" height="24"> ` : ''}${esc(e.name)}</h1>
+<p><a href="${esc(e.url)}" rel="nofollow noopener">${esc(e.url)}</a></p>
+${e.about ? `<p class="lede">${esc(e.about)}</p>` : ''}
+${e.shot ? `<p><a href="${esc(e.url)}" rel="nofollow noopener"><img class="dir-shot" src="${esc(e.shot)}" alt="Screenshot of ${esc(e.host)}" width="1280" height="800" loading="lazy"></a></p>` : ''}
+${e.details && e.details !== e.about ? `<p>${esc(e.details)}</p>` : ''}
+${e.tags?.length ? `<p class="dir-tags">Tags: ${e.tags.map((t) => esc(t)).join(', ')}</p>` : ''}
+<p>Filed in: ${where.join('; ') || 'not filed yet'}${e.added ? ` · added ${new Date(e.added).toISOString().slice(0, 10)}` : ''}</p>
+<p class="muted">Listed through <a href="/directory/submit">bulk submit</a>: checked, scanned and described automatically. <a href="/directory">Back to the directory</a>.</p>`
+  return {
+    adult: Boolean(adult),
+    html: docPage({
+      title: `${e.name} · The pit.world Directory`,
+      description: (e.about || `${e.host} in the pit.world Directory.`).slice(0, 300),
+      path: siteHref(e.host),
+      ...(adult ? { noindex: true } : {}),
+      body,
+    }),
+  }
+}
+
+/** /directory/submit: the bulk submit paste page. `widget` is @profullstack/bulk-submit's markup without inline style or script (the CSP allows neither). */
+export function directorySubmitPage(widget: string, caps: { anonymous: number; member: number }): string {
+  return docPage({
+    title: 'Submit sites in bulk · The pit.world Directory',
+    description: 'Paste a list of domains: each one is validated, scanned, described, screenshotted and filed in the pit.world Directory on its own, with no human review.',
+    path: '/directory/submit',
+    head: '<link rel="stylesheet" href="/directory/submit.css">',
+    body: `<p class="dir-crumbs"><a href="/directory">Top</a> &gt; Submit</p>
+${widget}
+<h2>How it works</h2>
+<ol class="dir-steps">
+<li><b>Validate</b>: DNS, HTTPS, a real HTML homepage, not parked or for sale, not already listed.</li>
+<li><b>Scan</b>: ThreatCrush reputation, adult content, and whether the site asks not to be indexed.</li>
+<li><b>Enrich</b>: title, favicon, feeds, a screenshot, and a short and long description plus a category written by c0mpute.</li>
+<li><b>Submit</b>: filed in the directory and queued for <a href="/status">pit.world's own search index</a>.</li>
+</ol>
+<p class="muted">Anyone may paste up to ${caps.anonymous} domains a day; <a href="/signin?next=/directory/submit">signed-in</a> members up to ${caps.member.toLocaleString('en-US')}. Adult sites are filed under ${esc(ADULT.name)} only. Also from the command line (<code>pit directory submit &lt; domains.txt</code>), the API (<code>POST /api/submit/bulk</code>) and the MCP tools <code>submit_domains</code> and <code>batch_status</code>.</p>`,
   })
 }
 

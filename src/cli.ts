@@ -45,6 +45,10 @@ const HELP = `pit: private search, and the Moshpit network (https://pit.world)
   pit pros [WORDS] [--category SLUG] [--near PLACE]
                                the pro directory: verified and licensed businesses, labeled paid features
   pit categories               the directory's categories
+  pit directory submit [DOMAIN...] [--file F] [--no-wait]   < domains.txt
+                               file sites in pit.world/directory: each is validated, scanned,
+                               described and filed on its own (50 a day; 1,000 after pit login)
+  pit directory status BATCH   progress of a submission
   pit quote DOMAIN --name N --email E --message M [--phone P]
                                ask one listed pro for a quote; they reply to your email
   pit votes KIND TARGET [--q WORDS]
@@ -268,6 +272,50 @@ export async function main(argv: string[], out: Out = { log: (t) => console.log(
           if (r.total > r.results.length) out.log(`… ${r.total - r.results.length} more (use -n or the web: https://pit.world/pros)`)
         }
         return 0
+      }
+      case 'directory': {
+        const [sub, ...more] = words
+        const saved = (await import('./login.js')).savedToken()
+        const token = process.env.PIT_TOKEN ?? process.env.PIT_ADMIN_TOKEN ?? (saved && saved.base === client.base ? saved.token : undefined)
+        const watch = async (batchId: string) => {
+          const printed = new Set<string>()
+          for (;;) {
+            const b = await client.bulkStatus(batchId)
+            for (const it of b.items) {
+              if (printed.has(it.id) || it.state === 'queued' || it.state === 'running') continue
+              printed.add(it.id)
+              if (json) out.log(JSON.stringify(it))
+              else out.log(`${it.state === 'done' ? 'listed  ' : it.state.padEnd(8)} ${it.origin}${it.url ? `  ${it.url}` : ''}${it.category ? `  (${it.category})` : ''}${it.reason ? `  ${it.reason}` : ''}`)
+            }
+            if (b.finished) {
+              if (!json) out.error(`done: ${b.counts.done ?? 0} listed, ${b.counts.rejected ?? 0} rejected, ${b.counts.failed ?? 0} failed of ${b.total}`)
+              return (b.counts.failed ?? 0) === 0 ? 0 : 1
+            }
+            await new Promise((r) => setTimeout(r, 3000))
+          }
+        }
+        if (sub === 'status') {
+          if (!more[0]) return usage(out, 'pit directory status BATCH')
+          return watch(more[0])
+        }
+        if (sub !== 'submit') return usage(out, 'pit directory submit [DOMAIN...] [--file F] < domains.txt | pit directory status BATCH')
+        const fileAt = more.indexOf('--file')
+        const noWait = more.includes('--no-wait')
+        const inline = more.filter((w, i) => w !== '--no-wait' && (fileAt === -1 || (i !== fileAt && i !== fileAt + 1)))
+        const fromFile = fileAt === -1 ? '' : await Bun.file(more[fileAt + 1] ?? '').text()
+        const fromStdin = !inline.length && fileAt === -1 && !process.stdin.isTTY ? await Bun.stdin.text() : ''
+        const list = [inline.join('\n'), fromFile, fromStdin].filter((t) => t.trim()).join('\n')
+        if (!list.trim()) return usage(out, 'pit directory submit [DOMAIN...] [--file F] < domains.txt')
+        const r = await client.bulkSubmit(list, token)
+        if (json && noWait) {
+          out.log(JSON.stringify(r, null, 2))
+          return 0
+        }
+        if (!json) {
+          out.error(`batch ${r.batchId}: ${r.accepted} accepted${r.duplicates ? `, ${r.duplicates} duplicates` : ''}${r.truncated ? `, ${r.truncated} over today's allowance` : ''}${r.rejected.length ? `, ${r.rejected.length} refused` : ''}. Watch: ${client.base}/directory/submit#batch=${r.batchId}`)
+          for (const x of r.rejected.slice(0, 50)) out.log(`refused  ${x.input}  ${x.reason}`)
+        }
+        return noWait ? 0 : watch(r.batchId)
       }
       case 'categories': {
         const r = await client.categories()

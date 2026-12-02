@@ -28,9 +28,27 @@ export type DirectorySite = {
   /** The listing's page on the sister directory, when it came from one. */
   sourceUrl: string
   added: number
+  /** Bulk submissions (src/bulk-directory.ts): a served screenshot and favicon path, and the longer description. */
+  shot: string
+  icon: string
+  details: string
 }
 
-export type SiteInput = { name?: unknown; url?: unknown; description?: unknown; tags?: unknown; path: string; source: string; sourceUrl?: unknown }
+export type SiteInput = {
+  name?: unknown
+  url?: unknown
+  description?: unknown
+  tags?: unknown
+  path: string
+  source: string
+  sourceUrl?: unknown
+  shot?: unknown
+  icon?: unknown
+  details?: unknown
+}
+
+/** A served local path (/directory/shots/...), never a remote or data: URL: the CSP allows images from 'self' only. */
+const localPath = (value: unknown) => (typeof value === 'string' && /^\/directory\/shots\/[a-z0-9.-]+\.(png|jpg|webp|ico|gif)$/.test(value) ? value : '')
 
 const text = (value: unknown, max: number) =>
   typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : ''
@@ -85,19 +103,35 @@ export class DirectorySites {
       host TEXT PRIMARY KEY, url TEXT NOT NULL, name TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
       path TEXT NOT NULL, source TEXT NOT NULL, source_url TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL)`)
     db.run('CREATE INDEX IF NOT EXISTS directory_sites_path ON directory_sites (path)')
+    // Added for bulk submissions (2026-12): screenshot, favicon and the long description.
+    const have = new Set((db.query('PRAGMA table_info(directory_sites)').all() as Array<{ name: string }>).map((c) => c.name))
+    for (const col of ['shot', 'icon', 'details']) if (!have.has(col)) db.run(`ALTER TABLE directory_sites ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`)
     // What each sister feed has already handed over, so a listing is read once.
     db.run('CREATE TABLE IF NOT EXISTS directory_feed_seen (source TEXT NOT NULL, id TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (source, id))')
   }
 
   private read() {
     if (this.cache && this.now() - this.cache.at < this.ttl) return this.cache
-    const rows = (this.db.query('SELECT host, url, name, about, tags, path, source, source_url, added_at FROM directory_sites ORDER BY name COLLATE NOCASE, host').all() as any[]).map(
+    const rows = (this.db.query('SELECT host, url, name, about, tags, path, source, source_url, added_at, shot, icon, details FROM directory_sites ORDER BY name COLLATE NOCASE, host').all() as any[]).map(
       (r): DirectorySite => {
         let tags: string[] = []
         try {
           tags = (JSON.parse(r.tags) as unknown[]).filter((t): t is string => typeof t === 'string')
         } catch {}
-        return { host: r.host, url: r.url, name: r.name, about: r.about, tags, path: r.path, source: r.source, sourceUrl: r.source_url, added: r.added_at }
+        return {
+          host: r.host,
+          url: r.url,
+          name: r.name,
+          about: r.about,
+          tags,
+          path: r.path,
+          source: r.source,
+          sourceUrl: r.source_url,
+          added: r.added_at,
+          shot: r.shot ?? '',
+          icon: r.icon ?? '',
+          details: r.details ?? '',
+        }
       },
     )
     this.cache = { at: this.now(), rows, open: rows.filter((r) => !isAdultPath(r.path)), adult: rows.filter((r) => isAdultPath(r.path)) }
@@ -148,17 +182,18 @@ export class DirectorySites {
     const have = this.db.query('SELECT path FROM directory_sites WHERE host = ?').get(host) as { path: string } | null
     const tags = [...new Set((Array.isArray(input.tags) ? input.tags : []).map((t) => text(t, 40).toLowerCase()).filter(Boolean))].slice(0, 12)
     const sourceUrl = siteUrl(input.sourceUrl) ?? ''
+    const media = [localPath(input.shot), localPath(input.icon), text(input.details, 900)]
     if (isAdultPath(input.path)) this.dropBusinessListing(host)
     if (have) {
       if (!isAdultPath(input.path) || isAdultPath(have.path)) return 'exists'
-      this.db.run('UPDATE directory_sites SET path = ?, url = ?, name = ?, about = ?, tags = ?, source = ?, source_url = ? WHERE host = ?', [
-        input.path, url, name, text(input.description, 300), JSON.stringify(tags), input.source, sourceUrl, host,
+      this.db.run('UPDATE directory_sites SET path = ?, url = ?, name = ?, about = ?, tags = ?, source = ?, source_url = ?, shot = ?, icon = ?, details = ? WHERE host = ?', [
+        input.path, url, name, text(input.description, 300), JSON.stringify(tags), input.source, sourceUrl, ...media, host,
       ])
       this.cache = null
       return 'moved'
     }
-    this.db.run('INSERT INTO directory_sites (host, url, name, about, tags, path, source, source_url, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
-      host, url, name, text(input.description, 300), JSON.stringify(tags), input.path, input.source, sourceUrl, this.now(),
+    this.db.run('INSERT INTO directory_sites (host, url, name, about, tags, path, source, source_url, added_at, shot, icon, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+      host, url, name, text(input.description, 300), JSON.stringify(tags), input.path, input.source, sourceUrl, this.now(), ...media,
     ])
     this.cache = null
     return 'added'
