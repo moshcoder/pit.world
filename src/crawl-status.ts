@@ -185,25 +185,34 @@ export function fmt(value: number): string {
 }
 
 /**
- * Ask the crawler. Loopback, a short leash, and a few seconds of memory so a busy page
+ * Ask the crawler. Loopback, a leash, and a few seconds of memory so a busy page
  * does not hammer it.
  *
  * One missed answer is not an outage. The crawler shares a box with everything else and
- * answers /stats off the same event loop that renews its job locks, so a single call can
- * run past the leash while the crawler is perfectly healthy -- and "Offline" is the one
- * thing this page should not say wrongly, having said it for fourteen hours when it was
- * true. So a failure inside `graceMs` of a good answer reports that answer, with the
- * timestamp it was taken; only a crawler that has been quiet for longer reads as offline.
+ * answers /stats off the same event loop that renews its job locks, so a call can run past
+ * the leash while the crawler is perfectly healthy -- and "Offline" is the one thing this
+ * page should not say wrongly, having said it for fourteen hours when it was true.
+ *
+ * 2026-12-02: the index API lives on vienna behind an SSH tunnel, on a box that also runs
+ * c0mpute's CPU image jobs. Under that load /stats answered in 0.5 s most of the time and
+ * 15-20 s now and then, so a 3 s leash with a 60 s grace flipped this page to Offline every
+ * few minutes while 117M pages sat indexed. So:
+ *  - one refresh at a time (callers share it), with a 10 s leash;
+ *  - once there is a good report, callers get it at once and the refresh runs behind them,
+ *    so the page never waits on a slow crawler;
+ *  - a failure inside `graceMs` (10 minutes) of a good answer reports that answer and says
+ *    how old it is; only a crawler quiet for longer reads as offline.
  */
-export function createCrawlStatus(url: string, fetchImpl: typeof fetch = fetch, ttlMs = 5_000, graceMs = 60_000) {
+export function createCrawlStatus(url: string, fetchImpl: typeof fetch = fetch, ttlMs = 5_000, graceMs = 600_000, leashMs = 10_000) {
   let cached: { at: number; value: CrawlStatus } | null = null
   let lastGood: { at: number; value: CrawlStatus } | null = null
-  return async function status(): Promise<CrawlStatus> {
-    if (cached && Date.now() - cached.at < ttlMs) return cached.value
+  let inflight: Promise<CrawlStatus> | null = null
+
+  async function refresh(): Promise<CrawlStatus> {
     let report: CrawlerReport | null = null
     try {
       // threatcrush-disable-next-line js-ssrf-outbound-request  fixed loopback address from configuration (CRAWLER_STATUS_URL), never from a request
-      const response = await fetchImpl(`${url.replace(/\/+$/, '')}/stats`, { signal: AbortSignal.timeout(3_000) })
+      const response = await fetchImpl(`${url.replace(/\/+$/, '')}/stats`, { signal: AbortSignal.timeout(leashMs) })
       if (response.ok) report = (await response.json()) as CrawlerReport
     } catch {
       report = null
@@ -211,8 +220,23 @@ export function createCrawlStatus(url: string, fetchImpl: typeof fetch = fetch, 
     const now = Date.now()
     let value = describe(report)
     if (report) lastGood = { at: now, value }
-    else if (lastGood && now - lastGood.at < graceMs) value = lastGood.value
+    else if (lastGood && now - lastGood.at < graceMs) value = stale(lastGood.value, now - lastGood.at)
     cached = { at: now, value }
     return value
   }
+
+  return async function status(): Promise<CrawlStatus> {
+    if (cached && Date.now() - cached.at < ttlMs) return cached.value
+    // Never rejects: a background refresh nobody awaits must not become an unhandled rejection.
+    if (!inflight) inflight = refresh().catch(() => cached?.value ?? describe(null)).finally(() => { inflight = null })
+    // Something good to show: show it now and let the refresh land for the next caller.
+    if (cached?.value.reachable) return cached.value
+    return inflight
+  }
+}
+
+/** A good report shown after the crawler missed its leash: the same numbers, said to be old. */
+function stale(value: CrawlStatus, ageMs: number): CrawlStatus {
+  const age = ageMs < 90_000 ? `${Math.max(1, Math.round(ageMs / 1000))} seconds` : `${Math.round(ageMs / 60_000)} minutes`
+  return { ...value, summary: `${value.summary} The crawler is slow to answer right now (its box is busy); these figures are from ${age} ago.` }
 }
