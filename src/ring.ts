@@ -69,6 +69,7 @@ export const RING: RingSite[] = [
   { name: 'dev.agents', about: 'Agentic software toolchain on c0mpute: build an app from a prompt, run planner + parallel coder agents to a PR, scan and fix security bugs, load 1,900 agents and skills. API, MCP, CLI.', moshpit: true, keywords: ['coding agent', 'ai coding agents', 'app builder', 'security scanner', 'autofix', 'agent skills', 'multi-agent'] },
   { name: 'sk33p.pwa.pit.world', about: 'sk33p: a spreadsheet for the terminal (opens and saves .xlsx, 344 Excel functions) plus a hosted formula API and remote MCP for agents. Free tier; Pro via CoinPay.', moshpit: false, keywords: ['spreadsheet', 'terminal spreadsheet', 'xlsx', 'excel formulas', 'excel api', 'xlsx to csv', 'spreadsheet mcp'] },
   { name: 'gov.procurement', about: 'Government contract bids (SAM.gov, LA County, forwarded digests): reads the RFP, scores the fit, drafts the proposal and queues every human step. Never submits for you. API, MCP, CLI.', moshpit: true, keywords: ['government contracts', 'rfp', 'government bids', 'sam.gov', 'proposal writing', 'procurement'] },
+  { name: 'ghost.writer', about: 'AI ghostwriter for SEO articles: researches what ranks for a keyword, outlines, writes section by section in your brand voice with sources, FAQ and internal links, scores it, publishes to WordPress or Ghost. Pay per word. API, MCP, CLI.', moshpit: true, keywords: ['ai writer', 'seo writer', 'ai article writer', 'seo articles', 'blog writer', 'content writer', 'ghostwriter', 'wordpress'] },
 ]
 
 let source: (() => ListingMember[]) | null = null
