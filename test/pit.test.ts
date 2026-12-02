@@ -864,12 +864,22 @@ describe('/build', () => {
     // Variant A (the page as it was): Start building goes through /build/go, which hands off to chovy.com.
     const html = await (await request('/build?variant=a')).text()
     expect(html).toContain('action="/build/go"')
-    expect(html).toContain('$49')
-    expect(html).toContain('$2')
-    expect(await (await request('/')).text()).toContain('href="/build"')
+    expect(html).toContain('<b>$9</b>')
+    expect(html).toContain('<b>$2 a month</b>')
+    expect(html).not.toContain('$49')
+    // The yearly plan: $20, the build free, flagged most popular with the saving against $9 + 11 x $2.
+    expect(html).toContain('<b>$20</b>')
+    expect(html).toContain('<span class="badge badge-popular">Most popular</span>')
+    expect(html).toContain('<span class="badge badge-save">Save 35%</span>')
+    expect(html).toContain('<s>$31</s> on the monthly plan')
+    expect(html).toContain('<b>The build is free</b>')
+    const home = await (await request('/')).text()
+    expect(home).toContain('href="/build"')
+    expect(home).toContain('Build an app: $9 + $2/mo, or $20 a year with the build free')
     expect(await (await request('/sitemaps/pages.xml')).text()).toContain('https://pit.world/build')
     expect(html).toContain('We build it. We host it.')
-    expect(html).toContain('$49 to build, including the first 30 days, then $2 a month to keep it online.')
+    expect(html).toContain('$9 to build, including the first 30 days, then $2 a month to keep it online. Or pay $20 for a year up front and the build is free.')
+    expect(html).toContain('<title>We build it. We host it. $9 + $2/mo, or $20 a year · pit.world</title>')
     expect(html).not.toContain('action="/build/invoice"')
     expect(html).toContain('id="specs"')
     expect(html).toContain('Up to 1 GB of RAM')
@@ -880,7 +890,7 @@ describe('/build', () => {
     expect(html).toContain('private VPS or a dedicated server with full root access')
   })
 
-  it('bills by pay.agent invoice: $49 now, $2 monthly from day 31, the builder hears, the buyer lands on the invoice', async () => {
+  it('bills by pay.agent invoice: monthly $9 now + $2 from day 31, or yearly $20 once a year; the builder hears, the buyer lands on the invoice', async () => {
     const sent: any[] = []
     const mails: any[] = []
     const payAgent = (async (url: string | URL, init: RequestInit = {}) => {
@@ -906,6 +916,9 @@ describe('/build', () => {
     const html = await page.text()
     expect(html).toContain('action="/build/invoice"')
     expect(html).toContain('<div aria-hidden="true" class="hp"><label>Website<input type="text" name="website"')
+    // The plan picker: yearly first and picked by default.
+    expect(html).toContain('<input type="radio" name="plan" value="yearly" checked>')
+    expect(html).toContain('<input type="radio" name="plan" value="monthly">')
 
     // The INV-043/044 case: a bot that POSTs without ever rendering the page has no token. No invoice, no email.
     const direct = await raw({ idea: 'A booking page for my barbershop with reminders', email: 'bot@example.com', name: 'Bot' }, '203.0.113.20')
@@ -936,15 +949,27 @@ describe('/build', () => {
     expect(seo.headers.get('location')).toBe('/build')
     expect(sent).toHaveLength(0)
 
+    // Monthly, and what a page cached from before the plans sends (no plan field): $9 now, $2 monthly from day 31.
     const ok = await post({ idea: 'A booking page for my barbershop\nwith reminders', email: 'Pat@Example.com', name: 'Pat' })
     expect(ok.status).toBe(302)
     expect(ok.headers.get('location')).toBe('https://pa.test/i/inv-1')
-    expect(sent[0]).toMatchObject({ to_email: 'pat@example.com', to_name: 'Pat', amount_usd: 49, description: 'App build, including the first 30 days online: A booking page for my barbershop' })
+    expect(sent[0]).toMatchObject({ to_email: 'pat@example.com', to_name: 'Pat', amount_usd: 9, description: 'App build, including the first 30 days online: A booking page for my barbershop' })
     expect(sent[0].recurrence).toBeUndefined()
     expect(sent[1]).toMatchObject({ amount_usd: 2, recurrence: 'monthly' })
     expect(new Date(sent[1].due_date).getTime() - new Date(sent[0].due_date).getTime()).toBe(30 * 86_400_000)
     expect(mails[0]).toMatchObject({ to: 'builder@example.com', replyTo: 'pat@example.com' })
     expect(mails[0].text).toContain('https://pa.test/i/inv-2')
+    expect(mails[0].text).toContain('Plan: monthly')
+
+    // Yearly: one $20 invoice due now that CoinPay repeats every year; the build is free.
+    const yearly = await post({ idea: 'A directory of local bakeries with opening hours', email: 'sam@example.com', name: 'Sam', plan: 'yearly' }, '203.0.113.30')
+    expect(yearly.status).toBe(302)
+    expect(yearly.headers.get('location')).toBe('https://pa.test/i/inv-3')
+    expect(sent).toHaveLength(3)
+    expect(sent[2]).toMatchObject({ to_email: 'sam@example.com', amount_usd: 20, recurrence: 'yearly', description: 'App build (free with the year) and the first year online, then $20 a year: A directory of local bakeries with opening hours' })
+    expect(sent[2].due_date).toBe(sent[0].due_date)
+    expect(mails[1].text).toContain('Plan: yearly, $20 a year, build free.')
+    expect(mails[1].subject).toContain('(yearly)')
   })
 })
 

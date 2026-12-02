@@ -572,7 +572,7 @@ export function createApp(deps: Deps) {
     to.searchParams.set('ref', `pitworld-${v.variant}`)
     return c.redirect(to.href, 302)
   })
-  // B's step 2, on pit.world: the idea back, what the $49 covers, one email for the invoice.
+  // B's step 2, on pit.world: the idea back, what you get, the plan, one email for the invoice.
   app.post('/build/plan', async (c) => {
     const form = (await c.req.parseBody()) as Record<string, string>
     const idea = String(form.idea ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim().slice(0, 2000)
@@ -583,7 +583,7 @@ export function createApp(deps: Deps) {
     c.header('cache-control', 'no-store')
     return c.html(buildPlanPage({ idea, invoicing: true, guard: await guardHtml(), pixel: true }))
   })
-  // /build by invoice: two pay.agent invoices ($49 now, $2 a month from day 31), then the buyer sees the first.
+  // /build by invoice: yearly = one $20 invoice repeating yearly; monthly = $9 now + $2 a month from day 31. The buyer lands on the one due now.
   const orderLimit = new RateLimiter(3, 0.2)
   app.post('/build/invoice', async (c) => {
     const cfg = deps.buildInvoicing

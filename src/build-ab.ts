@@ -18,7 +18,7 @@
  *             (through /build/go, then on to chovy.com) or B's "See what you
  *             get" (to /build/plan). The primary metric.
  *   handoff   sent on to chovy.com (A, or B's secondary link)
- *   checkout  a $49 invoice was made (either variant's invoice form)
+ *   checkout  an invoice was made (either variant's invoice form, either plan)
  *   paid      that invoice is paid (checked against pay.agent by the report)
  *
  * A row keeps the random visitor id, the variant, the step and the time.
