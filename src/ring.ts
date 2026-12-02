@@ -69,6 +69,7 @@ export const RING: RingSite[] = [
   { name: 'dev.agents', about: 'Agentic software toolchain on c0mpute: build an app from a prompt, run planner + parallel coder agents to a PR, scan and fix security bugs, load 1,900 agents and skills. API, MCP, CLI.', moshpit: true, keywords: ['coding agent', 'ai coding agents', 'app builder', 'security scanner', 'autofix', 'agent skills', 'multi-agent'] },
   { name: 'sk33p.pwa.pit.world', about: 'sk33p: a spreadsheet for the terminal (opens and saves .xlsx, 344 Excel functions) plus a hosted formula API and remote MCP for agents. Free tier; Pro via CoinPay.', moshpit: false, keywords: ['spreadsheet', 'terminal spreadsheet', 'xlsx', 'excel formulas', 'excel api', 'xlsx to csv', 'spreadsheet mcp'] },
   { name: 'gov.procurement', about: 'Government contract bids (SAM.gov, LA County, forwarded digests): reads the RFP, scores the fit, drafts the proposal and queues every human step. Never submits for you. API, MCP, CLI.', moshpit: true, keywords: ['government contracts', 'rfp', 'government bids', 'sam.gov', 'proposal writing', 'procurement'] },
+  { name: 'holi.days', about: 'An advent calendar for every holiday: Advent, Halloween, Lunar New Year, Ramadan, Hanukkah, Diwali, Black Friday and 30 more, one product behind each door. Book a door; API, MCP, CLI.', moshpit: true, keywords: ['advent calendar', 'holiday calendar', 'advent', 'halloween', 'ramadan', 'hanukkah', 'lunar new year', 'black friday'], feed: 'https://holi.days.pit.world/feed.xml' },
 ]
 
 let source: (() => ListingMember[]) | null = null
