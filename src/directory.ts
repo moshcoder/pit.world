@@ -80,6 +80,7 @@ export const FILED: Record<string, string[]> = {
   'daily.stitcher.pit.world': ['arts/crafts'],
   'deadman.switch.pit.world': ['business/payments', 'computers/security'],
   'demo.indie.pit.world': ['computers/hosting'],
+  'dev.agents.pit.world': ['computers/ai', 'computers/software', 'computers/security'],
   'family.ancestry.pit.world': ['society/genealogy', 'society/family'],
   'family.tree.pit.world': ['society/genealogy', 'society/family'],
   'fineprint.agent.pit.world': ['reference/legal', 'computers/ai'],
