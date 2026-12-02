@@ -29,6 +29,20 @@ export type CorpusOptions = { site?: string; kind?: string; lang?: string; since
 
 export type VoteTally = { item: string; kind?: string; up: number; down: number; score: number }
 
+export type BulkSubmitted = { batchId: string; accepted: number; rejected: Array<{ input: string; reason: string }>; duplicates: number; truncated: number; statusUrl: string }
+export type BulkItem = {
+  id: string
+  origin: string
+  state: 'queued' | 'running' | 'done' | 'rejected' | 'failed'
+  stage: string | null
+  stages: Record<string, { status: string; reason: string | null }>
+  reason: string | null
+  url: string | null
+  title: string | null
+  category: string | null
+}
+export type BulkBatch = { id: string; total: number; counts: Record<string, number>; finished: boolean; items: BulkItem[] }
+
 export class PitClient {
   constructor(
     readonly base = (process.env.PIT_URL ?? 'https://pit.world').replace(/\/+$/, ''),
@@ -119,6 +133,30 @@ export class PitClient {
       body = await this.get(`/api/summarize?url=${encodeURIComponent(url)}`)
     }
     return body
+  }
+
+  /**
+   * Submit domains to the directory (pit.world/directory/submit): each is validated, scanned, described and
+   * filed on its own. `token` (a `pit login` token or the admin token) raises the anonymous 50 a day.
+   */
+  async bulkSubmit(domains: string | string[], token?: string): Promise<BulkSubmitted> {
+    const response = await this.fetchImpl(`${this.base}/api/submit/bulk`, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ domains }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    const data = (await response.json().catch(() => ({}))) as any
+    if (!response.ok) {
+      const retry = response.headers.get('retry-after')
+      throw new Error(`${data?.detail ?? data?.error ?? `HTTP ${response.status}`}${retry ? ` (retry in ${retry}s)` : ''}`)
+    }
+    return data as BulkSubmitted
+  }
+
+  /** Progress of a directory bulk submission: per domain, Validate / Scan / Enrich / Publish and why. */
+  bulkStatus(batchId: string): Promise<BulkBatch> {
+    return this.get(`/api/submit/bulk/${encodeURIComponent(batchId)}`)
   }
 
   /** Put sites, pages, feeds, sitemaps or OPML into pit.world's own index (up to 1,000). */

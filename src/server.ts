@@ -24,6 +24,13 @@ import { neighbors, randomSite, ringJson, ringSites, siteHref, useListings } fro
 import { RingSync } from './ring-sync.js'
 import { Directory, directoryAdult, directoryAdultJson, directoryCategory, directoryHome, directoryJson, directoryNew, directoryPaths, directorySubcategory, seedDirectory, view as directoryView } from './directory.js'
 import { ADULT_SIGN_IN, DirectorySites } from './directory-sites.js'
+import { directorySite, directorySubmitPage } from './directory.js'
+import { BULK_CAPS, createDirectoryBulk, cspSafeWidget, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
+import type { BulkSubmit } from '@profullstack/bulk-submit'
+import { mountHono as mountBulkSubmit } from '@profullstack/bulk-submit/hono'
+import { renderWidget, SCRIPT as BULK_SCRIPT, STYLES as BULK_STYLES } from '@profullstack/bulk-submit/ui'
+import { join as joinPath } from 'node:path'
+import { existsSync as fileExists, readFileSync as readFileBytes } from 'node:fs'
 import { describeRun, importSisters, type SisterResult } from './sister-import.js'
 import { liveCerts, proxiedName, proxyRequest, registrySweep, Targets } from './proxy.js'
 import { backfillFor, featuredFor } from './featured.js'
@@ -117,6 +124,10 @@ export type Deps = {
   directory?: Directory
   /** The filed directory entries (sister imports, Adult), for the staff seeding route; unset means that route is off. */
   directorySites?: DirectorySites
+  /** Bulk submissions to the directory (/directory/submit, /api/submit/bulk); unset means off. */
+  bulk?: BulkSubmit
+  /** Where bulk submit screenshots and favicons are written (served at /directory/shots). */
+  bulkShotsDir?: string
   /** The last sister-directory import run, for /api/directory; unset means not reported. */
   sisterImport?: () => { ran_at: string; sources: Array<SisterResult | { source: string; error: string }> } | null
   /** pit.world accounts (sign in with CoinPay, sign-in for *.pit.world sites); unset means off. */
@@ -654,6 +665,67 @@ export function createApp(deps: Deps) {
       return c.html(directoryHome(v, c.req.query('q') ?? ''))
     })
     app.get('/directory/new', (c) => c.html(directoryNew(current())))
+    // Bulk submit (src/bulk-directory.ts): the paste page, its CSS and script (the CSP allows no inline ones), the API.
+    const bulk = deps.bulk
+    if (bulk) {
+      const widget = cspSafeWidget(
+        renderWidget({
+          action: '/api/submit/bulk',
+          title: 'Submit sites to the directory',
+          intro: 'Paste one domain or a thousand (one per line, or separated by commas or spaces; JSON, CSV and OPML work too). Each one is validated, scanned, described, screenshotted and filed in the right category on its own. Nothing waits for a person.',
+          button: 'Validate, Scan, Submit',
+        }),
+      )
+      app.get('/directory/submit', (c) => c.html(directorySubmitPage(widget, BULK_CAPS)))
+      app.get('/directory/submit.css', (c) => c.body(`${BULK_STYLES}\n${SUBMIT_THEME}`, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+      app.get('/directory/submit.js', (c) => c.body(BULK_SCRIPT, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+      // Who is submitting: an admin (no cap), a signed-in member (an account's cap) or anyone (an IP's cap).
+      const contexts = new WeakMap<Request, Context<Env>>()
+      app.use('/api/submit/bulk', async (c, next) => {
+        if (c.req.method === 'POST' && limited(c)) {
+          c.header('retry-after', '30')
+          return c.json({ error: 'rate_limited', detail: 'Too many requests. Try again shortly.' }, 429)
+        }
+        contexts.set(c.req.raw, c)
+        await next()
+      })
+      mountBulkSubmit(app, bulk, {
+        basePath: '/api/submit/bulk',
+        page: false,
+        identify: (req) => {
+          const c = contexts.get(req)
+          const ip = c?.env?.ip ?? null
+          if (!c) return { account: null, ip }
+          const bearer = (c.req.header('authorization') ?? '').replace(/^Bearer\s+/i, '')
+          const me = member(c)
+          if (subscriberAdmin(c)) return { account: `${UNLIMITED_PREFIX}${me?.sub ?? 'token'}`, ip }
+          if (me) return { account: `acct:${me.sub}`, ip }
+          if (bearer) return null
+          return { account: null, ip }
+        },
+      })
+    }
+    // Screenshots and favicons the bulk flow stored, by file name only.
+    if (deps.bulkShotsDir) {
+      const dirPath = deps.bulkShotsDir
+      app.get('/directory/shots/:file', (c) => {
+        const file = c.req.param('file')
+        const host = file.replace(/(-og|-icon)?\.[a-z]+$/, '')
+        if (!SHOT_FILE.test(file) || !fileExists(joinPath(dirPath, file))) return c.notFound()
+        // An adult site's pictures are a member's alone, like the rest of the category.
+        if (dir.isAdult(host)) {
+          adultHeaders(c)
+          if (!member(c)) return c.notFound()
+        } else c.header('cache-control', 'public, max-age=86400')
+        return c.body(readFileBytes(joinPath(dirPath, file)), 200, { 'content-type': shotType(file) })
+      })
+    }
+    app.get('/directory/site/:host', (c) => {
+      const page = directorySite(current(c), c.req.param('host'))
+      if (!page) return c.notFound()
+      if (page.adult) adultHeaders(c)
+      return c.html(page.html)
+    })
     // The Adult (18+) category: signed-in members only. Anyone else is sent to sign in and comes back here.
     const adultPage = (c: Context<Env>) => {
       adultHeaders(c)
@@ -809,7 +881,7 @@ export function createApp(deps: Deps) {
 - [Training corpus](https://pit.world/api#corpus): GET /api/corpus?q=saas,business,crypto&limit=100&cursor= (full page text, keyset paging; commas = any of the terms). Free preview 20 pages a day, then $1 per 1,000 pages by x402 (per request or credit pack) or CoinPay invoice. GET /api/corpus/stats is free.
 - [Training opt-outs](https://pit.world/api#corpus-policy): pages with noai (X-Robots-Tag or meta robots), TDMRep reservations, or robots.txt rules against AI-training crawlers are never in the corpus.
 - [pitbot](https://pit.world/bot): the crawler, and how to keep it out.
-- MCP: \`claude mcp add pit -- pit mcp\` (tools: search, corpus, summarize, submit_urls, moshpit_resolve, ...)
+- MCP: \`claude mcp add pit -- pit mcp\` (tools: search, corpus, summarize, submit_urls, submit_domains, batch_status, moshpit_resolve, ...)
 - Remote MCP (no sign-in, read-only tools): \`https://pit.world/mcp\` (Streamable HTTP), e.g. \`claude mcp add --transport http pit https://pit.world/mcp\`
 `,
       200,
@@ -1652,12 +1724,38 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   listings.setBlocked((domain) => directorySites.isAdult(domain))
   const directory = env.PIT_DIRECTORY === 'off' ? undefined : new Directory({ file: `${dataDir}/directory.json`, sites: directorySites })
   let sisterRun: { ran_at: string; sources: Array<SisterResult | { source: string; error: string }> } | null = null
+  // Bulk submit (src/bulk-directory.ts): every published site goes to the crawler (pit.world search) and IndexNow.
+  const bulkShotsDir = env.PIT_BULK_SHOTS_DIR ?? `${dataDir}/directory-shots`
+  const bulk =
+    directory && env.PIT_BULK_SUBMIT !== 'off'
+      ? createDirectoryBulk({
+          sites: directorySites,
+          known: (host) => directory.knows(host),
+          shotsDir: bulkShotsDir,
+          dbPath: env.PIT_BULK_DB ?? `${dataDir}/bulk-submit.db`,
+          site: env.PIT_SITE ?? 'https://pit.world',
+          published: (siteUrl, listingUrl) => {
+            indexNow?.queue(listingUrl)
+            void handleSubmission({ urls: [siteUrl] }, { crawlerUrl: env.CRAWLER_STATUS_URL ?? 'http://127.0.0.1:8807', blocked: (url) => directorySites.isAdult(url) })
+              .then((r) => r.error && console.error(`bulk submit: crawler did not take ${siteUrl}: ${r.error}`))
+              .catch(() => {})
+          },
+          onEvent: (e) => {
+            if (e.type === 'error') console.error(`bulk submit: ${(e.error as Error)?.message ?? e.error}`)
+            const item = e.item as { state?: string; origin?: string; url?: string; reason?: string } | undefined
+            if (e.type === 'item' && item && (item.state === 'done' || item.state === 'rejected' || item.state === 'failed'))
+              console.log(`bulk submit: ${item.origin} ${item.state}${item.url ? ` ${item.url}` : ''}${item.reason ? `: ${item.reason}` : ''}`)
+          },
+        })
+      : undefined
+  // Queued domains resume after a restart without waiting for the next request.
+  if (bulk && import.meta.main) bulk.start()
   if (directory && import.meta.main) {
     const run = () => directory.refresh().catch((e) => console.error(`directory refresh: ${(e as Error).message}`))
     setTimeout(run, 30_000).unref()
     setInterval(run, 15 * 60_000).unref()
   }
-  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), keys: keysFromEnv(), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
+  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
   // Every hour: start measurement windows that are ready, mark ended ones due and write their reports and drafts. Sends nothing.
   const hourly = () => {
     try {

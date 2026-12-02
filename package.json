@@ -1,6 +1,6 @@
 {
   "name": "pitworld",
-  "version": "0.57.1",
+  "version": "0.58.0",
   "mcpName": "world.pit/pit",
   "description": "pit.world MCP server: private web search and Moshpit name lookups for AI agents (stdio, no API key). Also a web app, API, CLI and TUI.",
   "license": "MIT",
@@ -39,6 +39,7 @@
     "@profullstack/affiliates": "0.2.0",
     "@profullstack/bridges": "0.2.0",
     "@profullstack/browser-fingerprint": "0.1.0",
+    "@profullstack/bulk-submit": "0.1.0",
     "@profullstack/cross-promo": "0.1.0",
     "@profullstack/footer": "0.6.16",
     "@profullstack/form-guard": "0.3.0",
