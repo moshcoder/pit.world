@@ -15,7 +15,7 @@ const { one, run, now } = await import(`${ROOT}/packages/db/src/client.ts`)
 const name = String(process.env.PIT_NAME ?? '')
 if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name)) throw new Error('PIT_NAME must be a Moshpit name')
 
-type Brand = { title?: string; tagline?: string; url?: string; scheme?: string; primary?: string | null; skin?: string; icon?: string }
+type Brand = { title?: string; tagline?: string; url?: string; scheme?: string; primary?: string | null; skin?: string; icon?: string; look?: string; ab?: { experiment?: string; arms?: unknown[] } | null }
 let brand: Brand | null = null
 try {
   const r = await fetch(`https://${name}.pit.world/brand.json`, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'pit-bbs-theme (+https://pit.world)' } })
@@ -37,6 +37,13 @@ const want: Record<string, unknown> = {
   'board.skin': SKINS.has(String(brand.skin)) ? brand.skin : 'modern',
   'board.theme': brand.scheme === 'light' ? 'light' : 'dark',
   'board.navLinks': [`${title} | ${site}`, 'Community | {forums}', `Social | https://social.${name}.pit.world/`, 'Your pit.world account | https://pit.world/account | button'].join('\n'),
+}
+// tsbb 0.18+: the site's own @profullstack/css look, and its look A/B test (shared through the
+// wl-unit cookie on the site host, so the board shows a visitor the same arm as the site).
+// An older board ignores both keys and keeps the skin + accent below.
+if (typeof brand.look === 'string' && /^[a-z0-9-]{1,32}$/.test(brand.look)) want['board.look'] = brand.look
+if (brand.ab && typeof brand.ab.experiment === 'string' && Array.isArray(brand.ab.arms)) {
+  want['board.lookAb'] = JSON.stringify({ experiment: brand.ab.experiment, arms: brand.ab.arms.filter((a) => typeof a === 'string').slice(0, 12) })
 }
 if (hex(brand.primary)) want['board.accent'] = brand.primary
 if (https(brand.icon)) want['board.logoUrl'] = brand.icon
