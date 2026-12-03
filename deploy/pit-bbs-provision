@@ -85,6 +85,9 @@ if [ ! -f "$data/.seeded" ]; then
   log "seeded"
 fi
 
+# Look like the name's site and call it Community there (brand.json; idempotent, restarts only on change).
+[ -f /usr/local/share/pit-bbs/theme.ts ] && PIT_BBS_THEME_TS=/usr/local/share/pit-bbs/theme.ts /usr/local/bin/pit-bbs-theme "$name" | sed 's/^/  /' || true
+
 # One certificate covers <name>.pit.world, social.<name> and bbs.<name>.
 [ -f "/etc/nginx/pit-proxy-certs/$host.crt" ] || /usr/local/bin/pit-proxy-cert "$name.pit.world" || log "certificate not issued yet"
 log "ready: https://$host/"
