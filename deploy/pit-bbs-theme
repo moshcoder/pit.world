@@ -23,5 +23,5 @@ for name in "${names[@]}"; do
   out=$(docker exec -e PIT_NAME="$name" "$c" bun /tmp/pit-theme.ts 2>&1 | tail -1)
   docker exec "$c" rm -f /tmp/pit-theme.ts >/dev/null 2>&1 || true
   echo "$out"
-  case "$out" in *changed*) docker restart "$c" >/dev/null && echo "$name: restarted" ;; esac
+  case "$out" in *": changed "*) docker restart "$c" >/dev/null && echo "$name: restarted" ;; esac
 done
