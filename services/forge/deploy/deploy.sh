@@ -21,8 +21,10 @@ if [ ! -f "$ENVF" ]; then
   printf 'PORT=8841\nFORGE_KEY=%s\nFORGE_OWNERS=\n' "$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')" > "$ENVF"
 fi
 mkdir -p "$HOME/.config/systemd/user"
+# threatcrush-disable-next-line devenv-persistence-write  this IS the deploy: the forge runs as a systemd user unit by design
 cp deploy/pit-forge.service "$HOME/.config/systemd/user/pit-forge.service"
 systemctl --user daemon-reload
+# threatcrush-disable-next-line devenv-persistence-write  enabling the forge user unit is the point of this script
 systemctl --user enable pit-forge >/dev/null 2>&1 || true
 systemctl --user restart pit-forge
 sleep 1

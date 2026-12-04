@@ -280,6 +280,7 @@ export function createApp({ store, registry, gateway, c0mpute, key, fetch: f = f
     if (!cred) value = { error: 'the database is not running yet' };
     else {
       const q = view.split('.').map((p) => `"${p}"`).join('.');
+      // threatcrush-disable-next-line sql-template-interpolation  identifier only: IDENT-validated ([a-z_][a-z0-9_]*, optional schema) and double-quoted; runs as the read-only role
       value = await c0mpute.readSql(cred, `SELECT * FROM ${q} LIMIT 200`, { maxRows: 200 }).catch((e) => ({ error: e.message }));
     }
     rowsCache.set(k, { at: Date.now(), value });

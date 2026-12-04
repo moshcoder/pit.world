@@ -30,6 +30,7 @@ const port = Number(env.PORT || 8841);
 const hostIp = env.BIND || '127.0.0.1';
 createServer(async (req, res) => {
   try {
+    // threatcrush-disable-next-line js-host-header-trust  loopback only behind pit.world; the forge routes on Host (git./db.<name>) on purpose and builds no outbound links from it
     const url = `http://${req.headers.host || 'localhost'}${req.url}`;
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (v != null) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
