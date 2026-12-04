@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Theme every bbs.<name>.pit.world board from its site's brand.json (deploy/bbs/theme.ts), and
+# restart a board only when a setting changed. Safe to run any time; runs daily from cron.
+#
+#   pit-bbs-theme              every running board
+#   pit-bbs-theme comp.os ...  just these
+#
+# Needs docker access only (not root): the script is copied in with `docker cp`.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="${PIT_BBS_THEME_TS:-$here/bbs/theme.ts}"
+[ -f "$script" ] || script=/usr/local/share/pit-bbs/theme.ts
+[ -f "$script" ] || { echo "theme.ts not found" >&2; exit 1; }
+
+names=("$@")
+if [ ${#names[@]} -eq 0 ]; then
+  mapfile -t names < <(docker ps --filter label=pit-bbs.name --format '{{.Label "pit-bbs.name"}}' | sort)
+fi
+
+for name in "${names[@]}"; do
+  c="pit-bbs-$name"
+  docker cp "$script" "$c:/tmp/pit-theme.ts" >/dev/null 2>&1 || { echo "$name: no container"; continue; }
+  out=$(docker exec -e PIT_NAME="$name" "$c" bun /tmp/pit-theme.ts 2>&1 | tail -1)
+  docker exec "$c" rm -f /tmp/pit-theme.ts >/dev/null 2>&1 || true
+  echo "$out"
+  case "$out" in *": changed "*) docker restart "$c" >/dev/null && echo "$name: restarted" ;; esac
+done

@@ -582,7 +582,7 @@ export class Summarizer {
   /** Whether pit.world recently returned this URL in a result. */
   known(url: string): boolean {
     const entry = this.texts.get(summaryKey(url))
-    return !!entry && Date.now() - entry.at < (this.options.textTtlMs ?? 6 * 3600_000)
+    return !!entry && Date.now() - entry.at < (this.options.textTtlMs ?? 48 * 3600_000)
   }
 
   status(url: string): SummaryState {

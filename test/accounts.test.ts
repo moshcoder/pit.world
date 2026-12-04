@@ -184,6 +184,45 @@ describe('the pit CLI (OAuth 2.1, PKCE, loopback)', () => {
   })
 })
 
+describe('result tools on a pit.world site (OAuth 2.1, PKCE, client pit-sites)', () => {
+  it('gives a site a token that is labelled with the site', async () => {
+    const w = world()
+    const { cookie } = await w.signIn()
+    const verifier = 'v'.repeat(50)
+    const redirect = 'https://comp.os.pit.world/search/videos/'
+    const params = { response_type: 'code', client_id: 'pit-sites', redirect_uri: redirect, code_challenge: pkceS256(verifier), code_challenge_method: 'S256', state: 'abc' }
+    const consent = await w.req(`/oauth/authorize?${new URLSearchParams(params)}`, { cookie })
+    expect(await consent.text()).toContain('Allow comp.os.pit.world?')
+    const back = new URL((await w.req('/oauth/authorize', { ...form(params), cookie })).headers.get('location')!)
+    expect(back.origin + back.pathname).toBe(redirect)
+    const res = await w.req('/api/v1/oauth/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grant_type: 'authorization_code', client_id: 'pit-sites', code: back.searchParams.get('code'), redirect_uri: redirect, code_verifier: verifier, label: 'pit CLI' }) })
+    const ok = (await res.json()) as any
+    expect(ok.access_token).toStartWith('pw_')
+    expect(w.accounts.siteToken(ok.access_token)).toBe(true)
+    // The site's token speaks for the account in the result tools only.
+    const auth = { headers: { authorization: `Bearer ${ok.access_token}` } }
+    expect((await w.req('/api/v1/me', auth)).status).toBe(200)
+    expect((await w.req('/account', auth)).status).toBe(403)
+    expect((await w.req('/api/newsletter.csv', auth)).status).toBe(403)
+    const preflight = await w.req('/api/vote', { method: 'OPTIONS', headers: { origin: 'https://comp.os.pit.world', 'access-control-request-method': 'POST' } })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('x-fingerprint')
+  })
+
+  it('refuses a redirect that is not an https pit.world page, for either client', async () => {
+    const w = world()
+    const { cookie } = await w.signIn()
+    const base = { response_type: 'code', code_challenge: pkceS256('v'.repeat(50)), code_challenge_method: 'S256', state: 's' }
+    const status = async (client_id: string, redirect_uri: string) => (await w.req(`/oauth/authorize?${new URLSearchParams({ ...base, client_id, redirect_uri })}`, { cookie })).status
+    expect(await status('pit-sites', 'https://evil.example/cb')).toBe(400)
+    expect(await status('pit-sites', 'https://pit.world.evil.example/cb')).toBe(400)
+    expect(await status('pit-sites', 'http://comp.os.pit.world/')).toBe(400)
+    expect(await status('pit-sites', 'http://127.0.0.1:8765/callback')).toBe(400)
+    expect(await status('pit-cli', 'https://comp.os.pit.world/')).toBe(400)
+    expect(await status('pit-sites', 'https://comp.os.pit.world/search/')).toBe(200)
+  })
+})
+
 describe('social.<name> and bbs.<name>', () => {
   const access = (registered: string[]) => ({ resolve: async (name: string) => ({ name, nameRegistered: registered.includes(name) }) as any, rootPem: '' })
   const certs = (have: string[] = []) => {
