@@ -8,10 +8,12 @@
 #   * * * * * flock -n /tmp/pitbot-tunnel.lock bash .../deploy/crawler-remote/tunnel.sh devchovy >> ~/www/pit-crawler/tunnel.log 2>&1
 #
 # Forwards after the host replace that default set. Since 2026-12-02 Redis and the crawler
-# live on vienna2 (install.sh --hub), so:
-#   dev2:   tunnel.sh vienna2  -R 127.0.0.1:5601:127.0.0.1:5601   (8818 is taken on dev2; nothing reads the hub's /stats from dev2)
-#   dev2:   tunnel.sh devchovy -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8817:127.0.0.1:8807
+# live on vienna2 (install.sh --hub), and since 2026-12-04 the search index too (its Postgres
+# on vienna2 /mnt/vdb, pitbot-index API on vienna2 127.0.0.1:8808), so:
+#   dev2:   tunnel.sh vienna2  -R 127.0.0.1:5601:127.0.0.1:5601 -L 127.0.0.1:8817:127.0.0.1:8808
+#   dev2:   tunnel.sh devchovy -R 127.0.0.1:5601:127.0.0.1:5601   (vienna's page workers: frontier only)
 #   vienna: tunnel.sh <vienna2> -L 127.0.0.1:6396:127.0.0.1:6396
+# (8818 is taken on dev2; nothing reads the hub crawler's own /stats from dev2.)
 set -u
 HOST=${1:?usage: tunnel.sh <ssh-host> [ssh forward options...]}
 shift
