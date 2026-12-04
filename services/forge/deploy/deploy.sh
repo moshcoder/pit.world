@@ -13,7 +13,7 @@ cd "$DIR"
 git fetch -q origin main
 git checkout -q --detach "${1:-origin/main}"
 cd services/forge
-npm ci --omit=dev --no-audit --no-fund --silent
+npm install --omit=dev --no-package-lock --no-audit --no-fund --silent
 ENVF="$HOME/.config/pit-forge/env"
 if [ ! -f "$ENVF" ]; then
   mkdir -p "$(dirname "$ENVF")"
