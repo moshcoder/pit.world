@@ -158,7 +158,7 @@ export async function serviceRequest(request: Request, svc: { service: ServiceNa
   if (proto !== 'https') {
     if (deps.certs.has(host)) return Response.redirect(`https://${host}${url.pathname}${url.search}`, 301)
     // One certificate covers the name and all of its services.
-    deps.certs.issue(`${name}${PROXY_SUFFIX}`)
+    deps.certs.issue(`${name}${PROXY_SUFFIX}`, { visitor: true })
     return page(503, `Setting up ${host}`, `<p>This is the first visit to <code>${esc(host)}</code>, so its secure address is being made. It takes about a minute; this page checks again on its own.</p>`, { refresh: '30', 'retry-after': '30' })
   }
 

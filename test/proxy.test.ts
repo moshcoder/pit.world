@@ -270,6 +270,14 @@ describe('liveCerts', () => {
     expect(certs.issue('e.f.pit.world')).toBe(false)
   })
 
+  it('a waiting visitor gets headroom above the cap the sweep stops at', async () => {
+    const certs = liveCerts({ ...disk({ issued: 3 }), weeklyCap: 3, visitorCap: 4 })
+    await certs.refresh!()
+    expect(certs.issue('a.b.pit.world')).toBe(false)
+    expect(certs.issue('a.b.pit.world', { visitor: true })).toBe(true)
+    expect(certs.issue('c.d.pit.world', { visitor: true })).toBe(false)
+  })
+
   it('asks for nothing without the issuing command, or when the live dir is unreadable', async () => {
     const none = liveCerts({ ...disk({ command: false }) })
     await none.refresh!()
