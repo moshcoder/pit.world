@@ -117,6 +117,16 @@ describe('newsletter', () => {
     expect(sent[1]!.text).not.toContain('https://bufferoverride.com')
   })
 
+  it('keeps the daily-games opt-in confirmation clean and specific', async () => {
+    const { sent, form } = harness()
+    await form({ email: 'games@example.com', site: 'games.pit.world' })
+    expect(sent[0]!.subject).toBe('Confirm your daily game emails')
+    expect(sent[0]!.text).toContain('one short daily game by email')
+    expect(sent[0]!.text).toContain('one-click unsubscribe')
+    expect(sent[0]!.text).not.toContain('More from the Profullstack network')
+    expect(sent[0]!.html).not.toContain('More from the Profullstack network')
+  })
+
   it('picks the promo audience from the property a reader signed up on', () => {
     expect(newsletterAudience('pit.world')).toBe('developers')
     expect(newsletterAudience('auctions.pit.world')).toBe('developers')

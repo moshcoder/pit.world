@@ -43,8 +43,9 @@ export const WRITE_LIMITS: Record<WriteAction, { visitor: Rule[]; ip: Rule[] }> 
   quote: { visitor: [{ perWindow: 3, windowMs: HOUR }, { perWindow: 10, windowMs: DAY }], ip: [{ perWindow: 20, windowMs: HOUR }] },
   submit: { visitor: [{ perWindow: 6, windowMs: 10 * MIN }, { perWindow: 30, windowMs: DAY }], ip: [{ perWindow: 60, windowMs: HOUR }] },
   order: { visitor: [{ perWindow: 3, windowMs: HOUR }, { perWindow: 6, windowMs: DAY }], ip: [{ perWindow: 10, windowMs: HOUR }] },
+  game: { visitor: [{ perWindow: 5, windowMs: 10 * MIN }, { perWindow: 20, windowMs: DAY }], ip: [{ perWindow: 60, windowMs: HOUR }] },
 }
-export type WriteAction = 'subscribe' | 'claim' | 'quote' | 'submit' | 'order'
+export type WriteAction = 'subscribe' | 'claim' | 'quote' | 'submit' | 'order' | 'game'
 
 export type VoteGate =
   | { ok: true; visitor: string }

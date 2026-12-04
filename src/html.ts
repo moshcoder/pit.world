@@ -246,6 +246,7 @@ export function homePage(stats: NetworkStats | null, options: { newsletter?: boo
     <p class="tag">Search like nobody's watching. Because nobody is.</p>
     ${searchForm('', true)}
     <p class="under-search"><a href="/directory">Browse the pit.world Directory →</a> <span>every *.pit.world site, by category</span></p>
+    <p class="under-search"><a href="/games/">Play a quick daily round →</a> <span>ten original trivia questions and a daily leaderboard</span></p>
     <ol class="howto" aria-label="How pit.world works">
       <li><span>1</span> <b>Search the web</b>: Google, Bing, Brave and more, at once</li>
       <li><span>2</span> <b>Vote ▲ ▼</b> to move results for everyone</li>

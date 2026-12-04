@@ -5,10 +5,12 @@
  * the query attached.
  */
 import { VotePhrases } from './vote-phrases'
+import { Games, pacificGameDate } from './games.js'
+import { gamesAsset, gamesPageHtml } from '@profullstack/waitlist/games'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
-import { FOOTER_SCRIPT_SRC, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
+import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
 import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
@@ -19,7 +21,7 @@ import { looksLikeSpam, orderByInvoice, OrderError, readOrder, type BuildInvoici
 import { AB_COOKIE, AB_COOKIE_MAX_AGE, BuildAb, forcedVariant, formatReport, isBotUa, newVisitorId, refreshPaid, validVisitorId, variantFor, type Step } from './build-ab.js'
 import { LINKS, looksLikeName, Registry } from './moshpit.js'
 import { RateLimiter } from './ratelimit.js'
-import { snippetFor } from './footer.js'
+import { footerSnippet, snippetFor } from './footer.js'
 import { neighbors, randomSite, ringJson, ringSites, siteHref, useListings } from './ring.js'
 import { RingSync } from './ring-sync.js'
 import { Directory, directoryAdult, directoryAdultJson, directoryCategory, directoryHome, directoryJson, directoryNew, directoryPaths, directorySubcategory, seedDirectory, view as directoryView } from './directory.js'
@@ -79,7 +81,7 @@ import { createThrottle } from '@profullstack/throttle'
 import { CorpusBilling, pricingFromEnv } from './corpus.js'
 import { corpusSection, mountCorpus } from './corpus-routes.js'
 import { Database } from 'bun:sqlite'
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { clientSource, CLIENT_HEADERS } from '@profullstack/browser-fingerprint/source'
 import { itemFor, KINDS, Votes, type VoteKind } from './votes.js'
 import { ReaderHealth } from './reader-health.js'
@@ -105,6 +107,7 @@ export type Deps = {
   fetch?: typeof fetch
   publicDir?: string
   newsletter?: Newsletter
+  games?: Games
   /** Bearer token for /api/admin/*; unset means the admin API is off. */
   adminToken?: string
   /** The W3BS network's sites, featured in results; defaults to the live list from w3bs.org. */
@@ -371,6 +374,66 @@ export function createApp(deps: Deps) {
 
 
   const newsletter = deps.newsletter
+  const games = deps.games
+  app.get('/games', (c) => c.redirect('/games/', 308))
+  app.get('/games/', async (c) => {
+    const js = await gamesAsset('js')
+    const css = await gamesAsset('css')
+    const assetVersion = createHash('sha256').update(js).update(css).digest('hex').slice(0, 16)
+    const today = games?.round(pacificGameDate())
+    return c.html(gamesPageHtml({
+      title: 'Pit World Games', site: 'pit.world', topic: today?.topic ?? 'Moshpit, the open web, and curious minds', look: 'neon',
+      api: 'https://pit.world', assetBase: '/games/assets', assetVersion, homeUrl: '/',
+      footer: `${ringFooter()}${footerSnippet({ name: 'pit.world', moshpit: false })}`,
+    }))
+  })
+  app.get('/games/assets/games.js', async (c) => c.body(await gamesAsset('js'), 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }))
+  app.get('/games/assets/games.css', async (c) => c.body(await gamesAsset('css'), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }))
+  const gameCors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }
+  app.get('/api/games/round', (c) => {
+    if (!games) return c.json({ error: 'Games are unavailable.' }, 503, gameCors)
+    const round = games.round(pacificGameDate())
+    if (!round) return c.json({ error: 'Today’s round is not ready yet.' }, 404, gameCors)
+    return c.json({ date: round.date, topic: round.topic, questions: round.questions.map(({ id, prompt, options }) => ({ id, prompt, options })) }, 200, gameCors)
+  })
+  app.get('/api/admin/games/round', (c) => {
+    if (!games || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
+    const round = games.round(c.req.query('date') ?? pacificGameDate())
+    return round ? c.json(round, 200, { 'cache-control': 'no-store' }) : c.json({ error: 'round not found' }, 404)
+  })
+  app.get('/api/games/leaderboard', (c) => {
+    if (!games) return c.json({ error: 'Games are unavailable.' }, 503, gameCors)
+    const scores = games.leaderboard(c.req.query('site'))
+    return c.json({ date: pacificGameDate(), scores }, 200, gameCors)
+  })
+  app.post('/api/games/play', async (c) => {
+    c.header('access-control-allow-origin', '*')
+    if (!games) return c.json({ error: 'Games are unavailable.' }, 503)
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    if (await writeLimited(c, 'game', body)) return c.json({ error: 'Too many game requests. Try again shortly.' }, 429)
+    const started = games.start(body.site, body.playerId)
+    if (!started) return c.json({ error: 'Today’s round is not ready yet, or the request is invalid.' }, 404)
+    return c.json(started, 200, gameCors)
+  })
+  app.post('/api/games/score', async (c) => {
+    c.header('access-control-allow-origin', '*')
+    if (!games) return c.json({ error: 'Games are unavailable.' }, 503)
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    if (await writeLimited(c, 'game', body)) return c.json({ error: 'Too many score requests. Try again shortly.' }, 429)
+    const result = games.finish(body as never)
+    if (!result) return c.json({ error: 'The score could not be saved. Check that all answers are included.' }, 400)
+    return c.json({ ...result, message: result.improved ? 'Good run.' : 'Your earlier score still stands.' }, 200, gameCors)
+  })
+  app.post('/api/admin/games/round', async (c) => {
+    if (!games || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
+    const input = await c.req.json().catch(() => null)
+    try {
+      const result = games.publish(input)
+      return c.json(result, result.created ? 201 : 200, { 'cache-control': 'no-store' })
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'invalid round' }, 400)
+    }
+  })
   app.get('/', async (c) => {
     const businesses = deps.listings?.directory({ limit: 6 }).listings ?? []
     return c.html(homePage(await registry.stats(), { newsletter: newsletter?.enabled ?? false, businesses, votes: voteView(businesses.map((l) => ['listing', l.domain]), '/') }))
@@ -850,7 +913,7 @@ export function createApp(deps: Deps) {
   // /sitemap.xml is an index; the listings get as many child sitemaps as they need (src/sitemap.ts).
   const sitemaps = new SitemapCache()
   const xmlBody = (c: Context<Env>, body: string) => c.body(body, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' })
-  const sitePagePaths = () => ['/', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
+  const sitePagePaths = () => ['/', '/games/', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
   const listingMaps = () => (deps.listings ? Number(sitemaps.get('count', () => String(listingSitemapCount(deps.listings!.sitemapCount())))) : 0)
   app.get('/sitemap.xml', (c) =>
     xmlBody(c, sitemaps.get('index', () => {
@@ -1620,6 +1683,7 @@ export function keysFromEnv(env: Record<string, string | undefined> = process.en
 export function serve(options: { port?: number; hostname?: string } = {}) {
   const env = process.env
   const dataDir = env.PIT_DATA_DIR ?? `${env.HOME ?? '.'}/.local/share/pit-world`
+  const games = new Games(env.PIT_GAMES_DB ?? `${dataDir}/games.db`)
   const auctions = new AuctionHouse(env.PIT_AUCTIONS_DB ?? `${dataDir}/auctions.db`)
   const newsletter = new Newsletter(env.PIT_NEWSLETTER_DB ?? `${dataDir}/newsletter.db`, env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY) : null)
   const registry = new Registry()
@@ -1777,7 +1841,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     setTimeout(run, 30_000).unref()
     setInterval(run, 15 * 60_000).unref()
   }
-  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
+  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
   // Every hour: start measurement windows that are ready, mark ended ones due and write their reports and drafts. Sends nothing.
   const hourly = () => {
     try {
