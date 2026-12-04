@@ -76,6 +76,7 @@ export const FILED: Record<string, string[]> = {
   'board.saas.pit.world': ['business/advice', 'computers/ai'],
   'holi.days.pit.world': ['business/shopping', 'society/community'],
   'web.critic.pit.world': ['arts/animation', 'business/marketing'],
+  'feature.agent.pit.world': ['computers/software', 'computers/ai'],
   'built.indie.pit.world': ['computers/software', 'computers/web-dev'],
   'chovy.hacker.pit.world': ['society/people', 'computers/security'],
   'chuck.duh.pit.world': ['society/people'],
