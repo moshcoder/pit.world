@@ -1,0 +1,13 @@
+[app]
+name = "coursepack"
+port = 8080
+health = "/healthz"
+memory_mb = 256
+cpus = 0.5
+replicas = 3
+domains = ["coursepack.pit.world"]
+
+[app.env]
+NODE_ENV = "production"
+PORT = "8080"
+COURSEPACK_ORIGIN = "https://coursepack.pit.world"

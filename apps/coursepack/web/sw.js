@@ -1,0 +1,6 @@
+const id='coursepack-shell-v1', files=['./','./style.css','./app.js','./icon.svg','./icon-192.png','./icon-512.png','./manifest.webmanifest']
+const urls=new Set(files.map(f=>new URL(f,self.registration.scope).href))
+self.addEventListener('install',e=>e.waitUntil(caches.open(id).then(c=>c.addAll(files)).then(()=>self.skipWaiting())))
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('coursepack-shell-')&&k!==id).map(k=>caches.delete(k)))).then(()=>self.clients.claim())))
+self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||!urls.has(e.request.url)||e.request.headers.has('authorization'))return
+ e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)))})
