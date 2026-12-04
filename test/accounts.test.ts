@@ -245,6 +245,21 @@ describe('social.<name> and bbs.<name>', () => {
     expect(missing.status).toBe(404)
   })
 
+  it('forwards git.<name> and db.<name> to the forge with the host bridge secret, never a visitor-sent one', async () => {
+    const seen: { url: string; headers: Headers }[] = []
+    const deps: ServiceDeps = { access: access(['alt.atheism']), certs: certs(), socialUrl: null, boards: null, forgeUrl: 'http://127.0.0.1:8841', bridgeKey: 'k', fetch: (async (url: any, init: any) => (seen.push({ url: String(url), headers: new Headers(init.headers) }), new Response('forge'))) as any }
+    const spoof = new Request('http://127.0.0.1:8787/hello', { headers: { host: 'git.alt.atheism.pit.world', 'x-pit-bridge-secret': 'forged', 'x-pit-name': 'other.name' } })
+    const res = await serviceRequest(spoof, serviceHost('git.alt.atheism.pit.world')!, '203.0.113.9', 'https', deps)
+    expect(await res.text()).toBe('forge')
+    expect(seen[0]!.url).toBe('http://127.0.0.1:8841/hello')
+    expect(seen[0]!.headers.get('x-pit-name')).toBe('alt.atheism')
+    expect(seen[0]!.headers.get('x-pit-bridge-secret')).toBe(bridgeSecret('k', 'git.alt.atheism.pit.world'))
+    await serviceRequest(req('db.alt.atheism.pit.world'), serviceHost('db.alt.atheism.pit.world')!, '203.0.113.9', 'https', deps)
+    expect(seen[1]!.headers.get('host')).toBe('db.alt.atheism.pit.world')
+    expect(serviceHost('git.pit.world')).toBeNull()
+    expect(bridgeClient('git.alt.atheism.pit.world', 'k')?.redirectUris).toEqual(['https://git.alt.atheism.pit.world/auth/bridge/callback'])
+  })
+
   it('one certificate per name covers its social and bbs hosts', async () => {
     const c = certs()
     const deps: ServiceDeps = { access: access(['seo.rank']), certs: c, socialUrl: null, boards: null }

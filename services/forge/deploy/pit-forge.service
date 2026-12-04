@@ -1,0 +1,15 @@
+# systemd --user unit on dev2 (never root). Install: deploy/deploy.sh
+[Unit]
+Description=pit-forge: git.<name>/db.<name>.pit.world
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/www/pit-forge/services/forge
+EnvironmentFile=%h/.config/pit-forge/env
+ExecStart=/usr/bin/env node src/server.js
+Restart=always
+RestartSec=3
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

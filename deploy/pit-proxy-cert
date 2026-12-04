@@ -6,8 +6,8 @@
 #   pit-proxy-cert family.ancestry.pit.world
 #   pit-proxy-cert bbs.family.ancestry.pit.world     (same certificate)
 #
-# For a nested Moshpit name, one certificate covers all three of its hosts:
-#   <name>.pit.world  social.<name>.pit.world  bbs.<name>.pit.world
+# For a nested Moshpit name, one certificate covers all five of its hosts:
+#   <name>.pit.world  social.<name>  bbs.<name>  git.<name>  db.<name> (.pit.world)
 # A one-label pit.world app host only needs a certificate for itself.
 set -eu
 
@@ -34,14 +34,16 @@ case "$host" in
 esac
 printf '%s' "$host" | grep -Eq '^[a-z0-9.-]+$' || { echo "bad host: $host" >&2; exit 2; }
 
-# social.<name>.pit.world and bbs.<name>.pit.world share <name>.pit.world's certificate.
+# social., bbs., git. and db.<name>.pit.world share <name>.pit.world's certificate.
 base="$host"
 case "$host" in
   social.*.*.pit.world) base="${host#social.}" ;;
   bbs.*.*.pit.world) base="${host#bbs.}" ;;
+  git.*.*.pit.world) base="${host#git.}" ;;
+  db.*.*.pit.world) base="${host#db.}" ;;
 esac
 
-# A nested Moshpit name gets one certificate for its three site hosts. A one-label
+# A nested Moshpit name gets one certificate for its five site hosts. A one-label
 # pit.world app host (such as auctions.pit.world) needs only its own certificate.
 # This box's root umask is 007; nginx (www-data) must read the challenge files.
 umask 022
@@ -51,9 +53,9 @@ exec 9>/run/lock/pit-proxy-cert.lock
 flock 9
 case "$base" in
   *.*.pit.world)
-    certbot certonly --webroot -w /var/www/pit-acme -d "$base" -d "social.$base" -d "bbs.$base" --cert-name "$base" \
+    certbot certonly --webroot -w /var/www/pit-acme -d "$base" -d "social.$base" -d "bbs.$base" -d "git.$base" -d "db.$base" --cert-name "$base" \
       --non-interactive --agree-tos --keep-until-expiring --expand --quiet
-    hosts="$base social.$base bbs.$base" ;;
+    hosts="$base social.$base bbs.$base git.$base db.$base" ;;
   *.pit.world)
     certbot certonly --webroot -w /var/www/pit-acme -d "$base" --cert-name "$base" \
       --non-interactive --agree-tos --keep-until-expiring --expand --quiet

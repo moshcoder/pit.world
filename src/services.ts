@@ -7,19 +7,23 @@
  *                            niche, from every relay we can reach, plus members.
  *   bbs.<name>.pit.world     a tsbb board per name, made on its first visit by
  *                            /usr/local/bin/pit-bbs-provision (deploy/).
+ *   git.<name>.pit.world     free open-source git for the name, and
+ *   db.<name>.pit.world      its open database: both one shared service,
+ *                            pit-forge (services/forge), on loopback.
  *
  * Both sign people in with their pit.world account (src/accounts.ts), so nobody
  * makes an account per site. The name must exist in the Moshpit registry; it need
  * not point anywhere.
  *
- * Certificates: one per name covers <name>.pit.world, social.<name>.pit.world and
- * bbs.<name>.pit.world (deploy/pit-proxy-cert), so the three cost one of
- * Let's Encrypt's 50 a week.
+ * Certificates: one per name covers <name>.pit.world and its social., bbs., git.
+ * and db. hosts (deploy/pit-proxy-cert), so all five cost one of Let's Encrypt's
+ * 50 a week.
  */
 import { Database } from 'bun:sqlite'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { bridgeSecret, type ServiceName } from './accounts.js'
 import type { MoshpitAccess } from './listings.js'
 import { PROXY_SUFFIX, type Certs } from './proxy.js'
 
@@ -72,6 +76,10 @@ export type ServiceDeps = {
   /** Where pit-social listens, e.g. http://127.0.0.1:8794; null switches social.* off. */
   socialUrl: string | null
   boards: Boards | null
+  /** Where pit-forge listens (git.* and db.*), e.g. http://127.0.0.1:8841; null switches them off. */
+  forgeUrl?: string | null
+  /** pit.world's bridge key: the forge gets each host's derived secret, never the key. */
+  bridgeKey?: string | null
   fetch?: typeof fetch
 }
 
@@ -94,12 +102,14 @@ const page = (status: number, title: string, body: string, extra: Record<string,
   )
 
 /** Pass the request to a loopback service, keeping Host so it knows which name it serves. */
-async function forward(request: Request, upstream: string, host: string, name: string, ip: string, f: typeof fetch): Promise<Response | null> {
+async function forward(request: Request, upstream: string, host: string, name: string, ip: string, f: typeof fetch, extra: Record<string, string> = {}): Promise<Response | null> {
   const url = new URL(request.url)
   const headers = new Headers()
   request.headers.forEach((value, key) => {
-    if (!HOP.has(key) && !key.startsWith('x-forwarded-') && key !== 'x-real-ip' && key !== 'x-pit-name') headers.set(key, value)
+    // x-pit-* only ever comes from us: a visitor cannot pose as pit.world to a service.
+    if (!HOP.has(key) && !key.startsWith('x-forwarded-') && key !== 'x-real-ip' && !key.startsWith('x-pit-')) headers.set(key, value)
   })
+  for (const [k, v] of Object.entries(extra)) headers.set(k, v)
   headers.set('host', host)
   headers.set('x-forwarded-host', host)
   headers.set('x-forwarded-proto', 'https')
@@ -124,8 +134,17 @@ async function forward(request: Request, upstream: string, host: string, name: s
   }
 }
 
-/** Answer a request for social.<name>.pit.world or bbs.<name>.pit.world. */
-export async function serviceRequest(request: Request, svc: { service: 'social' | 'bbs'; name: string; host: string }, ip: string, proto: string, deps: ServiceDeps): Promise<Response> {
+const WHAT: Record<ServiceName, string> = { social: 'social feed', bbs: 'board', git: 'git host', db: 'database' }
+
+/** /api/forge/* on pit.world itself: the forge's public JSON, for the static sites. */
+export async function forgeApi(request: Request, deps: Pick<ServiceDeps, 'forgeUrl' | 'fetch'>): Promise<Response> {
+  if (!deps.forgeUrl || (request.method !== 'GET' && request.method !== 'OPTIONS')) return new Response('{"error":"not here"}', { status: 404, headers: { 'content-type': 'application/json' } })
+  const res = await forward(request, deps.forgeUrl, 'pit.world', '', '', deps.fetch ?? fetch)
+  return res ?? new Response('{"error":"the forge is restarting"}', { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '10', 'access-control-allow-origin': '*' } })
+}
+
+/** Answer a request for social., bbs., git. or db.<name>.pit.world. */
+export async function serviceRequest(request: Request, svc: { service: ServiceName; name: string; host: string }, ip: string, proto: string, deps: ServiceDeps): Promise<Response> {
   const url = new URL(request.url)
   const { service, name, host } = svc
   const f = deps.fetch ?? fetch
@@ -134,11 +153,11 @@ export async function serviceRequest(request: Request, svc: { service: 'social' 
     return new Response(PROXY_CSS, { headers: { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' } })
   }
   if (!(await exists(name, deps.access)))
-    return page(404, `${name} is not on Moshpit`, `<p>There is no Moshpit name <code>${esc(name)}</code>, so there is no ${service === 'bbs' ? 'board' : 'social feed'} for it either. Claim it, or look around: <a href="https://pit.world/">pit.world</a>.</p>`)
+    return page(404, `${name} is not on Moshpit`, `<p>There is no Moshpit name <code>${esc(name)}</code>, so there is no ${WHAT[service]} for it either. Claim it, or look around: <a href="https://pit.world/">pit.world</a>.</p>`)
 
   if (proto !== 'https') {
     if (deps.certs.has(host)) return Response.redirect(`https://${host}${url.pathname}${url.search}`, 301)
-    // One certificate covers the name and both of its services.
+    // One certificate covers the name and all of its services.
     deps.certs.issue(`${name}${PROXY_SUFFIX}`)
     return page(503, `Setting up ${host}`, `<p>This is the first visit to <code>${esc(host)}</code>, so its secure address is being made. It takes about a minute; this page checks again on its own.</p>`, { refresh: '30', 'retry-after': '30' })
   }
@@ -147,6 +166,13 @@ export async function serviceRequest(request: Request, svc: { service: 'social' 
     if (!deps.socialUrl) return page(404, 'Not here yet', '<p>Social feeds are switched off on this instance.</p>')
     const res = await forward(request, deps.socialUrl, host, name, ip, f)
     return res ?? page(503, `social.${name} is restarting`, '<p>Back in a few seconds; this page checks again on its own.</p>', { refresh: '10', 'retry-after': '10' })
+  }
+
+  if (service === 'git' || service === 'db') {
+    if (!deps.forgeUrl) return page(404, 'Not here yet', '<p>git and db hosts are switched off on this instance.</p>')
+    const extra: Record<string, string> = deps.bridgeKey ? { 'x-pit-bridge-secret': bridgeSecret(deps.bridgeKey, host) } : {}
+    const res = await forward(request, deps.forgeUrl, host, name, ip, f, extra)
+    return res ?? page(503, `${service}.${name} is restarting`, '<p>Back in a few seconds; this page checks again on its own.</p>', { refresh: '10', 'retry-after': '10' })
   }
 
   if (!deps.boards) return page(404, 'Not here yet', '<p>Boards are switched off on this instance.</p>')
