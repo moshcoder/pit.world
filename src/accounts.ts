@@ -46,16 +46,18 @@ export function isNameShape(name: string): boolean {
   return name.length <= 200 && name.includes('.') && name.split('.').every((l) => LABEL.test(l))
 }
 
-/** social.<name>.pit.world and bbs.<name>.pit.world: which service, and which name. */
-export function serviceHost(host: string | null | undefined): { service: 'social' | 'bbs'; name: string; host: string } | null {
+export type ServiceName = 'social' | 'bbs' | 'git' | 'db'
+
+/** social./bbs./git./db.<name>.pit.world: which service, and which name. */
+export function serviceHost(host: string | null | undefined): { service: ServiceName; name: string; host: string } | null {
   const h = String(host ?? '').trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '')
-  const m = h.match(/^(social|bbs)\.(.+)\.pit\.world$/)
+  const m = h.match(/^(social|bbs|git|db)\.(.+)\.pit\.world$/)
   if (!m || !isNameShape(m[2]!)) return null
-  return { service: m[1] as 'social' | 'bbs', name: m[2]!, host: h }
+  return { service: m[1] as ServiceName, name: m[2]!, host: h }
 }
 
 /**
- * Who may sign in through us: the social and board hosts of any name, plus the
+ * Who may sign in through us: the social, board, git and db hosts of any name, plus the
  * exact hosts in `extra` (our own apps on the relay, e.g. family.ancestry.pit.world).
  * The callback is fixed: https://<host>/auth/bridge/callback, the path tsbb uses.
  */

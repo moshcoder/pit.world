@@ -66,7 +66,7 @@ import { Promoters } from './promoters.js'
 import { mountPromote } from './promoters-routes.js'
 import { Rewards } from './rewards.js'
 import { mountRewards, rewardsOnSignIn, rewardsSections } from './rewards-routes.js'
-import { Boards, serviceRequest } from './services.js'
+import { Boards, forgeApi, serviceRequest } from './services.js'
 import { createDailyStitcher, DAILY_STITCHER_HOST } from './daily-stitcher.js'
 import { createWebFetch, gatewayScreenshotter, WEB_FETCH_HOST } from './web-fetch.js'
 import { Cache, normalizeQuery, search, SearchUnavailable, type Keys, type SearchResult } from './search.js'
@@ -1940,6 +1940,9 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     ...proxyDeps,
     socialUrl: env.PIT_SOCIAL_URL === 'off' ? null : (env.PIT_SOCIAL_URL ?? 'http://127.0.0.1:8794'),
     boards: env.PIT_BBS === 'off' ? null : new Boards(env.PIT_BOARDS_DB ?? `${dataDir}/boards.db`, { max: Number(env.PIT_BBS_MAX ?? 100) }),
+    // git.<name> and db.<name>: pit-forge (services/forge), a loopback user service.
+    forgeUrl: env.PIT_FORGE_URL === 'off' ? null : (env.PIT_FORGE_URL ?? 'http://127.0.0.1:8841'),
+    bridgeKey: env.PIT_BRIDGE_KEY ?? null,
   }
   const dailyStitcher = createDailyStitcher({
     dbPath: env.STITCHER_DB ?? `${dataDir}/daily-stitcher.db`,
@@ -2001,7 +2004,9 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
         // threatcrush-disable-next-line js-ssrf-outbound-request  not an outbound request: Hono's in-process dispatch of the incoming storefront request
         return dailyStitcher.app.fetch(request)
       }
-      // social.<name>.pit.world and bbs.<name>.pit.world are ours (src/services.ts), checked before the relay.
+      // pit.world/api/forge/*: the forge's public JSON (repos, open data, builder features) for the static sites.
+      if (new URL(request.url).pathname.startsWith('/api/forge') && !proxiedName(request.headers.get('host')) && !serviceHost(request.headers.get('host'))) return forgeApi(request, serviceDeps)
+      // social., bbs., git. and db.<name>.pit.world are ours (src/services.ts), checked before the relay.
       const svc = serviceHost(request.headers.get('host'))
       if (svc) return serviceRequest(request, svc, forwarded || peer, proto, serviceDeps)
       // <name>.pit.world is a Moshpit name relayed to the old internet (src/proxy.ts), not pit.world itself.
