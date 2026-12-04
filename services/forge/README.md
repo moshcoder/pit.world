@@ -45,6 +45,10 @@ holds pit.world's bridge key.
 name's repos, database, published views and builder features. The waitlist sites' `/builder` page
 reads it.
 
+## Operator
+
+`node src/admin.js add-repo <name> <owner-key> <repo> <SPDX> [description]` runs the same checks as the web form (public, LICENSE matches) and records `added_by: operator`; `node src/admin.js list <name>` prints what a name lists.
+
 ## Run
 
 Node 24, one dependency (`@profullstack/bridges`). `npm test`. On dev2: `sh services/forge/deploy/deploy.sh`
