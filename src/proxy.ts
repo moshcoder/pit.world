@@ -105,8 +105,12 @@ ${FOOTER_CSS}`
 export type Certs = {
   /** True when nginx has a certificate for this host. */
   has(host: string): boolean
-  /** Ask for one in the background; false when refused (cap reached, or asked recently). */
-  issue(host: string): boolean
+  /**
+   * Ask for one in the background; false when refused (cap reached, or asked recently).
+   * `visitor`: a person is waiting on this host (a first visit to git./db./bbs.<name>), so it may
+   * use a little headroom above the weekly cap that the background sweep stops at.
+   */
+  issue(host: string, opts?: { visitor?: boolean }): boolean
   /** Re-read what is on disk without blocking the server (sweepCerts awaits it first). */
   refresh?(): Promise<void>
 }
@@ -123,11 +127,13 @@ type CertSnapshot = { served: Set<string>; issuedThisWeek: number; canIssue: boo
  * 2026-12-02) a few hundred sync stats per sweep froze it for minutes, filled the
  * listen queue and made Caddy answer 502 for every name.
  */
-export function liveCerts(options: { dir?: string; served?: string; command?: string; weeklyCap?: number; maxAgeMs?: number } = {}): Certs {
+export function liveCerts(options: { dir?: string; served?: string; command?: string; weeklyCap?: number; visitorCap?: number; maxAgeMs?: number } = {}): Certs {
   const dir = options.dir ?? '/etc/letsencrypt/live'
   const servedDir = options.served ?? '/etc/nginx/pit-proxy-certs'
   const command = options.command ?? '/usr/local/bin/pit-proxy-cert'
   const cap = options.weeklyCap ?? 30
+  // Let's Encrypt allows 50 a week for pit.world; visitors may go to 40, the sweep stops at 30.
+  const visitorCap = Math.max(cap, options.visitorCap ?? Math.min(cap + 10, 45))
   const maxAge = options.maxAgeMs ?? 60_000
   const asked = new Map<string, number>()
   let snap: CertSnapshot | null = null
@@ -166,20 +172,21 @@ export function liveCerts(options: { dir?: string; served?: string; command?: st
       if (stale()) void refresh()
       return snap ? snap.served.has(host) : existsSync(`${servedDir}/${host}.crt`)
     },
-    issue(host) {
+    issue(host, opts) {
       if (stale()) void refresh()
+      const limit = opts?.visitor ? visitorCap : cap
       // Asked before the first snapshot (startup): ask again once it is in.
       if (!snap) {
-        void refresh().then(() => { if (snap) tryIssue(snap, host) })
+        void refresh().then(() => { if (snap) tryIssue(snap, host, limit) })
         return false
       }
-      return tryIssue(snap, host)
+      return tryIssue(snap, host, limit)
     },
     refresh,
   }
 
-  function tryIssue(s: CertSnapshot, host: string): boolean {
-    if (Date.now() - (asked.get(host) ?? 0) < 3_600_000 || s.issuedThisWeek + asked.size >= cap || !s.canIssue) return false
+  function tryIssue(s: CertSnapshot, host: string, limit: number): boolean {
+    if (Date.now() - (asked.get(host) ?? 0) < 3_600_000 || s.issuedThisWeek + asked.size >= limit || !s.canIssue) return false
     asked.set(host, Date.now())
     // The host was built from a validated Moshpit name, and spawn passes it as one argument, never through a shell.
     spawn(command, [host], { stdio: 'ignore', detached: true }).unref()
