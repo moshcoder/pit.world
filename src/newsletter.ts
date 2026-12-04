@@ -162,19 +162,22 @@ export class Newsletter {
     const link = `${this.site}/confirm?t=${token}`
     const brand = brandFor(source)
     const via = source === DEFAULT_SOURCE ? '' : ` on ${source}`
-    const lead = already
+    const gameOptIn = source === 'games.pit.world'
+    const lead = gameOptIn
+      ? `You asked to get one short daily game by email${via}. Confirm below to start. No game emails are sent before you click.`
+      : already
       ? `This address is already on ${brand.list}. Someone (hopefully you) signed up again${via}; confirm to note it, or ignore this.`
       : `Someone (hopefully you) asked to get ${brand.list} at this address${via}.`
     const tail = brand.pit ? 'pit.world: private search, and the doorway to the Moshpit network.' : 'Profullstack: the network of sites at profullstack.com/list.'
     // The property the signup came from is the sender here, so it never promotes itself. Never throws.
-    const promo = await promoBlock({ site: source, audience: newsletterAudience(source), seed: email, title: 'More from the Profullstack network' })
+    const promo = gameOptIn ? { text: '', html: '' } : await promoBlock({ site: source, audience: newsletterAudience(source), seed: email, title: 'More from the Profullstack network' })
     try {
       await this.mailer({
         to: email,
         from: brand.from,
-        subject: already ? `You're already on ${brand.list}` : `Confirm your ${brand.name} newsletter signup`,
-        text: `${lead}\n\nConfirm: ${link}\n\nIf it wasn't you, ignore this email: without a click, nothing changes and the link expires in 48 hours.\n\n${tail}${promo.text ? `\n\n${promo.text}` : ''}`,
-        html: `<p>${escHtml(lead)}</p><p><a href="${link}">Confirm my signup</a></p><p>If it wasn't you, ignore this email: without a click, nothing changes and the link expires in 48 hours.</p><p>${escHtml(tail)}</p>${promo.html}`,
+        subject: gameOptIn ? 'Confirm your daily game emails' : already ? `You're already on ${brand.list}` : `Confirm your ${brand.name} newsletter signup`,
+        text: `${lead}\n\nConfirm: ${link}\n\nIf it wasn't you, ignore this email: without a click, nothing changes and the link expires in 48 hours.${gameOptIn ? '\n\nAfter confirming, you will get at most one short daily game. Every game email has a one-click unsubscribe.' : `\n\n${tail}${promo.text ? `\n\n${promo.text}` : ''}`}`,
+        html: `<p>${escHtml(lead)}</p><p><a href="${link}">Confirm my signup</a></p><p>If it wasn't you, ignore this email: without a click, nothing changes and the link expires in 48 hours.</p>${gameOptIn ? '<p>After confirming, you will get at most one short daily game. Every game email has a one-click unsubscribe.</p>' : `<p>${escHtml(tail)}</p>${promo.html}`}`,
       })
       return already ? 'already' : 'sent'
     } catch {

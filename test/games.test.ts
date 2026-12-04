@@ -1,0 +1,64 @@
+import { afterEach, describe, expect, it } from 'bun:test'
+import { Games, pacificGameDate, validateTriviaRound } from '../src/games.js'
+import { createApp } from '../src/server.ts'
+
+const questions = Array.from({ length: 10 }, (_, index) => ({
+  id: `q${index + 1}`,
+  prompt: `Question ${index + 1}?`,
+  options: ['Alpha', 'Beta', 'Gamma', 'Delta'],
+  answer: index % 4,
+}))
+const round = (date = '2026-12-04') => ({ date, topic: 'The open web', questions, provider: 'c0mpute', model: 'test' })
+
+describe('daily games', () => {
+  let games: Games | null = null
+  afterEach(() => { games?.db.close(); games = null })
+
+  it('validates ten distinct multiple-choice questions and exact calendar dates', () => {
+    expect(validateTriviaRound(round()).questions).toHaveLength(10)
+    expect(() => validateTriviaRound({ ...round(), date: '2026-02-31' })).toThrow('date')
+    expect(() => validateTriviaRound({ ...round(), questions: questions.slice(0, 9) })).toThrow('exactly 10')
+    expect(() => validateTriviaRound({ ...round(), questions: [{ ...questions[0], options: ['same', 'same', 'third', 'fourth'] }, ...questions.slice(1)] })).toThrow('four distinct')
+  })
+
+  it('keeps the answer key private, allows one play per browser per site/day, and scores on the server', () => {
+    let now = Date.UTC(2026, 11, 4, 17)
+    games = new Games(':memory:', () => now)
+    games.publish(round())
+    const started = games.start('games.pit.world', 'player_123456789abc')!
+    expect(started.round?.questions[0]).toEqual({ id: 'q1', prompt: 'Question 1?', options: ['Alpha', 'Beta', 'Gamma', 'Delta'] })
+    expect(JSON.stringify(started)).not.toContain('"answer"')
+    expect(games.start('games.pit.world', 'player_123456789abc')).toMatchObject({ alreadyPlayed: true })
+    now += 70_000
+    const answers = questions.map((question, index) => ({ id: question.id, answer: index % 4 }))
+    const score = games.finish({ playId: started.playId, playerId: 'player_123456789abc', name: 'Riot Player', answers })!
+    expect(score).toMatchObject({ score: 10, bestScore: 10, improved: true })
+    expect(games.leaderboard('games.pit.world')).toEqual([{ name: 'Riot Player', score: 10, durationMs: 70_000 }])
+    expect(games.start('other.pit.world', 'player_123456789abc')?.alreadyPlayed).toBeUndefined()
+  })
+
+  it('serves the games page and protects round publication with the admin bearer token', async () => {
+    games = new Games(':memory:')
+    const app = createApp({ keys: {}, games, adminToken: 'test-admin-token', network: { has: () => false } })
+    const page = await app.request('/games/')
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain('Get a round by email')
+    expect((await app.request('/games/assets/games.js')).headers.get('cache-control')).toContain('immutable')
+
+    const body = round(pacificGameDate())
+    const denied = await app.request('/api/admin/games/round', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    expect(denied.status).toBe(401)
+    const published = await app.request('/api/admin/games/round', { method: 'POST', headers: { authorization: 'Bearer test-admin-token', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    expect(published.status).toBe(201)
+    const publicRound = await app.request('/api/games/round')
+    expect(JSON.stringify(await publicRound.json())).not.toContain('"answer"')
+    const privateRound = await app.request('/api/admin/games/round', { headers: { authorization: 'Bearer test-admin-token' } })
+    expect(JSON.stringify(await privateRound.json())).toContain('"answer"')
+    const id = 'player_123456789abc'
+    const started = await app.request('/api/games/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site: 'games.pit.world', playerId: id }) })
+    expect(started.headers.get('access-control-allow-origin')).toBe('*')
+    expect((await started.json()).round.questions).toHaveLength(10)
+    const repeat = await app.request('/api/games/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site: 'games.pit.world', playerId: id }) })
+    expect(await repeat.json()).toMatchObject({ alreadyPlayed: true })
+  })
+})
