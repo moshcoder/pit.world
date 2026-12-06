@@ -246,7 +246,6 @@ export function homePage(stats: NetworkStats | null, options: { newsletter?: boo
     <p class="tag">Search like nobody's watching. Because nobody is.</p>
     ${searchForm('', true)}
     <p class="under-search"><a href="/directory">Browse the pit.world Directory →</a> <span>every *.pit.world site, by category</span></p>
-    <p class="under-search"><a href="/games/">Play a quick daily round →</a> <span>ten original trivia questions and a daily leaderboard</span></p>
     <ol class="howto" aria-label="How pit.world works">
       <li><span>1</span> <b>Search the web</b>: Google, Bing, Brave and more, at once</li>
       <li><span>2</span> <b>Vote ▲ ▼</b> to move results for everyone</li>
@@ -1237,8 +1236,9 @@ export function newsletterPage(kind: NewsletterKind, origin: NewsletterOrigin = 
     expired: ['That link has expired', 'Confirmation links work once, for 48 hours. Sign up again and use the new link.'],
   }[kind]
   const retry = kind === 'form' || kind === 'invalid' || kind === 'undeliverable' || kind === 'failed' || kind === 'expired'
-  const backHref = origin.source && origin.source !== 'pit.world' ? `https://${origin.source}/` : pit ? '/' : 'https://profullstack.com/'
-  const backLabel = origin.source && origin.source !== 'pit.world' ? `Back to ${origin.source}` : pit ? 'Back to search' : 'Back to Profullstack'
+  const gamesOptIn = origin.source === 'games.pit.world'
+  const backHref = gamesOptIn ? 'https://pwamart.com/games' : origin.source && origin.source !== 'pit.world' ? `https://${origin.source}/` : pit ? '/' : 'https://profullstack.com/'
+  const backLabel = gamesOptIn ? 'Back to pwamart.com/games' : origin.source && origin.source !== 'pit.world' ? `Back to ${origin.source}` : pit ? 'Back to search' : 'Back to Profullstack'
   const form = retry ? newsletterForm(origin).replace(/<p class="kicker">[\s\S]*?<\/p>\s*<h2>[\s\S]*?<\/h2>\s*<p class="lede">[\s\S]*?<\/p>/, '') : ''
   const status = kind === 'check' || kind === 'confirmed' ? ' role="status"' : ''
   const main = `<main class="prose">

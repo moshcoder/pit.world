@@ -6,7 +6,6 @@
  */
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
-import { gamesAsset, gamesPageHtml } from '@profullstack/waitlist/games'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
@@ -81,7 +80,7 @@ import { createThrottle } from '@profullstack/throttle'
 import { CorpusBilling, pricingFromEnv } from './corpus.js'
 import { corpusSection, mountCorpus } from './corpus-routes.js'
 import { Database } from 'bun:sqlite'
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { clientSource, CLIENT_HEADERS } from '@profullstack/browser-fingerprint/source'
 import { itemFor, KINDS, Votes, type VoteKind } from './votes.js'
 import { ReaderHealth } from './reader-health.js'
@@ -375,20 +374,11 @@ export function createApp(deps: Deps) {
 
   const newsletter = deps.newsletter
   const games = deps.games
-  app.get('/games', (c) => c.redirect('/games/', 308))
-  app.get('/games/', async (c) => {
-    const js = await gamesAsset('js')
-    const css = await gamesAsset('css')
-    const assetVersion = createHash('sha256').update(js).update(css).digest('hex').slice(0, 16)
-    const today = games?.round(pacificGameDate())
-    return c.html(gamesPageHtml({
-      title: 'Pit World Games', site: 'pit.world', topic: today?.topic ?? 'Moshpit, the open web, and curious minds', look: 'neon',
-      api: 'https://pit.world', assetBase: '/games/assets', assetVersion, homeUrl: '/',
-      footer: `${ringFooter()}${footerSnippet({ name: 'pit.world', moshpit: false })}`,
-    }))
-  })
-  app.get('/games/assets/games.js', async (c) => c.body(await gamesAsset('js'), 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }))
-  app.get('/games/assets/games.css', async (c) => c.body(await gamesAsset('css'), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }))
+  // Games live on ONE domain: pwamart.com/games (Anthony 2026-12-06). pit.world keeps only the round,
+  // play, score and leaderboard API that the pwamart page and the daily email call.
+  const GAMES_HOME = 'https://pwamart.com/games'
+  app.get('/games', (c) => c.redirect(GAMES_HOME, 301))
+  app.get('/games/*', (c) => c.redirect(GAMES_HOME, 301))
   const gameCors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }
   app.get('/api/games/round', (c) => {
     if (!games) return c.json({ error: 'Games are unavailable.' }, 503, gameCors)
@@ -913,7 +903,7 @@ export function createApp(deps: Deps) {
   // /sitemap.xml is an index; the listings get as many child sitemaps as they need (src/sitemap.ts).
   const sitemaps = new SitemapCache()
   const xmlBody = (c: Context<Env>, body: string) => c.body(body, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' })
-  const sitePagePaths = () => ['/', '/games/', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
+  const sitePagePaths = () => ['/', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
   const listingMaps = () => (deps.listings ? Number(sitemaps.get('count', () => String(listingSitemapCount(deps.listings!.sitemapCount())))) : 0)
   app.get('/sitemap.xml', (c) =>
     xmlBody(c, sitemaps.get('index', () => {

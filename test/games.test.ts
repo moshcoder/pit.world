@@ -25,25 +25,28 @@ describe('daily games', () => {
     let now = Date.UTC(2026, 11, 4, 17)
     games = new Games(':memory:', () => now)
     games.publish(round())
-    const started = games.start('games.pit.world', 'player_123456789abc')!
+    const started = games.start('games.pit.world', 'player_123456789abc', '2026-12-04')!
     expect(started.round?.questions[0]).toEqual({ id: 'q1', prompt: 'Question 1?', options: ['Alpha', 'Beta', 'Gamma', 'Delta'] })
     expect(JSON.stringify(started)).not.toContain('"answer"')
-    expect(games.start('games.pit.world', 'player_123456789abc')).toMatchObject({ alreadyPlayed: true })
+    expect(games.start('games.pit.world', 'player_123456789abc', '2026-12-04')).toMatchObject({ alreadyPlayed: true })
     now += 70_000
     const answers = questions.map((question, index) => ({ id: question.id, answer: index % 4 }))
     const score = games.finish({ playId: started.playId, playerId: 'player_123456789abc', name: 'Riot Player', answers })!
     expect(score).toMatchObject({ score: 10, bestScore: 10, improved: true })
-    expect(games.leaderboard('games.pit.world')).toEqual([{ name: 'Riot Player', score: 10, durationMs: 70_000 }])
-    expect(games.start('other.pit.world', 'player_123456789abc')?.alreadyPlayed).toBeUndefined()
+    expect(games.leaderboard('games.pit.world', '2026-12-04')).toEqual([{ name: 'Riot Player', score: 10, durationMs: 70_000 }])
+    expect(games.start('other.pit.world', 'player_123456789abc', '2026-12-04')?.alreadyPlayed).toBeUndefined()
   })
 
-  it('serves the games page and protects round publication with the admin bearer token', async () => {
+  it('sends every games page to pwamart.com/games and protects round publication with the admin bearer token', async () => {
     games = new Games(':memory:')
     const app = createApp({ keys: {}, games, adminToken: 'test-admin-token', network: { has: () => false } })
-    const page = await app.request('/games/')
-    expect(page.status).toBe(200)
-    expect(await page.text()).toContain('Get a round by email')
-    expect((await app.request('/games/assets/games.js')).headers.get('cache-control')).toContain('immutable')
+    for (const path of ['/games', '/games/', '/games/assets/games.js', '/games/anything?x=1']) {
+      const moved = await app.request(path)
+      expect(moved.status).toBe(301)
+      expect(moved.headers.get('location')).toBe('https://pwamart.com/games')
+    }
+    const home = await (await app.request('/')).text()
+    expect(home).not.toContain('href="/games/"')
 
     const body = round(pacificGameDate())
     const denied = await app.request('/api/admin/games/round', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
