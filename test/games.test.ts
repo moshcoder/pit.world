@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { Games, pacificGameDate, validateTriviaRound } from '../src/games.js'
+import { Games, pacificGameDate, shuffleOptions, validateTriviaRound } from '../src/games.js'
 import { createApp } from '../src/server.ts'
 
 const questions = Array.from({ length: 10 }, (_, index) => ({
@@ -21,16 +21,26 @@ describe('daily games', () => {
     expect(() => validateTriviaRound({ ...round(), questions: [{ ...questions[0], options: ['same', 'same', 'third', 'fourth'] }, ...questions.slice(1)] })).toThrow('four distinct')
   })
 
+  it('shuffles options at publish and keeps the right answer attached', () => {
+    const q = { id: 'q1', prompt: 'p', options: ['right', 'w1', 'w2', 'w3'], answer: 0 }
+    const seq = [0.1, 0.9, 0.5]; let i = 0
+    const out = shuffleOptions(q, () => seq[i++ % seq.length]!)
+    expect(out.options[out.answer]).toBe('right')
+    const firsts = new Set(Array.from({ length: 200 }, () => shuffleOptions(q).answer))
+    expect(firsts.size).toBeGreaterThan(1)
+  })
+
   it('keeps the answer key private, allows one play per browser per site/day, and scores on the server', () => {
     let now = Date.UTC(2026, 11, 4, 17)
     games = new Games(':memory:', () => now)
-    games.publish(round())
+    const stored = games.publish(round()).round
     const started = games.start('games.pit.world', 'player_123456789abc', '2026-12-04')!
-    expect(started.round?.questions[0]).toEqual({ id: 'q1', prompt: 'Question 1?', options: ['Alpha', 'Beta', 'Gamma', 'Delta'] })
+    expect(started.round?.questions[0]).toMatchObject({ id: 'q1', prompt: 'Question 1?' })
+    expect([...started.round!.questions[0]!.options].sort()).toEqual(['Alpha', 'Beta', 'Delta', 'Gamma'])
     expect(JSON.stringify(started)).not.toContain('"answer"')
     expect(games.start('games.pit.world', 'player_123456789abc', '2026-12-04')).toMatchObject({ alreadyPlayed: true })
     now += 70_000
-    const answers = questions.map((question, index) => ({ id: question.id, answer: index % 4 }))
+    const answers = stored.questions.map((question) => ({ id: question.id, answer: question.answer }))
     const score = games.finish({ playId: started.playId, playerId: 'player_123456789abc', name: 'Riot Player', answers })!
     expect(score).toMatchObject({ score: 10, bestScore: 10, improved: true })
     expect(games.leaderboard('games.pit.world', '2026-12-04')).toEqual([{ name: 'Riot Player', score: 10, durationMs: 70_000 }])
