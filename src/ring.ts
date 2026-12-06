@@ -44,7 +44,7 @@ export type ListingMember = { domain: string; name: string; description: string;
 
 /** The core of the ring, always first, in this order. */
 export const RING: RingSite[] = [
-  { name: 'pit.world', keywords: ['private search', 'search engine', 'moshpit', 'games', 'daily trivia', 'browser games'], about: 'Private search, daily browser games, and the front door of the Moshpit network.', moshpit: false, feed: 'https://pit.world/b/feed.xml' },
+  { name: 'pit.world', keywords: ['private search', 'search engine', 'moshpit'], about: 'Private search and the front door of the Moshpit network.', moshpit: false, feed: 'https://pit.world/b/feed.xml' },
   { name: 'seo.rank', keywords: ['seo audit', 'seo checker', 'on-page seo'], about: 'Free, open-source on-page SEO audit. API, CLI and MCP.', moshpit: true },
   { name: 'family.ancestry', keywords: ['family tree', 'genealogy', 'gedcom', 'ancestry'], about: 'Your family tree, on your own name. Import GEDCOM, share by link.', moshpit: true },
   { name: 'pay.agent', keywords: ['crypto payments', 'payment link', 'get paid', 'venmo'], about: 'Get paid in crypto with one link. Sign in with CoinPay; people and agents pay you by name.', moshpit: true },
