@@ -20,6 +20,13 @@ export function pacificGameDate(now = new Date()): string {
 }
 
 /** Validate a generated round before it enters the public daily game. */
+/** Fisher-Yates over the four options with crypto randomness; the answer index follows its option. */
+export function shuffleOptions<Q extends { options: string[]; answer: number }>(q: Q, rand: () => number = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32): Q {
+  const order = q.options.map((_, i) => i)
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j]!, order[i]!] }
+  return { ...q, options: order.map((i) => q.options[i]!), answer: order.indexOf(q.answer) }
+}
+
 export function validateTriviaRound(input: unknown): TriviaRound {
   if (!input || typeof input !== 'object') throw new Error('round must be an object')
   const raw = input as Record<string, unknown>
@@ -83,6 +90,9 @@ export class Games {
 
   publish(input: unknown): { created: boolean; round: TriviaRound } {
     const round = validateTriviaRound(input)
+    // Generators tend to put the right answer first (the 2026-12-06 round was all A). Shuffle each
+    // question's options once, at publish, and remap the answer so the stored key stays correct.
+    round.questions = round.questions.map((q) => shuffleOptions(q))
     const result = this.db.query(`
       INSERT OR IGNORE INTO game_rounds (day, topic, questions_json, provider, model, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
