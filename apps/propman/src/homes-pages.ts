@@ -1,5 +1,6 @@
 import {esc} from './core.ts'
 import {payment, type Home, type Query} from './homes.ts'
+import {METROS, type Metro} from './metros.ts'
 
 const usd = (v?: number) => v == null ? '' : '$' + Math.round(v).toLocaleString('en-US')
 const short = (v?: number) => v == null ? '—' : v >= 1e6 ? '$' + (v / 1e6).toFixed(v >= 1e7 ? 1 : 2).replace(/\.?0+$/, '') + 'M' : v >= 1e3 ? '$' + Math.round(v / 1e3) + 'K' : '$' + v
@@ -41,7 +42,7 @@ function shell(o: {title: string; description: string; body: string; footer: str
 <title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}"><meta property="og:site_name" content="Property Manager">
 ${o.canonical ? `<link rel="canonical" href="${esc(o.canonical)}">` : ''}<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vendor/leaflet.css"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#16302b">${o.head ?? ''}</head>
 <body class="public homes"><header class="bar"><a class="brand" href="/listings"><img src="/icon.svg" alt="" width="28" height="28">Property Manager</a>
-<nav>${nav.map(([k, href, label]) => `<a href="${href}"${o.active === k ? ' aria-current="page"' : ''}>${label}</a>`).join('')}<a href="/">Manage rentals</a><a href="/help.html">Help</a></nav></header>
+<nav>${nav.map(([k, href, label]) => `<a href="${href}"${o.active === k ? ' aria-current="page"' : ''}>${label}</a>`).join('')}<a href="/metros"${o.active === 'metros' ? ' aria-current="page"' : ''}>Metros</a><a href="/">Manage rentals</a><a href="/help.html">Help</a></nav></header>
 ${o.body}${o.footer}${(o.scripts ?? []).map(s => `<script src="${s}" defer></script>`).join('')}</body></html>`
 }
 
@@ -50,10 +51,11 @@ const SALE_PRICES = [100e3, 200e3, 300e3, 400e3, 500e3, 750e3, 1e6, 1.5e6, 2e6, 
 const RENT_PRICES = [500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000]
 
 function filters(q: Query & {status: string; sort: string}) {
+  const m = q.metro ? METROS.find(x => x.slug === q.metro) : undefined
   const prices = q.status === 'for-rent' ? RENT_PRICES : SALE_PRICES
   return `<form class="filters" method="get" action="/listings" role="search">
 <div class="seg" role="radiogroup" aria-label="Show">${(['for-sale', 'for-rent', 'sold'] as const).map(s => `<label><input type="radio" name="status" value="${s}"${q.status === s ? ' checked' : ''}><span>${STATUS[s]}</span></label>`).join('')}</div>
-<label class="where"><span class="sr">City, ZIP or address</span><input name="q" value="${esc(q.q ?? '')}" placeholder="City, ZIP or address" autocomplete="off" enterkeyhint="search"></label>
+${m ? `<input type="hidden" name="metro" value="${m.slug}"><a class="chip on" href="/listings?status=${q.status}" title="Search everywhere instead">${esc(m.short)} metro ✕</a>` : `<label class="where"><span class="sr">City, ZIP or address</span><input name="q" value="${esc(q.q ?? '')}" placeholder="City, ZIP or address" autocomplete="off" enterkeyhint="search"></label>`}
 <label><span class="sr">Lowest price</span><select name="min">${opt(undefined, q.min, 'No min')}${prices.map(p => opt(p, q.min, short(p))).join('')}</select></label>
 <label><span class="sr">Highest price</span><select name="max">${opt(undefined, q.max, 'No max')}${prices.map(p => opt(p, q.max, short(p))).join('')}</select></label>
 <label><span class="sr">Bedrooms</span><select name="beds">${opt(undefined, q.beds, 'Beds')}${[1, 2, 3, 4, 5].map(b => opt(b, q.beds, b + '+ bd')).join('')}</select></label>
@@ -63,8 +65,11 @@ function filters(q: Query & {status: string; sort: string}) {
 <button>Search</button></form>`
 }
 
-export function searchPage(r: {query: any; where: any; count: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string) {
-  const q = r.query, place = q.q ? ` in ${q.q}` : ''
+const metroPath = (m: Metro, status: string) => `/metros/${m.slug}${status === 'for-rent' ? '/rent' : status === 'sold' ? '/sold' : ''}`
+const metroStrip = (status: string, current?: string) => `<nav class="metros-strip" aria-label="Largest metro areas">${METROS.map(m => `<a class="chip${m.slug === current ? ' on' : ''}" href="${metroPath(m, status)}">${esc(m.short)}</a>`).join('')}</nav>`
+
+export function searchPage(r: {query: any; metro?: Metro; where: any; count: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string) {
+  const q = r.query, place = r.metro ? ` in the ${r.metro.short} metro` : q.q ? ` in ${q.q}` : ''
   const label = q.status === 'sold' ? 'Recently sold' : q.status === 'for-rent' ? 'Rentals' : 'Homes for sale'
   const pins = r.homes.filter(h => h.precise && h.lat != null && h.lon != null).map(h => ({id: h.id, lat: h.lat, lon: h.lon, label: h.per ? short(h.price) + '/mo' : short(h.price), title: homeTitle(h), status: h.status}))
   const tries = q.status === 'sold'
@@ -75,13 +80,13 @@ export function searchPage(r: {query: any; where: any; count: number; more?: boo
 <p>Try ${tries.map(([where, st]) => `<a href="/listings?q=${encodeURIComponent(where)}&status=${st}">${esc(where)} (${STATUS[st].toLowerCase()})</a>`).join(' · ')}</p>
 ${q.status === 'for-rent' ? '<p><a class="button" href="/">List your rental free</a></p>' : ''}</div>`
   const body = `<main class="search-main">${filters(q)}
-<div class="split"><section class="results" aria-label="Results"><h1>${esc(label)}${esc(place)}</h1>
+<div class="split"><section class="results" aria-label="Results">${metroStrip(q.status, r.metro?.slug)}<h1>${esc(label)}${esc(place)}</h1>
 <p class="muted count">${r.more ? `The ${r.homes.length} most recent of ${r.count.toLocaleString('en-US')}+ ${q.status === 'sold' ? 'sales' : 'homes'}; narrow the search to see the rest` : `${r.count.toLocaleString('en-US')} ${r.count === 1 ? 'result' : 'results'}${r.count > r.homes.length ? `, showing ${r.homes.length}` : ''}`}${q.status === 'sold' ? ' · from public sale records' : ''}</p>
 ${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>` : empty}</section>
 <aside class="mapcol" aria-label="Map">${pins.length ? `<div id="map" class="map" data-center="${r.center ? `${r.center.lat},${r.center.lon}` : ''}"></div>` : `<div class="map nomap"><p class="muted">Homes with a known location show on the map.</p></div>`}</aside></div>
 <script type="application/json" id="pins">${JSON.stringify(pins).replace(/</g, '\\u003c')}</script></main>`
   return shell({title: `${label}${place} · Property Manager`, description: `${r.count} ${label.toLowerCase()}${place}: photos, prices, beds, baths and square feet, on a map. Recently sold prices from public records.`,
-    body, footer, active: q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], canonical: `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`})
+    body, footer, active: q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], canonical: r.metro ? origin + metroPath(r.metro, q.status) : `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`})
 }
 
 export function homePage(h: Home, x: {rate: any; rent: any; sold: Home[]; similar: Home[]}, footer: string, origin: string) {
@@ -130,4 +135,14 @@ ${h.status !== 'sold' ? `<p class="muted small">Own a rental? <a href="/">List i
 <script type="application/json" id="pins">${JSON.stringify(h.precise && h.lat != null ? [{id: h.id, lat: h.lat, lon: h.lon, label: h.per ? short(h.price) + '/mo' : short(h.price), title, status: h.status}] : []).replace(/</g, '\\u003c')}</script></main>`
   return shell({title: `${title} · ${priceText(h)} · ${STATUS[h.status]}`, description: `${STATUS[h.status]}: ${title}. ${facts(h).replace(/<[^>]+>/g, '')}. ${priceText(h)}.`, body, footer, active: h.status === 'pending' ? 'for-sale' : h.status,
     scripts: ['/vendor/leaflet.js', '/homes.js'], canonical: `${origin}/homes/${h.id}`, head: `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`})
+}
+
+/** The metro index: the 20 largest US metro areas, each with buy, rent and sold. */
+export function metrosPage(footer: string, origin: string) {
+  const body = `<main class="home-main"><h1>Homes in the 20 largest US metro areas</h1>
+<p class="lede">Ranked by population. Each metro page searches the whole area around its centre: listings brokers publish openly, rentals landlords and managers list, and sale prices from public records where the county publishes them. Coverage grows area by area.</p>
+<ol class="metro-list">${METROS.map((m, i) => `<li class="card"><span class="rank">${i + 1}</span><div><h2><a href="/metros/${m.slug}">${esc(m.short)}</a></h2><p class="muted small">${esc(m.name)} · ${m.states.join(', ')}</p>
+<p class="row"><a class="button small" href="/metros/${m.slug}">Buy</a><a class="button small quiet" href="/metros/${m.slug}/rent">Rent</a><a class="button small quiet" href="/metros/${m.slug}/sold">Sold</a></p></div></li>`).join('')}</ol>
+<p class="muted small">Outside the US there is no open listing data yet; public sale prices exist for England and Wales and will join when they carry locations.</p></main>`
+  return shell({title: 'Homes for sale and rent in the 20 largest US metro areas · Property Manager', description: 'Homes for sale, rentals and recent sale prices in New York, Los Angeles, Chicago, Dallas-Fort Worth, Houston and the rest of the 20 largest US metro areas.', body, footer, active: 'metros', canonical: origin + '/metros'})
 }

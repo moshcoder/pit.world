@@ -7,7 +7,8 @@ import {call, describe, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
 import {openIndex, openListing} from './listing.ts'
 import * as homes from './homes.ts'
-import {searchPage, homePage} from './homes-pages.ts'
+import {searchPage, homePage, metrosPage} from './homes-pages.ts'
+import {METROS} from './metros.ts'
 import {createRequire} from 'node:module'
 const leaflet = (f: string) => createRequire(import.meta.url).resolve('leaflet/dist/' + f)
 
@@ -103,6 +104,12 @@ export function build(db: Db, o: Options) {
   }
   app.get('/listings', searchHomes)
   app.get('/homes', searchHomes)
+  app.get('/metros', async c => { c.header('Cache-Control', 'public, max-age=3600'); return c.html(metrosPage(await footer(), o.origin)) })
+  for (const [suffix, status] of [['', 'for-sale'], ['/rent', 'for-rent'], ['/sold', 'sold']] as const) app.get('/metros/:slug' + suffix, async c => {
+    const r = await homes.search({...c.req.query(), metro: c.req.param('slug'), status}, own)
+    c.header('Cache-Control', 'public, max-age=120')
+    return c.html(searchPage(r, await footer(), o.origin))
+  })
   app.get('/homes/:id', async c => {
     const h = await homes.get(c.req.param('id'), ownOne)
     c.header('Cache-Control', 'public, max-age=300')
@@ -170,7 +177,7 @@ export function build(db: Db, o: Options) {
   app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nSitemap: ${o.origin}/sitemap.xml\n`))
   app.get('/sitemap.xml', async c => {
     const forSale = await homes.search({status: 'for-sale', limit: 200}, own).catch(() => ({homes: []}))
-    const urls = ['/', '/listings', '/listings?status=for-rent', '/listings?status=sold', '/help.html', ...forSale.homes.map((h: any) => '/homes/' + h.id)]
+    const urls = ['/', '/listings', '/listings?status=for-rent', '/listings?status=sold', '/help.html', '/metros', ...METROS.flatMap(m => [`/metros/${m.slug}`, `/metros/${m.slug}/rent`, `/metros/${m.slug}/sold`]), ...forSale.homes.map((h: any) => '/homes/' + h.id)]
     c.header('Content-Type', 'application/xml')
     return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(u => `<url><loc>${o.origin}${u}</loc></url>`).join('')}</urlset>`)
   })

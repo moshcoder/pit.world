@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {place, fromNiche, fromOwn, parseQuery, payment} from '../src/homes.ts'
+import {METROS, bbox, inBox} from '../src/metros.ts'
 
 test('place strings become filters', () => {
   assert.deepEqual(place('San Jose, CA'), {city: 'san-jose', state: 'ca', zip: undefined})
@@ -48,4 +49,15 @@ test('query checks and payment maths', () => {
   const p = payment(500000, 6, {hoa: 100})
   assert.equal(p.loan, 400000); assert.equal(p.principalInterest, 2398) // standard amortization: 400k at 6% for 30 years
   assert.equal(p.total, 2398 + 458 + 146 + 100)
+})
+
+test('the 20 metros: unique slugs, a sane box, and metro searches ignore q', () => {
+  assert.equal(METROS.length, 20)
+  assert.equal(new Set(METROS.map(m => m.slug)).size, 20)
+  const ny = METROS[0], [w, s, e, n] = bbox(ny).split(',').map(Number)
+  assert.ok(w < -73.98 && e > -73.98 && s < 40.75 && n > 40.75)
+  assert.ok(inBox(ny, 40.70, -73.75), 'Queens is in the New York box')
+  assert.ok(!inBox(ny, 34.05, -118.24), 'Los Angeles is not')
+  assert.deepEqual([parseQuery({metro: 'chicago', q: 'ignored'}).metro, parseQuery({metro: 'chicago', q: 'ignored'}).q], ['chicago', undefined])
+  assert.throws(() => parseQuery({metro: 'atlantis'}), /No such metro/)
 })

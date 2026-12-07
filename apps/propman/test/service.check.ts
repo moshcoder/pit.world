@@ -175,6 +175,19 @@ test('map tiles come through this server, cached, and bad coordinates are refuse
   assert.equal((await req('/tiles/17/0/0.png', {key: null})).status, 502)
 })
 
+test('metro pages: index of 20, buy/rent/sold pages, unknown metro 404', async () => {
+  const index = await (await req('/metros', {key: null})).text()
+  assert.equal((index.match(/class="rank"/g) ?? []).length, 20)
+  assert.ok(index.includes('href="/metros/new-york/rent"'))
+  const sold = await req('/metros/new-york/sold', {key: null})
+  assert.equal(sold.status, 200)
+  const html = await sold.text()
+  assert.ok(html.includes('Recently sold in the New York metro') && html.includes('name="metro" value="new-york"'))
+  assert.equal((await req('/metros/atlantis', {key: null})).status, 404)
+  const api = await (await req('/api/v1/homes?metro=chicago&status=for-rent', {key: null})).json() as any
+  assert.equal(api.query.metro, 'chicago')
+})
+
 test('price statistics never mix currencies', () => {
   assert.deepEqual(stats([{price: 100, currency: 'USD'}, {price: 300, currency: 'USD'}, {price: 50, currency: 'GBP'}, {price: null, currency: 'USD'}]),
     [{currency: 'USD', count: 2, median: 200, low: 100, high: 300}, {currency: 'GBP', count: 1, median: 50, low: 50, high: 50}])
