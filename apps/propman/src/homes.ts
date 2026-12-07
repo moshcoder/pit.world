@@ -48,7 +48,8 @@ export function fromNiche(i: any): Home | null {
     const st = (s(d.mlsStatus) ?? s(d.status) ?? '').toLowerCase()
     const rental = d.isRental === true || d.isRental === 'true'
     // A listing that left its source without a sale (nichedb keeps it, marked off market) is not for sale any more.
-    const gone = d.discontinued === true || d.discontinued === 'true' || /off.?market|withdrawn|expired|cancel/.test(st)
+    const unseen = (n(d.daysOnMarket) != null || d.provider === 'ruuster' || d.mlsId != null) && typeof i.updated_at === 'string' && Date.now() - Date.parse(i.updated_at) > 14 * 864e5
+    const gone = unseen || d.discontinued === true || d.discontinued === 'true' || /off.?market|withdrawn|expired|cancel/.test(st)
     const status: Home['status'] = gone ? 'off-market' : /sold|closed/.test(st) ? 'sold' : /pending|contingent|under contract/.test(st) ? 'pending' : rental ? 'for-rent' : 'for-sale'
     let open: any[] = d.openHouses; if (typeof open === 'string') try { open = JSON.parse(open) } catch { open = [] }
     let attr = d.attribution; if (typeof attr === 'string') try { attr = JSON.parse(attr) } catch { attr = undefined }
@@ -139,10 +140,11 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
   const tags = ['housing', where.state && 'state:' + where.state, where.city && 'city:' + where.city]
   let items: any[], more = false
   const kind = q.status === 'sold' ? 'property-sale' : 'property-listing'
+  const offer = q.status === 'for-rent' ? ['rental', 'status:active'] : q.status === 'for-sale' ? ['for-sale', 'status:active'] : []
   if (m) {
     // A metro is a box around its centre, newest first, paged.
-    const p = new URLSearchParams({collection: 'housing', kind, bbox: bbox(m), tags: ['housing', q.status === 'sold' && 'us', q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean).join(',')})
-    const pages = q.status === 'sold' ? 2 : 3
+    const p = new URLSearchParams({collection: 'housing', kind, bbox: bbox(m), tags: ['housing', ...offer, q.status === 'sold' && 'us', q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean).join(',')})
+    const pages = q.status === 'sold' ? 2 : 4
     items = await page(p, pages)
     more = items.length >= pages * 100
   } else if (where.text) {
@@ -150,9 +152,9 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
     items = (await cached(`${API}/search?${p}`, 6e5)).items ?? []
   } else {
     const p = new URLSearchParams({collection: 'housing', kind})
-    const t = [...tags, q.status === 'sold' && 'us', q.status === 'sold' && where.zip && 'zip:' + where.zip, q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean)
+    const t = [...tags, ...offer, q.status === 'sold' && 'us', q.status === 'sold' && where.zip && 'zip:' + where.zip, q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean)
     p.set('tags', t.join(','))
-    const pages = q.status === 'sold' ? 2 : 3
+    const pages = q.status === 'sold' ? 2 : 4
     items = await page(p, pages)
     more = items.length >= pages * 100
   }
