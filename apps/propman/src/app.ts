@@ -9,7 +9,7 @@ import {openIndex, openListing} from './listing.ts'
 import * as homes from './homes.ts'
 import {searchPage, homePage, metrosPage, hubPage, shell} from './homes-pages.ts'
 import {SeoIndex, OFFERS, STATE_NAMES, offerOfPath, cityPath, statePath, homePath, faq, faqLd, breadcrumbs, sitemapIndex, urlset, SITEMAP_HOMES, indexNow, indexNowKey, type Offer} from './seo.ts'
-import {fairRent} from './market.ts'
+import {fairRent, cached} from './market.ts'
 import {esc, slug} from './core.ts'
 import {METROS} from './metros.ts'
 import {area} from './neighborhood.ts'
@@ -265,6 +265,32 @@ export function build(db: Db, o: Options) {
     }
     c.header('Content-Type', 'image/png'); c.header('Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000')
     return c.body(png as any)
+  })
+  // Live departures for a station, from nichedb's agency feeds; one upstream request per station every 20 s.
+  const TRANSIT_CITIES = new Set(['bay-area', 'nyc', 'boston', 'chicago', 'london', 'toronto', 'philadelphia'])
+  app.get('/api/v1/transit/:city/:station', async c => {
+    const city = c.req.param('city'), station = c.req.param('station')
+    if (!TRANSIT_CITIES.has(city) || !/^[A-Za-z0-9_.:-]{1,40}$/.test(station)) return c.json({error: 'No such station.'}, 404)
+    const body = await cached(`https://nichedb.dev/api/v1/transit/${city}/${encodeURIComponent(station)}`, 20000, 6000)
+    if (!body?.station) return c.json({error: 'No such station.'}, 404)
+    c.header('Cache-Control', 'public, max-age=20')
+    // The live endpoint has no timetable; the station's record in the transit collection does (cached a day).
+    let schedule = body.schedule ?? null
+    const place = body.station.place
+    if (!schedule && place && typeof place.lat === 'number') {
+      const near = await cached(`https://nichedb.dev/api/v1/items?collection=transit&kind=transit-station&lat=${place.lat}&long=${place.lon}&radius=0.3&sort=distance&limit=5`, 864e5, 6000).catch(() => null)
+      const rec = (near?.items ?? []).find((i: any) => i.data?.stationId === body.station.id) ?? near?.items?.[0]
+      try { schedule = typeof rec?.data?.schedule === 'string' ? JSON.parse(rec.data.schedule) : rec?.data?.schedule ?? null } catch { schedule = null }
+    }
+    body.schedule = schedule
+    const now = Date.now()
+    // Some real-time trips carry no destination: use that line's direction from the published timetable.
+    const toward = new Map<string, string>()
+    for (const day of Object.values(body.schedule ?? {}) as any[]) for (const x of day ?? []) if (x?.line && x.toward && !toward.has(x.line)) toward.set(x.line, x.toward)
+    return c.json({station: {id: body.station.id, name: body.station.name}, at: new Date(now).toISOString(),
+      arrivals: (body.arrivals ?? []).filter((a: any) => Date.parse(a.at) > now - 30000).slice(0, 12).map((a: any) => ({line: a.line, color: a.color, toward: a.toward ?? toward.get(a.line) ?? null, at: a.at, delaySeconds: a.delaySeconds ?? 0})),
+      schedule: body.schedule ?? null,
+      alerts: (body.alerts ?? []).slice(0, 3).map((x: any) => ({header: String(x.header ?? x.title ?? x.text ?? '').slice(0, 200), effect: x.effect ?? null})).filter((x: any) => x.header)})
   })
   app.get('/favicon.ico', c => c.redirect('/icon.svg', 301))
   app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /mcp\nDisallow: /tiles/\nDisallow: /*?*min=\nDisallow: /*?*max=\nDisallow: /*?*sort=\n\nSitemap: ${o.origin}/sitemap.xml\n`))

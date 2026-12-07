@@ -58,3 +58,33 @@ if (calc) {
   calc.addEventListener('input', run)
   calc.addEventListener('submit', e => e.preventDefault())
 }
+
+// Live departures for each nearby station: refreshed every 30 s while the page is visible.
+const boards = [...document.querySelectorAll('.stops li[data-station]')]
+if (boards.length) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]))
+  const color = c => /^#?[0-9a-f]{3,8}$/i.test(c || '') ? (c.startsWith('#') ? c : '#' + c) : '#777'
+  const days = {weekday: 'Weekdays', saturday: 'Saturday', sunday: 'Sunday'}
+  async function load(li) {
+    const box = li.querySelector('.dep')
+    try {
+      const r = await fetch(`/api/v1/transit/${li.dataset.city}/${encodeURIComponent(li.dataset.station)}`)
+      if (!r.ok) throw 0
+      const d = await r.json(), now = Date.now()
+      // One row per line and direction: its next two departures.
+      const groups = new Map()
+      for (const a of d.arrivals) { const k = a.line.replace(/-[NSEW]$/, '') + '|' + (a.toward || ''); if (!groups.has(k)) groups.set(k, {a, times: []}); groups.get(k).times.push(a) }
+      const rows = [...groups.values()].slice(0, 6).map(g => {
+        const mins = g.times.slice(0, 2).map(t => { const m = Math.max(0, Math.round((Date.parse(t.at) - now) / 60000)); return m === 0 ? 'Now' : m + ' min' }).join(', ')
+        const late = g.a.delaySeconds >= 120 ? ` <span class="late">${Math.round(g.a.delaySeconds / 60)} min late</span>` : ''
+        return `<li><span class="line" style="--c:${color(g.a.color)}">${esc(g.a.line.replace(/-[NSEW]$/, ''))}</span> <span class="toward">${esc(g.a.toward || 'Departing')}</span><b>${mins}</b>${late}</li>`
+      }).join('')
+      const sched = d.schedule ? Object.entries(days).filter(([k]) => d.schedule[k]?.length).map(([k, label]) => `<tr><th colspan="4">${label}</th></tr>${d.schedule[k].map(s => `<tr><td><span class="line" style="--c:${color(s.color)}">${esc(s.line.replace(/-[NSEW]$/, ''))}</span> ${esc(s.toward || '')}</td><td>${esc(s.first)}</td><td>${esc(s.last)}</td><td>${s.peakPerHour ? s.peakPerHour + '/h' : ''}</td></tr>`).join('')}`).join('') : ''
+      const alerts = (d.alerts || []).map(x => `<p class="alert">${esc(x.header)}</p>`).join('')
+      box.innerHTML = alerts + (rows ? `<p class="live"><span class="dot-live"></span>Live departures</p><ul class="dep-list">${rows}</ul>` : '<p class="muted small">No departures in the next hour.</p>')
+        + (sched ? `<details><summary>Timetable</summary><table class="tt"><thead><tr><th>Line</th><th>First</th><th>Last</th><th>Peak</th></tr></thead><tbody>${sched}</tbody></table></details>` : '')
+    } catch { if (!box.innerHTML) box.innerHTML = '<p class="muted small">Live departures unavailable right now.</p>' }
+  }
+  const all = () => { if (document.visibilityState === 'visible') boards.forEach(li => { const open = li.querySelector('details[open]'); load(li).then(() => { if (open) li.querySelector('details')?.setAttribute('open', '') }) }) }
+  all(); setInterval(all, 30000); document.addEventListener('visibilitychange', all)
+}

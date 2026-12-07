@@ -142,3 +142,12 @@ nav.crumbs { margin: 0 0 .6rem; font-size: .9rem; }
 .stops .mode { font-size: .75rem; font-weight: 700; text-transform: uppercase; color: var(--muted); padding-top: .15rem; } .stops .walk { text-align: right; font-weight: 600; white-space: nowrap; } .stops .walk small { display: block; color: var(--muted); font-weight: 400; }
 .lines { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; } .line { font-size: .75rem; font-weight: 700; padding: .05rem .45rem; border-radius: 4px; background: color-mix(in srgb, var(--c, #777) 22%, transparent); border-left: 4px solid var(--c, #777); }
 table.schools td, table.nearby td { vertical-align: top; }
+
+.dep { margin-top: .4rem; } .dep .live { margin: .2rem 0; font-size: .8rem; font-weight: 700; color: var(--accent); display: flex; align-items: center; gap: .35rem; }
+.dot-live { width: 8px; height: 8px; border-radius: 50%; background: #1fa34a; box-shadow: 0 0 0 0 rgba(31, 163, 74, .6); animation: pulse 2s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(31, 163, 74, 0); } 100% { box-shadow: 0 0 0 0 rgba(31, 163, 74, 0); } }
+@media (prefers-reduced-motion: reduce) { .dot-live { animation: none; } }
+.dep-list { list-style: none; padding: 0; margin: 0; } .dep-list li { display: flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; padding: .15rem 0; font-size: .9rem; }
+.dep-list .toward { flex: 1; min-width: 8rem; } .dep-list b { font-variant-numeric: tabular-nums; } .late { color: var(--bad); font-size: .8rem; font-weight: 600; }
+table.tt { font-size: .82rem; } table.tt th[colspan] { padding-top: .6rem; color: var(--ink); text-transform: none; letter-spacing: 0; }
+.dep .alert { margin: .3rem 0; padding: .3rem .5rem; border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); font-size: .85rem; }
