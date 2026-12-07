@@ -47,7 +47,7 @@ test('the CLI shim runs the bundled CLI on Electron\'s Node, and never clobbers 
   assert.equal(r.status, 'installed')
   const text = await readFile(r.file, 'utf8')
   assert.match(text, /ELECTRON_RUN_AS_NODE=1 exec "\/opt\/Property Manager\/propman-desktop.bin" "\/opt\/Property Manager\/resources\/cli\/propman.mjs" "\$@"/)
-  assert.equal((await stat(r.file)).mode & 0o777, 0o755)
+  if (process.platform !== 'win32') assert.equal((await stat(r.file)).mode & 0o777, 0o755)
   assert.equal((await shim.install(o)).status, 'current')
   await writeFile(r.file, '#!/bin/sh\nexec node /usr/lib/node_modules/propman/propman.mjs "$@"\n')
   assert.equal((await shim.install(o)).status, 'exists')
