@@ -2,9 +2,150 @@
 
 Create an indexed offline ZIP from an edX, Coursera or Udemy course you are enrolled in, or a supported video URL. The CLI works on its own. The PWA, versioned API and MCP server queue the same work for a personal worker. Target hostname is `coursepack.pit.world`.
 
-## Run the DelftX download on Ubuntu
+## Start here
 
-Use Node 24, Python 3.10 or newer with venv, and FFmpeg. If Ubuntu is missing the system packages, install them with `sudo apt install python3-venv ffmpeg`. Sign in to the course using the browser profile you will select. From this directory:
+CoursePack has three parts. Knowing them makes everything else obvious.
+
+| Part | What it is |
+| --- | --- |
+| The website | `https://coursepack.pit.world`. Keeps the list of jobs. It downloads nothing. |
+| Your worker | The `coursepack` program on your own computer. It does the downloading, using the course logins in your own browser. |
+| Your workspace key | The password that ties the two together. The website and the worker must use the same one. |
+
+The same guide is on the website under **Help** (`/help.html`).
+
+### 1. Install on your computer (once)
+
+You need Node 24, Python 3.10 or newer, and FFmpeg (`sudo apt install python3-venv ffmpeg` on Ubuntu). From this directory:
+
+```sh
+./scripts/install-worker.sh
+```
+
+This builds a private Python environment with yt-dlp, installs the two Node packages, and links `coursepack` into `~/.local/bin` so you can type it from anywhere. If `~/.local/bin` is not on your PATH, use `./coursepack` from this directory instead.
+
+### 2. Get your workspace key
+
+The key is created once, when the service is deployed, and is the service's `COURSEPACK_KEY` secret. The website never shows it.
+
+| Your situation | How to get the key |
+| --- | --- |
+| This computer is already set up | `coursepack key` prints it. |
+| Someone else deployed the service | Ask them for it, or read `COURSEPACK_KEY` from the team vault (`logicsrc teams export profullstack coursepack prod`). |
+| You are deploying a new service | `coursepack setup --new-key` creates one and saves it here. Give the same value to the service as `COURSEPACK_KEY` (see "Deploy on c0mpute.com"). |
+
+Save the key on this computer, along with the browser you are signed in to your courses with:
+
+```sh
+coursepack setup --browser firefox
+```
+
+It asks you to paste the key, checks that the service accepts it, and writes `~/.config/coursepack/worker.env` (readable only by you). Every `coursepack` command reads that file, so there is nothing to export.
+
+For `--browser` use `firefox`, `chrome`, `chromium`, `brave`, `edge` or `safari`. For a browser installed somewhere unusual, add its profile folder, for example `chromium:$HOME/snap/chromium/common/chromium/Default`.
+
+### 3. Check that everything works
+
+```sh
+coursepack doctor
+```
+
+It reports the key, the service, yt-dlp, FFmpeg, c0mpute, and which course sites your browser is signed in to. Fix anything marked `FAIL` before going on.
+
+### 4. Download a course
+
+Sign in to the course site in your browser and make sure you can open the course. Then use either way.
+
+Straight to a file on this computer:
+
+```sh
+coursepack fetch 'https://learning.edx.org/course/course-v1:ORG+CODE+RUN/home' -o ~/Downloads/course.zip
+```
+
+Or through the queue: paste the address on the website and press **Queue archive** (the website asks for the workspace key from step 2), or type `coursepack queue 'URL'`. A queued job waits until your worker is running:
+
+```sh
+coursepack worker
+```
+
+Leave it running. Finished ZIPs are kept in `~/Downloads/coursepack`. Unzip one and open `index.html`.
+
+### Common tasks
+
+| I want to | Type this |
+| --- | --- |
+| See my workspace key | `coursepack key` |
+| Check that everything is working | `coursepack doctor` |
+| Check a link before downloading | `coursepack inspect 'URL'` |
+| Download now, to a file | `coursepack fetch 'URL' -o course.zip` |
+| Download a YouTube or Vimeo video | `coursepack fetch 'https://youtu.be/VIDEO' -o video.zip` |
+| Add a job to the queue | `coursepack queue 'URL'` |
+| See my jobs | `coursepack list` |
+| See one job | `coursepack status JOB-ID` |
+| Run the worker | `coursepack worker` |
+| Run the worker for one job, then stop | `coursepack worker --once` |
+| Allow a bigger course (in GiB, default 12) | `coursepack fetch 'URL' --max-gib 30 -o course.zip` |
+| Use a different browser once | `coursepack fetch 'URL' --browser chrome -o course.zip` |
+| Use a cookie file instead of a browser | `coursepack fetch 'URL' --cookies ~/cookies.txt -o course.zip` |
+| Also keep a copy in c0mpute storage | `coursepack fetch 'URL' --store -o course.zip` |
+| Get a finished ZIP back from storage | `coursepack restore c0p1:REFERENCE -o course.zip` |
+| Change the saved key, URL or browser | `coursepack setup` (add `--url` or `--browser`) |
+
+Always put the address in single quotes.
+
+### Which addresses work
+
+| Site | Address looks like |
+| --- | --- |
+| edX | `https://learning.edx.org/course/course-v1:ORG+CODE+RUN/home` |
+| Coursera | `https://www.coursera.org/learn/COURSE` |
+| Udemy | `https://www.udemy.com/course/COURSE/` |
+| YouTube, Vimeo | A single video address |
+
+### Keep the worker running in the background (Linux)
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/coursepack-worker.service <<'UNIT'
+[Unit]
+Description=CoursePack worker
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/coursepack worker
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now coursepack-worker
+journalctl --user -u coursepack-worker -f     # watch what it is doing
+```
+
+A service does not see your desktop session. On KDE add `XDG_CURRENT_DESKTOP=KDE` and `KDE_SESSION_VERSION=6` as lines in `~/.config/coursepack/worker.env`, or a Chromium-family browser's cookies cannot be decrypted ("cannot decrypt v11 cookies: no key found"). On GNOME use `XDG_CURRENT_DESKTOP=GNOME`.
+
+### When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| "Enter your workspace key" on the website | The key is missing or wrong. Print it with `coursepack key` and paste it again. |
+| `coursepack: command not found` | Run `./scripts/install-worker.sh`, or use `./coursepack` from this directory. |
+| A job stays on "Waiting for your worker" | The worker is not running. Type `coursepack worker`. |
+| "HTTP 401" or "No sign-in found" | You are not signed in to that course site in the browser the worker uses. Sign in, then `coursepack doctor`. |
+| "cannot decrypt v11 cookies" | See the note about `XDG_CURRENT_DESKTOP` above. |
+| "No downloadable materials found" | The course offers no downloads to your account, or its lectures are DRM-protected. CoursePack does not remove DRM. |
+| The ZIP is missing lectures | Open `index.html` in the ZIP and read the Skipped list. "Archive size budget exceeded" means raise `--max-gib`. |
+| A job says "Worker could not finish" | Read what the worker printed. The ZIP may still be in `~/Downloads/coursepack`. |
+| "storage full" from c0mpute | The disk is below c0mpute's free-space floor. Free space, or set `C0MPUTE_STORAGE_MIN_FREE_GB` lower for the worker. |
+| "no c0mpute identity on this machine" | Run `c0mpute storage key init --backup-to FILE` once. Only the queue and `--store` need it. |
+
+The rest of this document is reference: how each site is read, where the parts run, and how to deploy the service.
+
+## edX in detail
+
+Sign in to the course using the browser profile you will select. The long form, with nothing saved by `coursepack setup`:
 
 ```sh
 ./scripts/install-worker.sh

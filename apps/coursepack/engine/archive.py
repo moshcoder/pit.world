@@ -382,7 +382,17 @@ def supplied_links(path):
         items.append(dict(url=link,name=name,section=name,kind=kind,ext=ext if ext in SAFE_EXT else ""))
     return items
 
+SIGNED_IN = {"edX": ("edx.org", {"edxloggedin", "edx-jwt-cookie-header-payload"}), "Coursera": ("coursera.org", {"CAUTH"}), "Udemy": ("udemy.com", {"access_token", "ud_user_jwt", "dj_session_id"})}
+
+def signin(browser=None, cookiefile=None):
+    """Which course sites this browser profile or jar holds a sign-in for. Names only, never values."""
+    return {site: any(c.name in names for c in site_cookies(browser, cookiefile, base)) for site, (base, names) in SIGNED_IN.items()}
+
 def main():
+    if sys.argv[1:2] == ["--signin"]:
+        q=argparse.ArgumentParser(); q.add_argument("--signin",action="store_true")
+        who=q.add_mutually_exclusive_group(required=True); who.add_argument("--browser"); who.add_argument("--cookies")
+        b=q.parse_args(); print(json.dumps(signin(b.browser,b.cookies))); return
     p=argparse.ArgumentParser()
     p.add_argument("url"); p.add_argument("-o","--output",required=True,type=Path); p.add_argument("--username")
     p.add_argument("--links-file",help="Use a local TSV of edX download links instead of automatic discovery.")

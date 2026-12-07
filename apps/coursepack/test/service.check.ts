@@ -58,6 +58,6 @@ test('browser download envelope decrypts only with the matching key and job',asy
 })
 test('app shell and install assets exist, queue responses never enter the service-worker cache',async()=>{
   const app=build(fixture(),key,origin)
-  for(const p of ['/','/style.css','/app.js','/sw.js','/manifest.webmanifest','/icon.svg','/icon-192.png','/icon-512.png','/healthz'])assert.equal((await app.request(p)).status,200,p)
+  for(const p of ['/','/help.html','/style.css','/app.js','/sw.js','/manifest.webmanifest','/icon.svg','/icon-192.png','/icon-512.png','/healthz'])assert.equal((await app.request(p)).status,200,p)
   assert.equal((await app.request('/api/v1/jobs',{headers:{authorization:'Bearer '+key}})).headers.get('cache-control'),'no-store')
 })

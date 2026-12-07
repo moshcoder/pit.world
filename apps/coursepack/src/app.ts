@@ -40,7 +40,7 @@ export function build(jobs:any,key:string,origin:string){
   app.post('/mcp',async c=>{let msg;try{msg=await c.req.json()}catch{return c.json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}},400)}
     const result=await rpc(msg,jobs);return result?c.json(result):c.body(null,202)})
   app.get('/mcp',c=>c.body(null,405))
-  const pages:Record<string,string>={'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','sw.js':'text/javascript','manifest.webmanifest':'application/manifest+json','icon.svg':'image/svg+xml','icon-192.png':'image/png','icon-512.png':'image/png'}
+  const pages:Record<string,string>={'index.html':'text/html','help.html':'text/html','style.css':'text/css','app.js':'text/javascript','sw.js':'text/javascript','manifest.webmanifest':'application/manifest+json','icon.svg':'image/svg+xml','icon-192.png':'image/png','icon-512.png':'image/png'}
   for(const [name,type] of Object.entries(pages))app.get(name==='index.html'?'/':'/'+name,async c=>{
     c.header('Content-Type',type);c.header('Cache-Control','no-cache')
     return c.body(await readFile(new URL('../web/'+name,import.meta.url)) as any)
