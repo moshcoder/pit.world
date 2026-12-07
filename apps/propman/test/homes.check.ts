@@ -63,3 +63,31 @@ test('the 20 metros: unique slugs, a sane box, and metro searches ignore q', () 
   assert.deepEqual([parseQuery({metro: 'chicago', q: 'ignored'}).metro, parseQuery({metro: 'chicago', q: 'ignored'}).q], ['chicago', undefined])
   assert.throws(() => parseQuery({metro: 'atlantis'}), /No such metro/)
 })
+
+// 2026-12-07: 209 Ocean Ave, San Francisco showed as a $1,700 single-family home for sale. It is ~417 sq ft
+// of ground-floor retail for lease at $1,700 a month; the SFAR feed sets no isRental on commercial leases.
+test('a commercial lease without isRental is a monthly commercial rental, sized by its own text', () => {
+  const h = fromNiche({id: 961175596, kind: 'property-listing', source: 'ruuster-sfar', published_at: '2026-09-19T00:00:00Z',
+    summary: "209 Ocean Avenue | San Francisco, CA Prime Mission Terrace Retail Opportunity An excellent opportunity to lease approximately 417 square feet of well-positioned ground-floor retail space along San Francisco's Ocean Avenue corridor.",
+    data: {price: 1700, squareFeet: 6984, isRental: 'false', address: '209 Ocean Ave, San Francisco, CA 94112', city: 'San Francisco', state: 'CA'}})!
+  assert.equal(h.status, 'for-rent')
+  assert.equal(h.per, 'month')
+  assert.equal(h.use, 'commercial')
+  assert.equal(h.type, 'commercial')
+  assert.equal(h.sqft, 417)
+})
+
+test('a real sale stays a sale; a sale price too low to buy a building is read as rent', () => {
+  const sale = fromNiche({id: 2, kind: 'property-listing', summary: 'Charming 3 bedroom home with a home office space and garden.', data: {price: 1295000, squareFeet: 1800, propertyType: 'Single Family', isRental: 'false'}})!
+  assert.equal(sale.status, 'for-sale'); assert.equal(sale.per, undefined); assert.equal(sale.use, 'residential'); assert.equal(sale.sqft, 1800)
+  const cheap = fromNiche({id: 3, kind: 'property-listing', summary: 'Two bedroom flat.', data: {price: 3200, propertyType: 'Condo', isRental: 'false'}})!
+  assert.equal(cheap.status, 'for-rent'); assert.equal(cheap.per, 'month'); assert.equal(cheap.use, 'residential')
+  const land = fromNiche({id: 4, kind: 'property-listing', summary: 'Small lot.', data: {price: 9000, propertyType: 'Land', isRental: 'false'}})!
+  assert.equal(land.status, 'for-sale')
+  const office = fromNiche({id: 5, kind: 'property-listing', summary: 'Office building for sale, fully leased.', data: {price: 2400000, propertyType: 'Commercial', isRental: 'false'}})!
+  assert.equal(office.status, 'for-sale'); assert.equal(office.use, 'commercial')
+})
+
+test('commercial search filters on use', () => {
+  assert.equal(parseQuery({type: 'commercial', status: 'for-rent'}).type, 'commercial')
+})

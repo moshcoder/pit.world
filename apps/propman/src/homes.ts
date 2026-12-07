@@ -41,12 +41,37 @@ function typeOf(raw: string | undefined, use?: string) {
   return raw ? raw.toLowerCase() : undefined
 }
 
+/**
+ * Some MLS feeds (SFAR via Ruuster, 2026-12-07) publish commercial LEASES with no isRental flag and a
+ * monthly rate as the price: 209 Ocean Ave showed as a $1,700 house for sale. A listing is a lease when
+ * its own text says so, or when a "sale" price is too low to buy any building.
+ */
+const LEASE_TEXT = /\b(for lease|to lease|for rent|lease rate|available for lease|per month|\/mo(nth)?\b|monthly rent|nnn lease|gross lease|sublease)/i
+const COMMERCIAL_TEXT = /\b(retail|office|commercial|storefront|store front|restaurant|warehouse|industrial|medical) (space|suite|unit|premises|building|property|opportunity|condo)|\bground[- ]floor retail\b/i
+const MIN_SALE_PRICE = 15000
+/** "approximately 417 square feet" in a listing's text: the space on offer, when smaller than the building. */
+export function statedArea(text?: string) {
+  const m = text?.match(/(?:approximately|approx\.?|about|~|±)\s*([\d,]{3,7})\s*(?:\+\/-\s*)?(?:square feet|sq\.? ?ft\.?|sf)\b/i)
+  const n = m ? Number(m[1].replace(/,/g, '')) : NaN
+  return Number.isFinite(n) && n > 0 ? n : undefined
+}
+export function looksLikeLease(d: any, text?: string) {
+  if (d.isRental === true || d.isRental === 'true') return true
+  if (LEASE_TEXT.test(String(d.listingType ?? '')) || /lease/i.test(String(d.propertyType ?? ''))) return true
+  if (text && /\b(to lease|for lease|available for lease|lease rate|sublease)\b/i.test(text)) return true
+  const price = n(d.price), type = String(d.propertyType ?? '').toLowerCase()
+  return price !== undefined && price > 0 && price < MIN_SALE_PRICE && !/land|lot\b|parking/.test(type)
+}
+
 /** A nichedb housing item as a Home. Unknown stays undefined; nothing is guessed. */
 export function fromNiche(i: any): Home | null {
   const d = i?.data ?? {}
   if (i.kind === 'property-listing') {
     const st = (s(d.mlsStatus) ?? s(d.status) ?? '').toLowerCase()
-    const rental = d.isRental === true || d.isRental === 'true'
+    const text = s(i.summary) ?? s(d.description)
+    const rental = looksLikeLease(d, text)
+    const commercial = /commercial/i.test(String(d.propertyType)) || (rental && !!text && COMMERCIAL_TEXT.test(text))
+    const area = commercial && rental ? statedArea(text) : undefined
     // A listing that left its source without a sale (nichedb keeps it, marked off market) is not for sale any more.
     const gone = d.discontinued === true || d.discontinued === 'true' || /off.?market|withdrawn|expired|cancel/.test(st)
     const status: Home['status'] = gone ? 'off-market' : /sold|closed/.test(st) ? 'sold' : /pending|contingent|under contract/.test(st) ? 'pending' : rental ? 'for-rent' : 'for-sale'
@@ -55,8 +80,8 @@ export function fromNiche(i: any): Home | null {
     const credit = attr ? [attr.agent && `Listed by ${attr.agent}`, attr.office ?? attr.brokerage, attr.mls].filter(Boolean).join(' · ') : undefined
     return {
       id: 'n' + i.id, status, price: n(d.price), currency: s(d.currency) ?? 'USD', per: rental ? 'month' : undefined,
-      beds: n(d.bedrooms), baths: n(d.bathrooms), sqft: n(d.squareFeet), lotSqft: n(d.lotSizeSquareFeet) ?? (n(d.lotSizeAcres) ? Math.round(n(d.lotSizeAcres)! * 43560) : undefined),
-      yearBuilt: n(d.yearBuilt), type: typeOf(s(d.propertyType)), use: /commercial/.test(String(d.propertyType)) ? 'commercial' : 'residential',
+      beds: n(d.bedrooms), baths: n(d.bathrooms), sqft: area && (!n(d.squareFeet) || area < n(d.squareFeet)!) ? area : n(d.squareFeet), lotSqft: n(d.lotSizeSquareFeet) ?? (n(d.lotSizeAcres) ? Math.round(n(d.lotSizeAcres)! * 43560) : undefined),
+      yearBuilt: n(d.yearBuilt), type: commercial ? 'commercial' : typeOf(s(d.propertyType)), use: commercial ? 'commercial' : 'residential',
       address: s(d.address)?.split(',')[0], city: s(d.city), region: s(d.state), zip: s(d.postalCode), lat: n(d.latitude), lon: n(d.longitude), precise: true,
       photos: (Array.isArray(d.photos) ? d.photos : [i.image_url]).filter((p: unknown) => typeof p === 'string' && p.startsWith('https://')),
       description: s(i.summary), daysOnMarket: n(d.daysOnMarket), listedAt: s(i.published_at), hoa: n(d.associationFee), previousPrice: n(d.previousPrice),

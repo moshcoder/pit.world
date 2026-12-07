@@ -164,6 +164,21 @@ export function build(db: Db, o: Options) {
     })
   }
   app.get('/listings', searchHomes)
+  // Commercial: space for lease (the default) and commercial property for sale, across every source.
+  for (const [path, status] of [['/commercial', 'for-rent'], ['/commercial/for-sale', 'for-sale']] as const) app.get(path, async c => {
+    const query = c.req.query(), r = await homes.search({...query, type: 'commercial', status}, own)
+    const lease = status === 'for-rent', place = r.where.city ? ` in ${r.query.q}` : r.query.q ? ` near ${r.query.q}` : ''
+    const h1 = (lease ? 'Commercial space for lease' : 'Commercial property for sale') + place
+    const q = r.query.q ? '?q=' + encodeURIComponent(r.query.q) : ''
+    const toggle = `<p class="chips"><a class="chip"${lease ? ' aria-current="page"' : ''} href="/commercial${q}">For lease</a><a class="chip"${lease ? '' : ' aria-current="page"'} href="/commercial/for-sale${q}">For sale</a></p>`
+    const intro = `${toggle}<form class="row" action="${path}" method="get"><label class="sr-only" for="cq">City, state or ZIP</label><input id="cq" name="q" placeholder="City, state or ZIP" value="${esc(r.query.q ?? '')}"><button type="submit">Search</button></form>`
+    c.header('Cache-Control', 'public, max-age=120')
+    return c.html(searchPage(r, await footer(), o.origin, {
+      h1, title: `${h1} · Property Manager`, active: 'commercial', intro, base: path + q,
+      description: `${r.count} ${lease ? 'retail, office and other commercial spaces for lease' : 'commercial properties for sale'}${place}, with monthly rates or prices, size and photos, on a map.`,
+      canonical: o.origin + path + q, noindex: !!r.query.q || !r.homes.length,
+    }))
+  })
   app.get('/homes', searchHomes)
   app.get('/metros', async c => { c.header('Cache-Control', 'public, max-age=3600'); return c.html(metrosPage(await footer(), o.origin)) })
   for (const [suffix, status] of [['', 'for-sale'], ['/rent', 'for-rent'], ['/sold', 'sold']] as const) app.get('/metros/:slug' + suffix, async c => {
@@ -243,7 +258,7 @@ export function build(db: Db, o: Options) {
   app.get('/sitemap.xml', async c => { await soon(); return xml(c, sitemapIndex(o.origin, idx)) })
   app.get('/sitemaps/pages.xml', async c => {
     await soon()
-    const pages = ['/listings', '/rentals', '/homes-for-sale', '/listings?status=sold', '/metros', '/help.html', '/',
+    const pages = ['/listings', '/rentals', '/homes-for-sale', '/listings?status=sold', '/commercial', '/commercial/for-sale', '/metros', '/help.html', '/',
       ...METROS.flatMap(m => [`/metros/${m.slug}`, `/metros/${m.slug}/rent`, `/metros/${m.slug}/sold`]),
       ...(Object.keys(OFFERS) as Offer[]).flatMap(of => [...idx.states(of).map(([s]) => statePath(of, s)), ...idx.cities(of).map(x => cityPath(of, x.state, x.city))])]
     return xml(c, urlset(o.origin, pages.map(path => ({path, lastmod: new Date(idx.builtAt || Date.now()).toISOString()}))))
