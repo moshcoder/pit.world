@@ -32,7 +32,7 @@ export async function schools(lat: number, lon: number): Promise<School[]> {
   })).sort((a, b) => a.distance - b.distance).slice(0, 10)
 }
 
-export type Station = {name: string; system?: string; mode: string; lines: {name: string; color?: string}[]; distance: number; first?: string; last?: string}
+export type Station = {name: string; city?: string; stationId?: string; system?: string; mode: string; lines: {name: string; color?: string}[]; distance: number; first?: string; last?: string}
 export async function transit(lat: number, lon: number): Promise<{stations: Station[]; stops: Station[]}> {
   const get = async (kind: string, radius: number, limit: number) => {
     const p = new URLSearchParams({collection: 'transit', kind, lat: round(lat), long: round(lon), radius: String(radius), sort: 'distance', limit: String(limit)})
@@ -47,7 +47,7 @@ export async function transit(lat: number, lon: number): Promise<{stations: Stat
     const sched = parse(d.schedule), today = sched?.weekday ?? sched?.monday ?? Object.values(sched ?? {})[0]
     const first = Array.isArray(today) ? today.map((x: any) => x.first).filter(Boolean).sort()[0] : undefined
     const last = Array.isArray(today) ? today.map((x: any) => x.last).filter(Boolean).sort().at(-1) : undefined
-    return {name: d.name ?? i.title, system: d.system ?? d.agency, mode: d.mode ?? (i.kind === 'transit-station' ? 'rail' : 'bus'), lines: uniq.slice(0, 12), distance: km(lat, lon, la, lo), first, last}
+    return {name: d.name ?? i.title, city: typeof d.city === 'string' ? d.city : undefined, stationId: typeof d.stationId === 'string' ? d.stationId : undefined, system: d.system ?? d.agency, mode: d.mode ?? (i.kind === 'transit-station' ? 'rail' : 'bus'), lines: uniq.slice(0, 12), distance: km(lat, lon, la, lo), first, last}
   }
   const [st, sp] = await Promise.all([get('transit-station', 4, 5).catch(() => []), get('transit-stop', 0.8, 30).catch(() => [])])
   const stations = st.map(shape).filter(Boolean) as Station[]

@@ -16,6 +16,10 @@ const realFetch = globalThis.fetch
 globalThis.fetch = (async (input: any, init?: any) => {
   const u = String(input instanceof Request ? input.url : input)
   if (u.startsWith('https://tile.openstreetmap.org/')) return new Response(u.includes('/17/0/0.png') ? 'nope' : new Uint8Array([137, 80, 78, 71]), {status: u.includes('/17/0/0.png') ? 403 : 200})
+  if (u.startsWith('https://nichedb.dev/api/v1/transit/bay-area/BALB')) return new Response(JSON.stringify({station: {id: 'BALB', name: 'Balboa Park'}, arrivals: [
+    {line: 'Blue-N', color: '#0099CC', toward: 'Dublin', at: new Date(Date.now() + 120000).toISOString(), delaySeconds: 70},
+    {line: 'Red-S', color: '#FF0000', toward: 'Millbrae', at: new Date(Date.now() - 600000).toISOString(), delaySeconds: 0},
+    {line: 'Green-S', color: '#339933', toward: null, at: new Date(Date.now() + 300000).toISOString(), delaySeconds: 0}], schedule: {weekday: [{line: 'Blue-N', first: '04:51', last: '23:55'}, {line: 'Green-S', toward: 'Daly City', first: '05:19', last: '19:59'}]}}))
   if (u.startsWith('https://nichedb.dev/') || u.startsWith('https://geocoding.geo.census.gov/')) return new Response(JSON.stringify(u.includes('/items/') ? {error: 'not found'} : {items: []}), {status: u.includes('/items/') ? 404 : 200, headers: {'content-type': 'application/json'}})
   return realFetch(input, init)
 }) as typeof fetch
@@ -204,6 +208,16 @@ test('SEO surface: robots, sitemaps, IndexNow key, hubs and city 404s', async ()
   assert.equal((await req('/rentals', {key: null})).status, 200)
   assert.equal((await req('/rentals/zz', {key: null})).status, 404)
   assert.equal((await req('/rentals/ca/nowhere-at-all', {key: null})).status, 404)
+})
+
+test('live departures: proxied from nichedb, departed trains dropped, bad input refused', async () => {
+  const r = await req('/api/v1/transit/bay-area/BALB', {key: null})
+  assert.equal(r.status, 200)
+  const d = await r.json() as any
+  assert.deepEqual([d.station.name, d.arrivals.map((x: any) => x.line), d.schedule.weekday[0].first], ['Balboa Park', ['Blue-N', 'Green-S'], '04:51'])
+  assert.equal(d.arrivals[1].toward, 'Daly City', 'a missing destination comes from the timetable')
+  assert.equal((await req('/api/v1/transit/atlantis/BALB', {key: null})).status, 404)
+  assert.equal((await req('/api/v1/transit/bay-area/x%3Cy', {key: null})).status, 404)
 })
 
 test('price statistics never mix currencies', () => {

@@ -70,7 +70,8 @@ export function fromNiche(i: any): Home | null {
     const st = (s(d.mlsStatus) ?? s(d.status) ?? '').toLowerCase()
     const text = s(i.summary) ?? s(d.description)
     const rental = looksLikeLease(d, text)
-    const commercial = /commercial/i.test(String(d.propertyType)) || (rental && !!text && COMMERCIAL_TEXT.test(text))
+    // Text alone never makes a listing with bedrooms commercial: "a loft/office space" is a home office (46 Laura St, 2026-12-07).
+    const commercial = /commercial/i.test(String(d.propertyType)) || (rental && !!text && !(Number(d.bedrooms) > 0) && COMMERCIAL_TEXT.test(text))
     const area = commercial && rental ? statedArea(text) : undefined
     // A listing that left its source without a sale (nichedb keeps it, marked off market) is not for sale any more.
     const unseen = (n(d.daysOnMarket) != null || d.provider === 'ruuster' || d.mlsId != null) && typeof i.updated_at === 'string' && Date.now() - Date.parse(i.updated_at) > 14 * 864e5
