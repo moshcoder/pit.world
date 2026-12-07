@@ -2,9 +2,11 @@
  * social.<name>.pit.world and bbs.<name>.pit.world: every Moshpit name gets a
  * social feed and a bulletin board, with nothing to set up.
  *
- *   social.<name>.pit.world  one shared service (moshcoder/pit-social) for every
- *                            name: the AT Protocol posts tagged with the name's
- *                            niche, from every relay we can reach, plus members.
+ *   social.<name>.pit.world  one shared service for every name, at PIT_SOCIAL_URL:
+ *                            the name's newsgroups (profullstack/pit-usenet, a
+ *                            c0mpute app reached through the local gateway at
+ *                            http://127.0.0.1:7777/a/<app id>). Until 2026-12 this
+ *                            was moshcoder/pit-social on 127.0.0.1:8794.
  *   bbs.<name>.pit.world     a tsbb board per name, made on its first visit by
  *                            /usr/local/bin/pit-bbs-provision (deploy/).
  *   git.<name>.pit.world     free open-source git for the name, and
@@ -116,6 +118,9 @@ async function forward(request: Request, upstream: string, host: string, name: s
   headers.set('x-forwarded-for', ip)
   headers.set('x-real-ip', ip)
   headers.set('x-pit-name', name)
+  // A service behind the c0mpute gateway loses x-forwarded-* and x-real-ip (the gateway writes its own),
+  // so the visitor's address also travels under our own prefix, which visitors cannot set.
+  if (ip) headers.set('x-pit-ip', ip)
   try {
     // threatcrush-disable-next-line js-ssrf-outbound-request  loopback only: our own services, address from config, never from the request
     const res = await f(`${upstream}${url.pathname}${url.search}`, {

@@ -241,6 +241,14 @@ describe('social.<name> and bbs.<name>', () => {
     expect(seen[0]!.headers.get('x-pit-name')).toBe('family.ancestry')
     expect(seen[0]!.headers.get('host')).toBe('social.family.ancestry.pit.world')
     expect(seen[0]!.headers.get('x-real-ip')).toBe('203.0.113.9')
+    expect(seen[0]!.headers.get('x-pit-ip')).toBe('203.0.113.9')
+    // The service can sit behind the c0mpute gateway (a path prefix), and a visitor cannot forge the address we send.
+    const viaGateway: ServiceDeps = { ...deps, socialUrl: 'http://127.0.0.1:7777/a/abc123' }
+    const forged = new Request('http://127.0.0.1:8787/g/x?y=1', { headers: { host: 'social.family.ancestry.pit.world', 'x-pit-ip': '10.0.0.1', 'x-pit-name': 'other.name' } })
+    await serviceRequest(forged, serviceHost('social.family.ancestry.pit.world')!, '203.0.113.9', 'https', viaGateway)
+    expect(seen[1]!.url).toBe('http://127.0.0.1:7777/a/abc123/g/x?y=1')
+    expect(seen[1]!.headers.get('x-pit-ip')).toBe('203.0.113.9')
+    expect(seen[1]!.headers.get('x-pit-name')).toBe('family.ancestry')
     const missing = await serviceRequest(req('social.nope.ancestry.pit.world'), serviceHost('social.nope.ancestry.pit.world')!, '203.0.113.9', 'https', deps)
     expect(missing.status).toBe(404)
   })
