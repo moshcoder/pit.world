@@ -12,6 +12,7 @@ import {SeoIndex, OFFERS, STATE_NAMES, offerOfPath, cityPath, statePath, homePat
 import {fairRent} from './market.ts'
 import {esc, slug} from './core.ts'
 import {METROS} from './metros.ts'
+import {area} from './neighborhood.ts'
 import {latestApps, downloadBody} from './download.ts'
 import {createRequire} from 'node:module'
 const leaflet = (f: string) => createRequire(import.meta.url).resolve('leaflet/dist/' + f)
@@ -202,7 +203,10 @@ export function build(db: Db, o: Options) {
     const canonical = homePath(h)
     if (new URL(c.req.url).pathname !== canonical) return c.redirect(canonical + (new URL(c.req.url).search), 301)
     c.header('Cache-Control', 'public, max-age=300')
-    return c.html(homePage(h, await homes.extras(h, idx.list(h.status === 'pending' ? 'for-sale' : h.status) ?? undefined), await footer(), o.origin))
+    const pool = idx.list(h.status === 'pending' ? 'for-sale' : h.status) ?? undefined
+    const both = [...(idx.list('for-sale') ?? []), ...(idx.list('for-rent') ?? [])]
+    const [x, around] = await Promise.all([homes.extras(h, pool), area(h, both).catch(() => null)])
+    return c.html(homePage(h, {...x, area: around}, await footer(), o.origin))
   })
   app.get('/api/v1/homes', async c => c.json(await homes.search(c.req.query(), own, indexed)))
   app.get('/api/v1/homes/:id', async c => { const h = await homes.get(c.req.param('id'), ownOne, known); return c.json({home: h, ...(await homes.extras(h, idx.list(h.status === 'pending' ? 'for-sale' : h.status) ?? undefined))}) })

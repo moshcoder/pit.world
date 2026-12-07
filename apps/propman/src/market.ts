@@ -23,7 +23,16 @@ export function spend(url: string) {
   if (spent.n >= BUDGET) return false
   spent.n++; return true
 }
-export async function cached(url: string, ms: number, timeout = 8000) {
+const inflight = new Map<string, Promise<any>>()
+/** Fetch JSON with a cache; concurrent calls for the same URL share one request. */
+export function cached(url: string, ms: number, timeout = 8000): Promise<any> {
+  const hit = cache.get(url)
+  if (hit && Date.now() - hit.at < ms) return Promise.resolve(hit.value)
+  let p = inflight.get(url)
+  if (!p) { p = fetchCached(url, ms, timeout).finally(() => inflight.delete(url)); inflight.set(url, p) }
+  return p
+}
+async function fetchCached(url: string, ms: number, timeout: number) {
   const hit = cache.get(url)
   if (hit && Date.now() - hit.at < ms) return hit.value
   if (!spend(url)) { if (hit) return hit.value; throw new Fault(503, 'Public data is busy right now. Try again in a few minutes.') }

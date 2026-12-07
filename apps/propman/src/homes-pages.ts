@@ -1,6 +1,7 @@
 import {esc} from './core.ts'
 import {payment, type Home, type Query} from './homes.ts'
 import {METROS, type Metro} from './metros.ts'
+import {CATEGORIES, walkMinutes, type Area} from './neighborhood.ts'
 import {homePath, cityPath, statePath, OFFERS, STATE_NAMES, ld, breadcrumbs, type Offer} from './seo.ts'
 
 const usd = (v?: number) => v == null ? '' : '$' + Math.round(v).toLocaleString('en-US')
@@ -97,7 +98,7 @@ ${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>${page
     canonical: (seo.canonical ?? (r.metro ? origin + metroPath(r.metro, q.status) : `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`)) + ((r.page ?? 1) > 1 ? ((seo.canonical ?? '').includes('?') ? '&' : '?') + 'page=' + r.page : '')})
 }
 
-export function homePage(h: Home, x: {rate: any; rent: any; sold: Home[]; similar: Home[]}, footer: string, origin: string) {
+export function homePage(h: Home, x: {rate: any; rent: any; sold: Home[]; similar: Home[]; area?: Area | null}, footer: string, origin: string) {
   const title = homeTitle(h)
   const pay = h.price && h.status !== 'sold' && !h.per && x.rate ? payment(h.price, x.rate.rate, {hoa: h.hoa}) : null
   const gallery = h.photos.length
@@ -139,7 +140,7 @@ ${h.description ? `<section><h2>About this home</h2><p class="description">${esc
 <section><h2>Facts</h2><dl class="facts">${rows.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section>
 ${calc}${rent}
 ${h.precise && h.lat != null ? `<section><h2>Location</h2><div id="map" class="map one" data-center="${h.lat},${h.lon}"></div></section>` : h.precise ? '' : `<section><p class="muted">The landlord shares the exact address with people who enquire.</p></section>`}
-${nearSold}${similar}
+${x.area ? areaHtml(x.area, h) : ''}${nearSold}${x.area?.nearby.length ? '' : similar}
 <p class="muted small source">${esc(h.attribution ?? '')}${h.attribution ? '. ' : ''}${h.status === 'sold' ? `From public sale records (${esc(h.source)}).` : h.precise ? 'Listing information is published by the listing broker and is deemed reliable but not guaranteed.' : ''} <a href="${esc(h.record ?? `/listings/${h.id.slice(1)}.json`)}">Source record</a></p>
 </div><aside class="home-side"><div class="card sticky"><p class="home-price">${esc(priceText(h))}</p><p class="muted small">${esc(h.attribution ?? '')}</p>${ask}
 ${h.status !== 'sold' ? `<p class="muted small">Own a rental? <a href="/">List it free</a> and manage tenants, rent and repairs.</p>` : ''}</div></aside></div>
@@ -174,4 +175,32 @@ ${o.state ? '' : `<h2>By state</h2><p class="chips">${o.states.map(([s, n]) => `
 <p><a href="${o.state ? statePath(other, o.state) : '/' + OFFERS[other].path}">${esc(OFFERS[other].label)} in ${esc(where)} →</a> · <a href="/metros">The 20 largest metro areas →</a></p></main>`
   return shell({title: `${O.label} in ${where} · ${o.total.toLocaleString('en-US')} listings · Property Manager`, description: `${o.total.toLocaleString('en-US')} ${O.noun} in ${where} by city, with photos, prices, maps and market figures. Listings from brokers, property managers and landlords, updated every few hours.`,
     body, footer, active: o.offer, canonical: origin + (o.state ? statePath(o.offer, o.state) : '/' + O.path), noindex: !o.total, head: ld(breadcrumbs(origin, crumbs))})
+}
+
+const dist = (d: number) => d < 0.95 ? `${Math.round(d * 1000 / 10) * 10} m` : `${d.toFixed(1)} km`
+const mi = (d: number) => `${(d * 0.621).toFixed(d < 1.6 ? 1 : 1)} mi`
+/** The neighbourhood: walkability, public transit, public schools and the nearest other homes. */
+function areaHtml(a: Area, h: Home) {
+  const out: string[] = []
+  if (a.walk) {
+    const top = CATEGORIES.filter(c => (a.walk!.counts[c.key] ?? 0) > 0)
+    out.push(`<section class="hood"><h2>Neighborhood</h2><div class="scores"><div class="score"><b>${a.walk.score}</b><span>Walkability</span><small>${esc(a.walk.label)}</small></div>
+${a.transit.stations.length || a.transit.stops.length ? `<div class="score"><b>${Math.min(100, Math.round(a.transit.stops.length * 8 + a.transit.stations.filter(s => s.distance < 1.6).length * 25))}</b><span>Transit</span><small>${a.transit.stops.length} stops and ${a.transit.stations.filter(s => s.distance < 1.6).length} stations nearby</small></div>` : ''}</div>
+<p class="muted small">Within a 10-minute walk: ${top.map(c => `${a.walk!.counts[c.key]}${a.walk!.counts[c.key] >= 100 ? '+' : ''} ${esc(c.label.toLowerCase())}`).join(', ') || 'few everyday places'}. Our walkability score (0 to 100) weighs groceries, food, parks, schools, health, shops and transit stops within 800 m, from OpenStreetMap (© OpenStreetMap contributors).</p></section>`)
+  }
+  const t = a.transit
+  if (t.stations.length || t.stops.length) {
+    const chip = (l: {name: string; color?: string}) => `<span class="line"${l.color ? ` style="--c:${esc(/^#?[0-9a-f]{3,8}$/i.test(l.color) ? (l.color.startsWith('#') ? l.color : '#' + l.color) : '#777')}"` : ''}>${esc(l.name)}</span>`
+    out.push(`<section class="transit"><h2>Public transit</h2><ul class="stops">${[...t.stations.slice(0, 4), ...t.stops.slice(0, 8)].sort((x, y) => x.distance - y.distance).map(s => `<li><span class="mode ${esc(s.mode)}">${esc(s.mode === 'rail' ? 'Rail' : s.mode === 'light-rail' ? 'Light rail' : s.mode === 'tram' ? 'Tram' : s.mode === 'ferry' ? 'Ferry' : 'Bus')}</span>
+<div><b>${esc(s.name)}</b>${s.system ? ` <span class="muted small">${esc(s.system)}</span>` : ''}<div class="lines">${s.lines.map(chip).join('')}</div>${s.first ? `<div class="muted small">First ${esc(s.first)}, last ${esc(s.last ?? '')}</div>` : ''}</div>
+<span class="walk">${walkMinutes(s.distance)} min walk<small>${dist(s.distance)}</small></span></li>`).join('')}</ul><p class="muted small">Stations and stops from the agencies' published GTFS timetables, via nichedb.dev. Walking times are estimates.</p></section>`)
+  }
+  if (a.schools.length) {
+    out.push(`<section><h2>Public schools nearby</h2><div class="scroll"><table class="schools"><thead><tr><th>School</th><th>Grades</th><th>Students</th><th>Students per teacher</th><th>Distance</th></tr></thead><tbody>${a.schools.map(s => `<tr><td><b>${esc(s.name)}</b>${s.charter ? ' <span class="tag">Charter</span>' : ''}<div class="muted small">${esc([s.level, s.district].filter(Boolean).join(' · '))}</div></td><td>${esc(s.grades ?? '')}</td><td>${s.students?.toLocaleString('en-US') ?? ''}</td><td>${s.perTeacher ?? ''}</td><td>${mi(s.distance)}</td></tr>`).join('')}</tbody></table></div>
+<p class="muted small">Public schools within about 1.5 miles, from the US Department of Education (NCES Common Core of Data, 2023-24). Attendance zones are set by the district: check the school assigned to this address.</p></section>`)
+  }
+  if (a.nearby.length) {
+    out.push(`<section><h2>Nearby properties</h2><div class="scroll"><table class="nearby"><thead><tr><th>Home</th><th>Status</th><th>Price</th><th>Size</th><th>Distance</th></tr></thead><tbody>${a.nearby.map(n => `<tr><td><a href="${homePath(n.home)}">${esc(line1(n.home) || homeTitle(n.home))}</a><div class="muted small">${esc(line2(n.home))}</div></td><td><span class="badge ${n.home.status}">${STATUS[n.home.status]}</span></td><td>${esc(priceText(n.home))}</td><td>${facts(n.home)}</td><td>${dist(n.distance)}</td></tr>`).join('')}</tbody></table></div></section>`)
+  }
+  return out.join('')
 }
