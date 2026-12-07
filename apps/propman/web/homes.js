@@ -9,7 +9,7 @@ const mapEl = $('#map'), pinsEl = $('#pins')
 if (mapEl && pinsEl && window.L) {
   const pins = JSON.parse(pinsEl.textContent || '[]')
   const map = L.map(mapEl, {scrollWheelZoom: !mapEl.classList.contains('one'), attributionControl: true})
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map)
+  L.tileLayer('/tiles/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map)
   const markers = new Map()
   for (const p of pins) {
     const icon = L.divIcon({className: 'pin ' + p.status, html: `<span>${p.label}</span>`, iconSize: null})

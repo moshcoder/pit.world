@@ -23,7 +23,7 @@ function tile(lat: number, lon: number, z = 17) {
   const tx = Math.floor(x), ty = Math.floor(y), fx = x - tx, fy = y - ty, dx = fx < .5 ? -1 : 1, dy = fy < .5 ? -1 : 1, size = 512
   const ox = Math.round(size / 2 - fx * size), oy = Math.round(size / 2 - fy * size)
   // The tile holding the point plus its three neighbours on the near sides, so the thumbnail never shows a blank edge.
-  const parts = [[0, 0], [dx, 0], [0, dy], [dx, dy]].map(([a, b]) => ({url: `https://tile.openstreetmap.org/${z}/${tx + a}/${ty + b}.png`, pos: `calc(50% + ${ox + a * size}px) calc(50% + ${oy + b * size}px)`}))
+  const parts = [[0, 0], [dx, 0], [0, dy], [dx, dy]].map(([a, b]) => ({url: `/tiles/${z}/${tx + a}/${ty + b}.png`, pos: `calc(50% + ${ox + a * size}px) calc(50% + ${oy + b * size}px)`}))
   return `background-image:${parts.map(p => `url(${p.url})`).join(',')};background-position:${parts.map(p => p.pos).join(',')}`
 }
 const ICON = `<svg viewBox="0 0 64 48" aria-hidden="true"><path d="M32 8 10 25v17h15V31h14v11h15V25z" fill="currentColor" opacity=".35"/></svg>`

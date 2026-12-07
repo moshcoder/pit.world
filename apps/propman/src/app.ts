@@ -138,6 +138,34 @@ export function build(db: Db, o: Options) {
       return c.body(file as any)
     } catch { return c.json({error: 'Not found.'}, 404) }
   })
+  // Map tiles, fetched from OpenStreetMap by this server and cached, as OSM's tile policy asks of an app:
+  // an identifying User-Agent, a cache, and browsers never hot-linking (they were getting 403s).
+  const tiles = new Map<string, Uint8Array>(), loading = new Map<string, Promise<Uint8Array | null>>()
+  app.get('/tiles/:z/:x/:y', async c => {
+    const z = Number(c.req.param('z')), x = Number(c.req.param('x')), y = Number(c.req.param('y').replace(/\.png$/, ''))
+    if (![z, x, y].every(Number.isInteger) || z < 0 || z > 19 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return c.json({error: 'No such tile.'}, 404)
+    const key = `${z}/${x}/${y}`
+    let png = tiles.get(key)
+    if (png) { tiles.delete(key); tiles.set(key, png) }
+    else {
+      if (!loading.has(key)) loading.set(key, (async () => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const r = await fetch(`https://tile.openstreetmap.org/${key}.png`, {signal: AbortSignal.timeout(8000), headers: {'user-agent': 'PropertyManager/0.1 (+https://property.pit.world; map tiles for listing pages)', referer: o.origin + '/'}})
+            if (r.ok) return new Uint8Array(await r.arrayBuffer())
+            if (r.status < 500) return null
+          } catch {}
+        }
+        return null
+      })().finally(() => loading.delete(key)))
+      png = (await loading.get(key)) ?? undefined
+      if (!png) { c.header('Cache-Control', 'no-store'); return c.json({error: 'The map tile could not be fetched.'}, 502) }
+      tiles.set(key, png)
+      if (tiles.size > 3000) tiles.delete(tiles.keys().next().value!)
+    }
+    c.header('Content-Type', 'image/png'); c.header('Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000')
+    return c.body(png as any)
+  })
   app.get('/favicon.ico', c => c.redirect('/icon.svg', 301))
   app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nSitemap: ${o.origin}/sitemap.xml\n`))
   app.get('/sitemap.xml', async c => {

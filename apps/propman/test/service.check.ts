@@ -15,6 +15,7 @@ const app = build(db, {origin, ai: async () => ({text: 'Bright two-bedroom house
 const realFetch = globalThis.fetch
 globalThis.fetch = (async (input: any, init?: any) => {
   const u = String(input instanceof Request ? input.url : input)
+  if (u.startsWith('https://tile.openstreetmap.org/')) return new Response(u.includes('/17/0/0.png') ? 'nope' : new Uint8Array([137, 80, 78, 71]), {status: u.includes('/17/0/0.png') ? 403 : 200})
   if (u.startsWith('https://nichedb.dev/') || u.startsWith('https://geocoding.geo.census.gov/')) return new Response(JSON.stringify(u.includes('/items/') ? {error: 'not found'} : {items: []}), {status: u.includes('/items/') ? 404 : 200, headers: {'content-type': 'application/json'}})
   return realFetch(input, init)
 }) as typeof fetch
@@ -163,6 +164,15 @@ test('REST record routes mirror the tools', async () => {
   assert.equal((await req('/api/v1/tenants/' + t.id, {method: 'DELETE'})).status, 200)
   assert.equal((await req('/api/v1/tenants/' + t.id)).status, 404)
   assert.equal((await req('/healthz', {key: null})).status, 200)
+})
+
+test('map tiles come through this server, cached, and bad coordinates are refused', async () => {
+  const r = await req('/tiles/12/655/1586.png', {key: null})
+  assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png'); assert.match(r.headers.get('cache-control')!, /max-age=604800/)
+  assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [137, 80, 78, 71])
+  assert.equal((await req('/tiles/12/4096/1.png', {key: null})).status, 404)
+  assert.equal((await req('/tiles/20/1/1.png', {key: null})).status, 404)
+  assert.equal((await req('/tiles/17/0/0.png', {key: null})).status, 502)
 })
 
 test('price statistics never mix currencies', () => {
