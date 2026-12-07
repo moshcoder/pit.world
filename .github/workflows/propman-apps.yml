@@ -71,7 +71,7 @@ jobs:
           - os: windows-latest
             target: --win nsis
           - os: macos-latest
-            target: --mac dmg
+            target: --mac
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -87,26 +87,35 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run stage-cli
-      - run: npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
-      - name: Smoke test (Linux): launch under Xvfb, screenshot, CLI shim, .deb install
+      - name: Build installers
+        # Out of the repo tree: inside it electron-builder adopts the root bun workspace and
+        # fails on its dependencies ("Production dependency @modelcontextprotocol/sdk not found").
+        run: |
+          t="$RUNNER_TEMP"; command -v cygpath >/dev/null && t=$(cygpath -u "$t")
+          out="$t/pm"; rm -rf "$out"; mkdir -p "$out"
+          cp -R ../cli "$out/cli"; cp -R . "$out/desktop"
+          (cd "$out/desktop" && npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never)
+          echo "DIST=$out/desktop/dist" >> "$GITHUB_ENV"
+          ls -l "$out/desktop/dist"
+      - name: "Smoke test (Linux): launch under Xvfb, screenshot, CLI shim, .deb install"
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
-          app=dist/linux-unpacked/propman-desktop
+          app="$DIST/linux-unpacked/propman-desktop"
           "$app" --cli --version
           "$app" --cli search-homes --q "Oakland, CA" --status for-rent --limit 2 --json | head -c 300; echo
           # The shim the app writes: ELECTRON_RUN_AS_NODE=1 exec <binary> resources/cli/propman.mjs
-          ELECTRON_RUN_AS_NODE=1 dist/linux-unpacked/propman-desktop.bin dist/linux-unpacked/resources/cli/propman.mjs tools | head -3
+          ELECTRON_RUN_AS_NODE=1 "$DIST/linux-unpacked/propman-desktop.bin" "$DIST/linux-unpacked/resources/cli/propman.mjs" tools | head -3
           xvfb-run -a -s "-screen 0 1280x900x24" "$app" --smoke="$PWD/desktop-linux.png" 2>&1 | grep -E '^SMOKE' | tee smoke.txt
           grep -q '"ok":true' smoke.txt
-          sudo apt-get install -y -qq ./dist/*.deb >/dev/null
+          sudo apt-get install -y -qq "$DIST"/*.deb >/dev/null
           propman-desktop --cli --version
           ls -l "/opt/Property Manager/"
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         run: |
-          exe="dist/win-unpacked/Property Manager.exe"
-          ELECTRON_RUN_AS_NODE=1 "$exe" dist/win-unpacked/resources/cli/propman.mjs --version
+          exe="$DIST/win-unpacked/propman-desktop.exe"
+          ELECTRON_RUN_AS_NODE=1 "$exe" "$DIST/win-unpacked/resources/cli/propman.mjs" --version
           "$exe" --cli --version
           "$exe" --smoke="$PWD/desktop-windows.png" || true
           cat desktop-windows.json
@@ -114,16 +123,17 @@ jobs:
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
         run: |
-          app=$(ls -d dist/mac*/"Property Manager.app" | head -1)
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Property Manager" "$app/Contents/Resources/cli/propman.mjs" --version
-          "$app/Contents/MacOS/Property Manager" --smoke="$PWD/desktop-macos.png" || true
+          app=$(ls -d "$DIST"/mac*/*.app | head -1); echo "$app"
+          bin=$(ls "$app/Contents/MacOS/"* | head -1)
+          ELECTRON_RUN_AS_NODE=1 "$bin" "$app/Contents/Resources/cli/propman.mjs" --version
+          "$bin" --smoke="$PWD/desktop-macos.png" || true
           cat desktop-macos.json
           grep -q '"ok": true' desktop-macos.json
       - name: Attach to release
         if: needs.prepare.outputs.release == 'true'
         run: |
           shopt -s nullglob
-          files=(dist/*.AppImage dist/*.deb dist/*.exe dist/*.dmg desktop-*.png)
+          files=("$DIST"/*.AppImage "$DIST"/*.deb "$DIST"/*.exe "$DIST"/*.dmg "$DIST"/latest*.yml desktop-*.png)
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
       - name: Screenshots (pull requests; kept one day)
         if: needs.prepare.outputs.release != 'true' && always()
@@ -154,7 +164,8 @@ jobs:
       - run: npx expo prebuild --platform android --no-install --clean
       - name: Gradle release build (APK + AAB)
         working-directory: apps/propman/mobile/android
-        run: ./gradlew --no-daemon assembleRelease bundleRelease
+        # One retry: the Gradle plugin portal occasionally fails to resolve a plugin on CI runners.
+        run: ./gradlew --no-daemon assembleRelease bundleRelease || { sleep 20; ./gradlew --no-daemon --refresh-dependencies assembleRelease bundleRelease; }
       - name: Sign with the Property Manager release key
         env:
           KS_B64: ${{ secrets.PROPMAN_ANDROID_KEYSTORE_B64 }}

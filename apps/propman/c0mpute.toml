@@ -2,7 +2,7 @@
 name = "propman"
 port = 8080
 health = "/healthz"
-memory_mb = 256
+memory_mb = 768
 cpus = 0.5
 replicas = 3
 domains = ["property.pit.world"]

@@ -33,7 +33,9 @@ exports.default = async function afterPack(context) {
   const resources = context.electronPlatformName === 'darwin'
     ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : join(context.appOutDir, 'resources')
-  await cp(join(__dirname, '..', 'build', 'cli'), join(resources, 'cli'), {recursive: true})
+  // dereference: a .bin symlink copied as-is points somewhere different in each arch build,
+  // and the macOS universal merge then refuses the two apps as different.
+  await cp(join(__dirname, '..', 'build', 'cli'), join(resources, 'cli'), {recursive: true, dereference: true})
   if (context.electronPlatformName !== 'linux') return
   const exe = context.packager.executableName
   const dir = context.appOutDir

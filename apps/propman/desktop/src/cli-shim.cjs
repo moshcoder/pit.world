@@ -2,7 +2,7 @@
 // Node (ELECTRON_RUN_AS_NODE=1), so the desktop install gives the CLI with no system Node.
 const {mkdir, readFile, writeFile, chmod} = require('node:fs/promises')
 const {existsSync} = require('node:fs')
-const {join, delimiter} = require('node:path')
+const path = require('node:path')
 const {homedir} = require('node:os')
 const {execFile} = require('node:child_process')
 
@@ -10,6 +10,7 @@ const MARK = 'propman-desktop shim'
 
 /** Where the shim goes and what it says, for this platform and this install. */
 function plan({platform = process.platform, execPath = process.execPath, resourcesPath = process.resourcesPath, appImage = process.env.APPIMAGE, home = homedir(), env = process.env} = {}) {
+  const {join} = platform === 'win32' ? path.win32 : path.posix
   const cli = join(resourcesPath, 'cli', 'propman.mjs')
   if (platform === 'win32') {
     const dir = join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'PropertyManager', 'bin')
@@ -34,7 +35,7 @@ async function install({force = false, ...o} = {}) {
   await mkdir(p.dir, {recursive: true})
   await writeFile(p.file, p.text)
   if ((o.platform ?? process.platform) !== 'win32') await chmod(p.file, 0o755)
-  const onPath = (o.env ?? process.env).PATH?.split(delimiter).includes(p.dir) ?? false
+  const onPath = (o.env ?? process.env).PATH?.split((o.platform ?? process.platform) === 'win32' ? ';' : ':').includes(p.dir) ?? false
   return {...p, status: current === null ? 'installed' : 'updated', onPath}
 }
 
@@ -46,6 +47,6 @@ function addToUserPath(dir) {
   })
 }
 
-const bundled = (resourcesPath = process.resourcesPath) => existsSync(join(resourcesPath, 'cli', 'propman.mjs'))
+const bundled = (resourcesPath = process.resourcesPath) => existsSync(path.join(resourcesPath, 'cli', 'propman.mjs'))
 
 module.exports = {plan, install, addToUserPath, bundled, MARK}
