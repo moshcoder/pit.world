@@ -129,3 +129,8 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .related { margin: 1.5rem 0; } .related h2 { font-size: 1.05rem; } .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
 .city-list { columns: 3 220px; padding-left: 1.1rem; } .city-list li { margin: .2rem 0; break-inside: avoid; }
 nav.crumbs { margin: 0 0 .6rem; font-size: .9rem; }
+.download h2 { margin-top: 2rem; }
+.download pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dl-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.card.dl h3 { margin: 0 0 .3rem; }
+.card.dl.mine { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }

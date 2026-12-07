@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Property Manager",
+    "slug": "propman",
+    "scheme": "propman",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#f4f6f3",
+    "ios": {
+      "bundleIdentifier": "world.pit.property",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "config": {"usesNonExemptEncryption": false}
+    },
+    "android": {
+      "package": "world.pit.property",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#16302b",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": ["android.permission.POST_NOTIFICATIONS"],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-secure-store",
+      ["expo-notifications", {"icon": "./assets/android-icon-monochrome.png", "color": "#16302b"}],
+      ["expo-splash-screen", {"image": "./assets/splash-icon.png", "imageWidth": 160, "backgroundColor": "#16302b"}]
+    ],
+    "extra": {"apiOrigin": "https://property.pit.world"}
+  }
+}

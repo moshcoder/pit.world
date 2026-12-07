@@ -2,7 +2,14 @@
 // tools the CLI and MCP use, and the forms are drawn from those tools' schemas.
 const $ = (s, el = document) => el.querySelector(s)
 const KEY = 'propman-key'
-let key = localStorage.getItem(KEY) || ''
+// In the desktop app the key lives in the OS keychain (window.propmanDesktop, Electron
+// safeStorage) rather than localStorage; a key left in localStorage by an earlier visit moves there.
+const desktop = window.propmanDesktop
+const store = desktop
+  ? {get: () => desktop.getKey(), set: k => desktop.setKey(k), clear: () => desktop.clearKey()}
+  : {get: async () => localStorage.getItem(KEY) || '', set: async k => localStorage.setItem(KEY, k), clear: async () => localStorage.removeItem(KEY)}
+let key = await store.get().catch(() => '')
+if (desktop && !key && localStorage.getItem(KEY)) { key = localStorage.getItem(KEY); await store.set(key).then(() => localStorage.removeItem(KEY), () => {}) }
 let tools = {}, data = {}
 
 // h('div.card', {onclick}, child, ...) builds DOM without innerHTML, so user text is never parsed as markup.
@@ -175,7 +182,7 @@ const views = {
       button('Change name or contact', () => ask('workspace', {title: 'Workspace', preset: data.ws, done: async () => { data.ws = await call('workspace'); render() }}), 'quiet')),
       h('div.card', h('h2', 'Workspace key'), h('p.muted', 'Anyone with this key can read and change this workspace. It also signs in the command line and AI agents.'), h('p', shown),
         h('div.row', button('Show', () => { shown.textContent = key }, 'small quiet'), button('Copy', async () => { await navigator.clipboard.writeText(key); say('Key copied.') }, 'small'), button('Sign out on this device', () => confirmThen('Sign out? You need the key to get back in.', signOut), 'small quiet danger'))),
-      h('div.card', h('h2', 'Command line and AI agents'), h('pre', 'npm i -g https://property.pit.world/propman-cli.tgz\npropman setup        # paste the key once\npropman summary\npropman tui          # live dashboard in the terminal'), h('p', 'MCP endpoint for Claude and other agents: ', h('code', location.origin + '/mcp'), ' with the key as a Bearer token. ', h('a', {href: '/help.html'}, 'Full guide')))]
+      h('div.card', h('h2', 'Command line and AI agents'), h('pre', 'npm i -g https://property.pit.world/propman-cli.tgz\npropman setup        # paste the key once\npropman summary\npropman tui          # live dashboard in the terminal'), h('p', 'MCP endpoint for Claude and other agents: ', h('code', location.origin + '/mcp'), ' with the key as a Bearer token. ', h('a', {href: '/help.html'}, 'Full guide')), h('p', 'Desktop (Windows, macOS, Linux) and Android apps: ', h('a', {href: '/download'}, 'download')))]
   },
 }
 
@@ -214,7 +221,7 @@ function publish(u, p) {
   form.elements.title.closest('label').before(h('p', draft, h('span.muted.small', ' Sends only size, type and city. Never the address or tenant.')))
 }
 
-function signOut() { localStorage.removeItem(KEY); key = ''; data = {}; location.hash = ''; route() }
+function signOut() { store.clear().catch(() => {}); localStorage.removeItem(KEY); key = ''; data = {}; location.hash = ''; route() }
 function render(parts) {
   const name = (location.hash.slice(1) || 'overview')
   const view = views[name] ?? views.overview
@@ -235,7 +242,7 @@ $('#create').onsubmit = guard(async e => {
   const r = await fetch('/api/v1/workspaces', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({name: e.target.elements.name.value})})
   const body = await r.json()
   if (!r.ok) throw Error(body.error)
-  key = body.key; localStorage.setItem(KEY, key)
+  key = body.key; await store.set(key).catch(e => say(e.message, true))
   const form = $('#form'), dialog = $('#dialog')
   put(form, h('h2', 'Save your workspace key'), h('p', 'This key is the only way into "' + body.name + '". There is no password reset: store it in your password manager now.'), h('p', h('code.key', key)),
     h('div.row', h('button', {type: 'button', onclick: guard(async () => { await navigator.clipboard.writeText(key); say('Key copied.') })}, 'Copy key'), h('button.quiet', {value: 'ok'}, 'I saved it')))
@@ -245,7 +252,7 @@ $('#signin').onsubmit = guard(async e => {
   e.preventDefault()
   key = e.target.elements.key.value.trim()
   try { data.ws = await call('workspace') } catch (err) { key = ''; throw err }
-  localStorage.setItem(KEY, key); await route()
+  await store.set(key).catch(e => say(e.message, true)); await route()
 })
 addEventListener('hashchange', route)
 tools = Object.fromEntries((await (await fetch('/api/v1/tools')).json()).tools.map(t => [t.name, t]))
