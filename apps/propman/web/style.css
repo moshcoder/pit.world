@@ -134,3 +134,11 @@ nav.crumbs { margin: 0 0 .6rem; font-size: .9rem; }
 .dl-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 .card.dl h3 { margin: 0 0 .3rem; }
 .card.dl.mine { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+
+.hood .scores { display: flex; flex-wrap: wrap; gap: .8rem; margin: .4rem 0 .6rem; }
+.hood .score { display: grid; justify-items: center; min-width: 140px; padding: .7rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.hood .score b { font-size: 2rem; line-height: 1; color: var(--accent); } .hood .score span { font-weight: 700; } .hood .score small { color: var(--muted); text-align: center; }
+.stops { list-style: none; padding: 0; margin: 0; } .stops li { display: grid; grid-template-columns: 80px 1fr auto; gap: .7rem; align-items: start; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+.stops .mode { font-size: .75rem; font-weight: 700; text-transform: uppercase; color: var(--muted); padding-top: .15rem; } .stops .walk { text-align: right; font-weight: 600; white-space: nowrap; } .stops .walk small { display: block; color: var(--muted); font-weight: 400; }
+.lines { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; } .line { font-size: .75rem; font-weight: 700; padding: .05rem .45rem; border-radius: 4px; background: color-mix(in srgb, var(--c, #777) 22%, transparent); border-left: 4px solid var(--c, #777); }
+table.schools td, table.nearby td { vertical-align: top; }

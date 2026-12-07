@@ -255,7 +255,10 @@ export async function extras(h: Home, pool?: Home[]) {
   const near = async (kind: string, radius: number) => {
     if (h.lat == null || h.lon == null) return []
     const p = new URLSearchParams({collection: 'housing', kind, lat: String(h.lat), long: String(h.lon), radius: String(radius), sort: 'distance', limit: '12'})
-    try { return ((await cached(`${API}/items?${p}`, 6e5)).items ?? []).map(fromNiche).filter((x: Home | null) => x && x.id !== h.id) as Home[] } catch { return [] }
+    // A distance search over every sale can take seconds: the page waits 2.5 s at most, and the lookup
+    // finishes in the background so the next view of this area has it from the cache.
+    const lookup = cached(`${API}/items?${p}`, 864e5, 20000).then(b => ((b.items ?? []).map(fromNiche).filter((x: Home | null) => x && x.id !== h.id)) as Home[]).catch(() => [] as Home[])
+    return Promise.race([lookup, new Promise<Home[]>(ok => setTimeout(() => ok([]), 2500))])
   }
   const [rate, rent, sold, similar] = await Promise.all([
     mortgageRate(),
