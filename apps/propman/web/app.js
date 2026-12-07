@@ -129,6 +129,7 @@ const views = {
             h('td.row', listed ? button('Close listing', () => confirmThen('Mark this listing closed? It stays readable for 90 days, marked no longer available.', async () => { await call('close_listing', {unit_id: u.id}); await refresh() }), 'small quiet')
               : button('List publicly', () => publish(u, p), 'small'),
               !lease ? button('Add lease', () => ask('add_lease', {title: 'Lease ' + u.label, preset: {unit_id: u.id, rent: u.market_rent, start_date: new Date().toISOString().slice(0, 10)}, hide: ['unit_id', 'status']}), 'small quiet') : null,
+              button('Marketing advice', () => advise(u), 'small quiet'),
               button('Edit', () => ask('update_unit', {title: 'Edit ' + u.label, preset: u, hide: ['id', 'status']}), 'small quiet')))
         })) : h('p.muted', 'No units yet. Add one: a whole house is a single unit.'))
     })]
@@ -189,6 +190,17 @@ function results(r) {
 async function comps(p) { location.hash = 'market'; await route(); const out = $('#results'); put(out, h('p.muted', 'Looking near ' + p.name + '…')); try { put(out, results(await call('property_comps', {property_id: p.id}))) } catch (e) { put(out, h('p.bad', e.message)) } }
 const pay = l => ask('record_payment', {title: 'Payment from ' + l.tenant, preset: {lease_id: l.lease_id, amount: l.balance > 0 ? l.balance : l.rent, date: new Date().toISOString().slice(0, 10)}, hide: ['lease_id']})
 async function postRent() { const r = await call('post_rent'); say(r.charged ? `Charged ${r.charged} lease${r.charged > 1 ? 's' : ''} ${money(r.total)} for ${r.period}.` : r.note); await refresh() }
+async function advise(u) {
+  const form = $('#form'), dialog = $('#dialog'), body = h('div', h('p.muted', 'Looking at public listings nearby and writing a plan. This can take a minute.'))
+  put(form, h('h2', 'Marketing advice: ' + unitName(u.id)), body, h('div.row', h('button.quiet', {type: 'button', onclick: () => dialog.close()}, 'Close')))
+  form.onsubmit = e => e.preventDefault(); dialog.showModal()
+  try {
+    const r = await call('marketing_advice', {unit_id: u.id})
+    put(body, r.nearby_prices?.length ? h('p.muted', `${r.nearby_listings} comparable public listings nearby, median ${r.nearby_prices[0].currency} ${Math.round(r.nearby_prices[0].median).toLocaleString()}.`) : h('p.muted', 'No comparable public listings found nearby.'),
+      r.plan ? [h('h3', 'Plan'), h('p.description', r.plan), h('p.muted.small', 'Written by AI (' + r.written_by + ') from the unit\'s facts. Check it before you use it.')] : h('p.muted', r.note),
+      h('h3', 'Checklist'), h('ul', r.checklist.map(c => h('li', c))))
+  } catch (e) { put(body, h('p.bad', e.message)) }
+}
 function publish(u, p) {
   ask('publish_listing', {title: 'List ' + u.label + ' publicly', submit: 'Publish', preset: {unit_id: u.id, price: u.price ?? u.market_rent, offer_type: u.offer_type ?? (p.use === 'commercial' ? 'lease' : 'rent'), title: u.listing_title, description: u.listing_description}, hide: ['unit_id'],
     done: async r => { await refresh(); say('Published at ' + r.url) }})

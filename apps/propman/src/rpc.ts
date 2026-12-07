@@ -16,7 +16,7 @@ export async function rpc(m: any, c: Ctx) {
       instructions: 'Property Manager keeps a landlord\'s properties, units, tenants, leases, rent ledger and maintenance, residential and commercial. Start with summary. Ids are UUIDs returned by the list_ and add_ tools. market_search, geocode and public_listings work without a key and read public records from nichedb.dev; everything else needs the workspace key as a Bearer token. Money is in the workspace\'s own currency, as plain numbers. Ask the person before delete_record, end_lease or publish_listing: the first two change records and the last makes a unit public.',
     }
   } else if (m.method === 'ping') result = {}
-  else if (m.method === 'tools/list') result = {tools: describe().map(({needsKey, ...t}) => ({...t, annotations: {readOnlyHint: /^(list_|summary|rent_roll|property_comps|market_search|geocode|public_listings|draft_listing)/.test(t.name), destructiveHint: t.name === 'delete_record'}}))}
+  else if (m.method === 'tools/list') result = {tools: describe().map(({needsKey, ...t}) => ({...t, annotations: {readOnlyHint: /^(list_|summary|rent_roll|property_comps|market_search|geocode|public_listings|draft_listing|marketing_advice)/.test(t.name), destructiveHint: t.name === 'delete_record'}}))}
   else if (m.method === 'tools/call') {
     try {
       const value = await call(c, m.params?.name, m.params?.arguments)

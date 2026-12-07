@@ -8,7 +8,7 @@ import {openListing, titleOf} from './listing.ts'
  * Every action the app can take, defined once. The HTTP API, the MCP endpoint,
  * the CLI and the PWA all call these by name, so they cannot drift apart.
  */
-export type Ctx = {db: Db; ws: {id: string; name: string} | null; origin: string; ai?: (system: string, user: string) => Promise<{text: string; provider: string}>}
+export type Ctx = {db: Db; ws: {id: string; name: string} | null; origin: string; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>}
 export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
 
 const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
@@ -118,6 +118,52 @@ tools.push(
     },
   },
   {
+    name: 'marketing_advice', description: 'A marketing advisor for one unit: how its asking price sits against public records nearby, how long it has been vacant, a headline, where to advertise it, what photos to take and what to fix first. A checklist comes back every time; the written plan is AI (c0mpute first). Only facts about the unit and its area are sent, never the address or tenant.',
+    properties: {unit_id: S('The unit id'), goal: S('fill-fast (default) or top-rent', {enum: ['fill-fast', 'top-rent']}), notes: S('Anything the advisor should know, e.g. "new kitchen, no parking"')}, required: ['unit_id'],
+    run: async (c, a) => {
+      if (a.notes !== undefined && (typeof a.notes !== 'string' || a.notes.length > 600)) throw new Fault(400, 'notes must be text of up to 600 characters.')
+      const u = await c.db.get(ws(c), 'units', a.unit_id), p = await c.db.get(ws(c), 'properties', u.property_id)
+      const commercial = p.use === 'commercial' || p.kind === 'commercial'
+      const offer = u.offer_type ?? (commercial ? 'lease' : 'rent'), asking = u.price ?? u.market_rent
+      const vacantDays = u.status === 'vacant' && u.listed_at ? Math.floor((Date.now() - Date.parse(u.listed_at)) / 864e5) : null
+      // Public listings near it, for context only. Most are homes for sale, so their prices are never compared with a rent.
+      let nearby: any[] = []
+      try { nearby = (await market.search({kind: 'listing', use: ['residential', 'commercial'].includes(p.use) ? p.use : undefined, lat: p.lat ?? undefined, lon: p.lon ?? undefined, city: p.city, region: p.region, limit: 12})).results } catch {}
+      const comparable = nearby.filter(r => offer === 'sale' ? true : /rent|lease/i.test(`${r.title} ${r.status} ${r.summary}`))
+      const prices = market.stats(comparable)
+
+      const checklist = [
+        asking ? null : `Set an asking ${offer === 'sale' ? 'price' : 'rent'} on the unit (update_unit market_rent): nothing can be advertised without one.`,
+        u.bedrooms == null && !commercial ? 'Add bedrooms and bathrooms to the unit: they are the first filter every renter uses.' : null,
+        u.floor_area ? null : commercial ? 'Add the usable floor area in square feet: commercial tenants and brokers filter on it first.' : 'Add the floor area in square feet; listings without it get fewer enquiries.',
+        u.listing_status === 'available' ? `It is listed publicly at ${c.origin}/listings/${u.id}; share that link in every channel.` : 'Publish it (publish_listing): it gets a public page to share and is offered to open directories through OpenListing.',
+        'Photos: daylight, every room, the outside and the street, the best one first. Ten good photos beat thirty dark ones.',
+        commercial ? 'For commercial space, state the lease type (NNN, gross), the usable area, power, parking and signage. Tenants and brokers ask about these first.' : 'State the deposit, pets, parking, laundry and which utilities are included. These are the questions you will get otherwise.',
+        vacantDays != null && vacantDays > 21 ? `It has been listed ${vacantDays} days. After three weeks with few enquiries, the price or the photos are usually what needs to change.` : null,
+        'Fair housing: describe the property, not the people you want in it. No words about age, family, religion, national origin, disability or sex. Use the same screening rules for every applicant.',
+      ].filter(Boolean)
+
+      const facts = {offer, use: p.use, kind: p.kind, city: p.city, state: p.region, bedrooms: u.bedrooms, bathrooms: u.bathrooms, square_feet: u.floor_area, year_built: p.year_built,
+        asking, status: u.status, days_listed: vacantDays, listed_publicly: u.listing_status === 'available', goal: a.goal ?? 'fill-fast', landlord_notes: a.notes,
+        nearby_public_listings: comparable.slice(0, 8).map(r => ({title: r.title?.replace(/^\d+[^,]*,\s*/, ''), price: r.price, beds: r.bedrooms, sqft: r.floor_area, status: r.status})),
+        nearby_median: prices[0] ? {currency: prices[0].currency, median: prices[0].median, count: prices[0].count} : 'none found'}
+      let plan: string | undefined, written_by: string | undefined, note: string | undefined
+      if (c.ai) {
+        try {
+          const r = await c.ai(`You are a practical marketing advisor for a small landlord. Use only the facts given; absent means unknown, so say what to find out rather than guessing. Never invent amenities, schools, distances or market numbers. If nearby listings are given, use them only as rough context and say how comparable they are; a sale price is never evidence about a rent.
+Write plain text, no markdown headings, no emoji, under 260 words, in this order:
+1. Price: one or two sentences on the asking ${offer === 'sale' ? 'price' : 'rent'} and what would change your view.
+2. Headline: one line, at most 12 words.
+3. Where to advertise: three to five specific channels for this kind of ${commercial ? 'commercial space' : 'home'} in this area, each with one reason.
+4. This week: three concrete actions, most important first.
+Follow US fair housing rules: describe the property, never the kind of person wanted.`, 'Facts:\n' + JSON.stringify(Object.fromEntries(Object.entries(facts).filter(([, v]) => v != null && v !== ''))), 700)
+          plan = r.text.trim(); written_by = r.provider
+        } catch (e) { note = e instanceof Fault ? e.message : 'The AI advisor is busy; the checklist above still applies.' }
+      } else note = 'AI advice is not configured on this server; the checklist still applies.'
+      return {unit: u.label, property: p.name, offer, asking, days_listed: vacantDays, nearby_listings: comparable.length, nearby_prices: prices, checklist, plan, written_by, note}
+    },
+  },
+  {
     name: 'property_comps', description: 'Public records near one of your properties, from nichedb.dev: recent sales, listings and building permits, matched to its use (residential or commercial), with the median price. Looks within the radius first, then the same city, then the same state.',
     properties: {property_id: S('The property id'), kind: S('sale (default), listing, permit or statistic', {enum: market.MARKET_KINDS}), radius_km: N('Search radius in km (default 10)'), limit: N('How many, up to 50 (default 20)')}, required: ['property_id'],
     run: async (c, a) => {
@@ -174,6 +220,10 @@ export async function call(c: Ctx, name: string, args: unknown) {
   if (unknown) throw new Fault(400, `${name} does not take "${unknown}". It takes: ${Object.keys(t.properties).join(', ') || 'nothing'}.`)
   const missing = t.required.find(k => (a as any)[k] === undefined || (a as any)[k] === '')
   if (missing) throw new Fault(400, `${name} needs ${missing}: ${t.properties[missing].description}.`)
+  for (const [k, v] of Object.entries(a)) {
+    const s = t.properties[k]
+    if (s.enum && v !== undefined && v !== null && v !== '' && !s.enum.includes(v)) throw new Fault(400, `${k} must be one of: ${s.enum.join(', ')}.`)
+  }
   return t.run(c, a)
 }
 

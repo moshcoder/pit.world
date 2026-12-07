@@ -120,6 +120,9 @@ test('publishing a unit serves an OpenListing document without the street addres
   assert.equal((await tool('public_listings', {}, null)).result.length, 0)
   assert.equal((await req('/listings/not-a-listing', {key: null})).status, 404)
 
+  const advice = (await tool('marketing_advice', {unit_id: u.id, goal: 'top-rent'})).result
+  assert.equal(advice.written_by, 'test'); assert.ok(advice.checklist.some((c: string) => /Fair housing/.test(c)))
+  assert.equal((await tool('marketing_advice', {unit_id: u.id, goal: 'cheap'})).status, 400)
   const draft = (await tool('draft_listing', {unit_id: u.id})).result
   assert.deepEqual([draft.title, draft.saved, draft.written_by], ['Bright two-bedroom house in Felton', false, 'test'])
 })

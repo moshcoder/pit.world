@@ -13,10 +13,10 @@ for (let attempt = 0; ; attempt++) {
 }
 
 // AI: c0mpute first, OpenAI or Anthropic when it fails or is slow (house rule), through the house package.
-async function ai(system: string, user: string) {
+async function ai(system: string, user: string, maxTokens = 400) {
   const {generateText} = await import('@profullstack/ai-providers')
   try {
-    const r = await generateText({system, user, maxTokens: 400})
+    const r = await generateText({system, user, maxTokens})
     console.log('ai answered', r.provider, r.model)
     return {text: r.text, provider: r.provider}
   } catch (e) {
