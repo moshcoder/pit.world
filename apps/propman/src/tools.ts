@@ -149,12 +149,12 @@ tools.push(
       const facts = {offer, use: p.use, kind: p.kind, city: p.city, state: p.region, bedrooms: u.bedrooms, bathrooms: u.bathrooms, square_feet: u.floor_area, year_built: p.year_built,
         asking, status: u.status, days_listed: vacantDays, listed_publicly: u.listing_status === 'available', goal: a.goal ?? 'fill-fast', landlord_notes: a.notes,
         nearby_public_listings: comparable.slice(0, 8).map(r => ({title: r.title?.replace(/^\d+[^,]*,\s*/, ''), price: r.price, beds: r.bedrooms, sqft: r.floor_area, status: r.status})),
-        hud_fair_market_rent: hud?.for_bedrooms ? {area: hud.area, year: hud.year, monthly: hud.for_bedrooms, meaning: '40th percentile gross rent incl. utilities for the whole area; a benchmark, not a comp'} : undefined,
+        hud_fair_market_rent: hud?.for_bedrooms ? {area: hud.area, year: hud.year, monthly: hud.for_bedrooms, asking_vs_benchmark: `${Math.abs(vsHud!)}% ${vsHud! >= 0 ? 'above' : 'below'}`, meaning: '40th percentile gross rent incl. utilities for the whole area; a benchmark, not a comp'} : undefined,
         nearby_median: prices[0] ? {currency: prices[0].currency, median: prices[0].median, count: prices[0].count} : 'none found'}
       let plan: string | undefined, written_by: string | undefined, note: string | undefined
       if (c.ai) {
         try {
-          const r = await c.ai(`You are a practical marketing advisor for a small landlord. Use only the facts given; absent means unknown, so say what to find out rather than guessing. Never invent amenities, schools, distances or market numbers. If nearby listings are given, use them only as rough context and say how comparable they are; a sale price is never evidence about a rent.
+          const r = await c.ai(`You are a practical marketing advisor for a small landlord. Use only the facts given; absent means unknown, so say what to find out rather than guessing. Never invent amenities, schools, distances or market numbers. If nearby listings are given, use them only as rough context and say how comparable they are; a sale price is never evidence about a rent. Do no arithmetic: when asking_vs_benchmark is given, quote it exactly; within 10% either way is close to the benchmark, not far from it.
 Write plain text, no markdown headings, no emoji, under 260 words, in this order:
 1. Price: one or two sentences on the asking ${offer === 'sale' ? 'price' : 'rent'} and what would change your view.
 2. Headline: one line, at most 12 words.
