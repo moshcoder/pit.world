@@ -7,11 +7,18 @@ export type Run = (query: string, params?: unknown[]) => Promise<any[]>
 export function gateway(endpoint: string, token: string): Run {
   const url = new URL(endpoint.replace(/\/$/, '') + '/v1/sql')
   if (url.protocol !== 'https:') throw Error('Use the HTTPS c0mpute database gateway.')
+  // A database failover (a new primary taking over) shows up as a few seconds of 502/503 or refused
+  // connections. Retry through it rather than show an error page.
   return async (query, params = []) => {
-    let r: Response
-    try {
-      r = await fetch(url, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(9000), headers: {Authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify({query, params})})
-    } catch { throw new Fault(503, 'The database did not answer. Try again in a moment.') }
+    let r: Response | undefined
+    for (let attempt = 0; ; attempt++) {
+      try {
+        r = await fetch(url, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(9000), headers: {Authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify({query, params})})
+        if ((r.status !== 502 && r.status !== 503 && r.status !== 504) || attempt >= 3) break
+      } catch { if (attempt >= 3) throw new Fault(503, 'The database did not answer. Try again in a moment.') }
+      await new Promise(ok => setTimeout(ok, 400 * 2 ** attempt))
+    }
+    r = r!
     const body: any = await r.json().catch(() => null)
     if (!r.ok || !Array.isArray(body?.rows)) {
       console.error('sql failed', r.status, String(body?.error ?? '').slice(0, 300), query.slice(0, 120))

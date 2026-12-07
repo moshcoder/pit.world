@@ -5,12 +5,16 @@ import {entities} from './model.ts'
 import type {Db} from './db.ts'
 import {call, describe, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
-import {openIndex, openListing, listingPage, listingsPage} from './listing.ts'
+import {openIndex, openListing} from './listing.ts'
+import * as homes from './homes.ts'
+import {searchPage, homePage} from './homes-pages.ts'
+import {createRequire} from 'node:module'
+const leaflet = (f: string) => createRequire(import.meta.url).resolve('leaflet/dist/' + f)
 
 const STATIC: Record<string, string> = {
   'help.html': 'text/html; charset=utf-8', 'style.css': 'text/css', 'app.js': 'text/javascript', 'sw.js': 'text/javascript',
   'manifest.webmanifest': 'application/manifest+json', 'icon.svg': 'image/svg+xml', 'icon-192.png': 'image/png', 'icon-512.png': 'image/png',
-  'propman-cli.tgz': 'application/gzip', 'install.sh': 'text/plain; charset=utf-8', 'llms.txt': 'text/plain; charset=utf-8',
+  'propman-cli.tgz': 'application/gzip', 'homes.js': 'text/javascript', 'install.sh': 'text/plain; charset=utf-8', 'llms.txt': 'text/plain; charset=utf-8',
 }
 
 export type Options = {origin: string; ai?: Ctx['ai']; footer?: () => Promise<string>}
@@ -90,13 +94,34 @@ export function build(db: Db, o: Options) {
 
   // Public listings: an OpenListing index, one document per listing, and pages people can read.
   app.get('/.well-known/openlisting.json', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Access-Control-Allow-Origin', '*'); return c.json(openIndex(o.origin, await db.listings())) })
-  app.get('/listings', async c => c.html(listingsPage(o.origin, await db.listings(), await footer())))
+  const own = () => db.listings()
+  const ownOne = (id: string) => db.listing(id)
+  const searchHomes = async (c: any) => {
+    const r = await homes.search(c.req.query(), own)
+    c.header('Cache-Control', 'public, max-age=120')
+    return c.html(searchPage(r, await footer(), o.origin))
+  }
+  app.get('/listings', searchHomes)
+  app.get('/homes', searchHomes)
+  app.get('/homes/:id', async c => {
+    const h = await homes.get(c.req.param('id'), ownOne)
+    c.header('Cache-Control', 'public, max-age=300')
+    return c.html(homePage(h, await homes.extras(h), await footer(), o.origin))
+  })
+  app.get('/api/v1/homes', async c => c.json(await homes.search(c.req.query(), own)))
+  app.get('/api/v1/homes/:id', async c => { const h = await homes.get(c.req.param('id'), ownOne); return c.json({home: h, ...(await homes.extras(h))}) })
+  // A published unit's OpenListing document; people opening the link in a browser get its home page.
   app.get('/listings/:id', async c => {
     const raw = c.req.param('id'), json = raw.endsWith('.json') || !(c.req.header('accept') ?? '').includes('text/html')
-    let row; try { row = await db.listing(uuid(raw.replace(/\.json$/, ''))) } catch (e) { if (e instanceof Fault && e.status < 500) { e.status = 404; e.message = 'No such listing.' } throw e }
-    if (!json) return c.html(listingPage(o.origin, row, await footer()))
+    const id = raw.replace(/\.json$/, '')
+    if (!json) { uuid(id); return c.redirect('/homes/p' + id.toLowerCase(), 301) }
+    let row; try { row = await db.listing(uuid(id)) } catch (e) { if (e instanceof Fault && e.status < 500) { e.status = 404; e.message = 'No such listing.' } throw e }
     c.header('Access-Control-Allow-Origin', '*'); c.header('Cache-Control', 'public, max-age=300')
     return c.json(openListing(o.origin, row))
+  })
+  for (const f of ['leaflet.js', 'leaflet.css']) app.get('/vendor/' + f, async c => {
+    c.header('Content-Type', f.endsWith('.js') ? 'text/javascript' : 'text/css'); c.header('Cache-Control', 'public, max-age=604800, immutable')
+    return c.body(await readFile(leaflet(f)) as any)
   })
 
   app.get('/', async c => {
@@ -113,7 +138,8 @@ export function build(db: Db, o: Options) {
   })
   app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nSitemap: ${o.origin}/sitemap.xml\n`))
   app.get('/sitemap.xml', async c => {
-    const urls = ['/', '/listings', '/help.html', ...(await db.listings()).map(r => '/listings/' + r.id)]
+    const forSale = await homes.search({status: 'for-sale', limit: 200}, own).catch(() => ({homes: []}))
+    const urls = ['/', '/listings', '/listings?status=for-rent', '/listings?status=sold', '/help.html', ...forSale.homes.map((h: any) => '/homes/' + h.id)]
     c.header('Content-Type', 'application/xml')
     return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(u => `<url><loc>${o.origin}${u}</loc></url>`).join('')}</urlset>`)
   })

@@ -2,6 +2,7 @@ import {Fault, period} from './core.ts'
 import {entities, schemaOf} from './model.ts'
 import type {Db} from './db.ts'
 import * as market from './market.ts'
+import * as homes from './homes.ts'
 import {openListing, titleOf} from './listing.ts'
 
 /**
@@ -199,6 +200,16 @@ Follow US fair housing rules: describe the property, never the kind of person wa
     name: 'market_search', open: true, description: 'Search public property data from nichedb.dev without an account: recorded sales, listings, building permits and statistics such as mortgage rates and rents, residential and commercial. Give words to search, or a place (a US street address in near, or city and region).',
     properties: {q: S('Words to search for, e.g. a street or a town'), kind: S('sale, listing, permit or statistic', {enum: market.MARKET_KINDS}), use: S('residential, commercial, industrial, land or mixed', {enum: market.MARKET_USES}), near: S('A US street address to search around'), city: S('City'), region: S('State, e.g. CA'), lat: N('Latitude'), lon: N('Longitude'), radius_km: N('Radius in km (default 10)'), limit: N('How many, up to 50 (default 20)')}, required: [],
     run: async (_c, a) => { const r = await market.search(a); return {...r, prices: market.stats(r.results)} },
+  },
+  {
+    name: 'search_homes', open: true, description: 'Search homes like a property site: for sale or for rent (listings brokers publish openly, and units landlords list here) or recently sold (public sale records), by city, ZIP or address, with price, bed, bath and type filters. Each result has a page at property.pit.world/homes/<id>.',
+    properties: {q: S('City, ZIP or address, e.g. "San Jose, CA", "15106", "Connecticut"'), status: S('for-sale (default), for-rent or sold', {enum: [...homes.STATUSES]}), min: N('Lowest price'), max: N('Highest price'), beds: N('At least this many bedrooms'), baths: N('At least this many bathrooms'), type: S('Home type', {enum: [...homes.TYPES]}), sort: S('newest (default), price-low, price-high or sqft', {enum: [...homes.SORTS]}), limit: N('How many, up to 200 (default 120)')}, required: [],
+    run: async (c, a) => { const r = await homes.search(a, () => c.db.listings()); return {count: r.count, query: r.query, homes: r.homes.map(h => ({...h, url: `${c.origin}/homes/${h.id}`, photos: h.photos.slice(0, 3)}))} },
+  },
+  {
+    name: 'get_home', open: true, description: 'One home with everything known: photos, facts, open houses, the estimated monthly cost at this week\'s mortgage rate, the area\'s HUD rent, recent sales nearby and similar homes.',
+    properties: {id: S('Home id from search_homes, e.g. n945106382')}, required: ['id'],
+    run: async (c, a) => { const h = await homes.get(a.id, id => c.db.listing(id)); const x = await homes.extras(h); return {home: h, url: `${c.origin}/homes/${h.id}`, payment: h.price && !h.per && x.rate && h.status !== 'sold' ? {...homes.payment(h.price, x.rate.rate, {hoa: h.hoa}), rate: x.rate} : undefined, rent_benchmark: x.rent, sold_nearby: x.sold, similar: x.similar} },
   },
   {
     name: 'geocode', open: true, description: 'Place a US street address on the map (US Census Bureau geocoder).',

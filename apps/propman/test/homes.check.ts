@@ -1,0 +1,51 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {place, fromNiche, fromOwn, parseQuery, payment} from '../src/homes.ts'
+
+test('place strings become filters', () => {
+  assert.deepEqual(place('San Jose, CA'), {city: 'san-jose', state: 'ca', zip: undefined})
+  assert.deepEqual(place('95129'), {zip: '95129'})
+  assert.deepEqual(place('Connecticut'), {state: 'ct'})
+  assert.deepEqual(place('pa'), {state: 'pa'})
+  assert.deepEqual(place('Felton'), {city: 'felton', state: undefined, zip: undefined})
+  assert.deepEqual(place('Pittsburgh, Pennsylvania'), {city: 'pittsburgh', state: 'pa', zip: undefined})
+  assert.equal(place('6668 Danridge Dr, San Jose, CA').text, '6668 Danridge Dr, San Jose, CA')
+  assert.deepEqual(place(''), {})
+})
+
+test('an MLS listing keeps its photos, facts, open houses and attribution', () => {
+  const h = fromNiche({id: 945106382, kind: 'property-listing', source: 'ruuster-san-jose-homes', url: 'https://example.test/l/1', summary: 'Nice.', published_at: '2026-12-04T12:34:57Z', image_url: 'https://img.test/0.jpg',
+    data: {price: 4250000, currency: 'USD', isRental: false, mlsStatus: 'Active', bedrooms: 6, bathrooms: 5, squareFeet: 3345, lotSizeSquareFeet: 7701, yearBuilt: 2004, propertyType: 'house',
+      address: '6668 Danridge Dr, San Jose, CA 95129', city: 'San Jose', state: 'CA', postalCode: '95129', latitude: 37.30324833, longitude: -122.02118504, daysOnMarket: 2,
+      photos: ['https://img.test/0.jpg', 'https://img.test/1.jpg', 'http://insecure.test/2.jpg'], openHouses: [{startsAt: '2099-01-01T14:00:00-08:00', endsAt: '2099-01-01T17:00:00-08:00'}, {startsAt: '2001-01-01T14:00:00Z', endsAt: '2001-01-01T15:00:00Z'}],
+      attribution: {mls: 'California Regional Multiple Listing Service (CRMLS)', agent: 'Andy Tse'}}})!
+  assert.deepEqual([h.id, h.status, h.price, h.beds, h.baths, h.sqft, h.type, h.address, h.zip, h.precise], ['n945106382', 'for-sale', 4250000, 6, 5, 3345, 'house', '6668 Danridge Dr', '95129', true])
+  assert.deepEqual(h.photos, ['https://img.test/0.jpg', 'https://img.test/1.jpg'], 'only https photos')
+  assert.equal(h.openHouses.length, 1, 'past open houses dropped')
+  assert.equal(h.attribution, 'Listed by Andy Tse · California Regional Multiple Listing Service (CRMLS)')
+  assert.equal(fromNiche({id: 1, kind: 'property-listing', data: {mlsStatus: 'Pending', isRental: 'false'}})!.status, 'pending')
+  assert.equal(fromNiche({id: 2, kind: 'property-listing', data: {isRental: 'true', price: '3100'}})!.per, 'month')
+})
+
+test('a recorded sale is a sold home; a non-market transfer says so; non-US is skipped', () => {
+  const h = fromNiche({id: 960931042, kind: 'property-sale', source: 'us-property-sales-nyc', data: {use: 'residential', price: 985000, soldOn: '2026-08-31', currency: 'USD', yearBuilt: 1935, totalUnits: 1, propertyType: 'One Family Dwellings',
+    place: {lat: 40.70, lon: -73.74, city: 'NEW YORK', state: 'NY', address: '113-08 208TH STREET', country: 'US', postcode: '11429'}}})!
+  assert.deepEqual([h.status, h.price, h.type, h.address, h.city, h.soldOn, h.units], ['sold', 985000, 'house', '113-08 208th Street', 'New York', '2026-08-31', 1])
+  assert.match(fromNiche({id: 3, kind: 'property-sale', data: {price: 1, nonUseCode: '07 - Change in Property', place: {country: 'US'}}})!.note!, /non-market/)
+  assert.equal(fromNiche({id: 4, kind: 'property-sale', data: {price: 1, place: {country: 'GB'}}}), null)
+  assert.equal(fromNiche({id: 5, kind: 'building-permit', data: {}}), null)
+})
+
+test('an own listing never carries a street address', () => {
+  const h = fromOwn({id: '11111111-1111-1111-1111-111111111111', status: 'available', offer_type: 'rent', price: '2450.00', bedrooms: 1, kind: 'house', use: 'residential', city: 'Felton', region: 'CA', postal_code: '95018', seller: 'Felton Rentals'})
+  assert.deepEqual([h.id, h.status, h.price, h.per, h.address, h.precise, h.lat], ['p11111111-1111-1111-1111-111111111111', 'for-rent', 2450, 'month', undefined, false, undefined])
+})
+
+test('query checks and payment maths', () => {
+  assert.deepEqual(parseQuery({}).status, 'for-sale')
+  assert.throws(() => parseQuery({status: 'free'}), /status must be one of/)
+  assert.throws(() => parseQuery({beds: 'lots'}), /beds must be a number/)
+  const p = payment(500000, 6, {hoa: 100})
+  assert.equal(p.loan, 400000); assert.equal(p.principalInterest, 2398) // standard amortization: 400k at 6% for 30 years
+  assert.equal(p.total, 2398 + 458 + 146 + 100)
+})
