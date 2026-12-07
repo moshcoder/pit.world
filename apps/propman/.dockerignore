@@ -1,0 +1,6 @@
+node_modules
+test
+.git
+*.log
+cli/node_modules
+web/propman-cli.tgz

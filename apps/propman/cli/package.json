@@ -1,0 +1,11 @@
+{
+  "name": "propman",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Property Manager from the terminal: properties, leases, rent and public market data. CLI, TUI and MCP bridge for property.pit.world.",
+  "bin": {"propman": "propman.mjs"},
+  "files": ["propman.mjs"],
+  "engines": {"node": ">=22.6"},
+  "license": "MIT",
+  "dependencies": {"@profullstack/hqtui": "0.13.0"}
+}

@@ -1,0 +1,12 @@
+# Property Manager (property.pit.world)
+
+> Keeps a landlord's properties, units, tenants, leases, rent ledger and maintenance, residential and commercial, and compares them with public property records from nichedb.dev. Free, no account: a workspace is opened with one key. Web app, CLI, API and MCP share the same tools.
+
+- MCP (streamable HTTP): https://property.pit.world/mcp — workspace key as `Authorization: Bearer pm_...`. Without a key: `market_search`, `geocode`, `public_listings`.
+- API: https://property.pit.world/api/v1 — tool list at /api/v1/tools, call with POST /api/v1/tools/<name>.
+- CLI: `npm i -g https://property.pit.world/propman-cli.tgz`, then `propman setup`.
+- Guide: https://property.pit.world/help.html
+- Public listings (OpenListing 0.1): https://property.pit.world/.well-known/openlisting.json
+- New workspace: POST /api/v1/workspaces {"name": "..."} returns the key once.
+
+Market data is public record read from https://nichedb.dev/c/housing. It is not an appraisal, and coverage is by jurisdiction.

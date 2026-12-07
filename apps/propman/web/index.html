@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Property Manager · rentals and commercial property, with public market data</title>
+<meta name="description" content="Keep your properties, units, tenants, leases, rent and repairs in one place, residential and commercial. Compare against public sale records, listings and permits from nichedb.dev. Free, no account. Web app, CLI, API and MCP.">
+<meta property="og:title" content="Property Manager on pit.world">
+<meta property="og:description" content="Rentals and commercial property in one place, with public market data. Free, no account. Web app, CLI, API and MCP.">
+<meta name="theme-color" content="#16302b">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">Property Manager</a>
+  <nav id="tabs" hidden>
+    <a href="#overview">Overview</a><a href="#properties">Properties</a><a href="#leases">Tenants &amp; leases</a><a href="#money">Money</a><a href="#maintenance">Maintenance</a><a href="#market">Market</a><a href="#settings">Settings</a>
+  </nav>
+  <nav id="guest"><a href="#market">Market data</a><a href="/listings">Listings</a><a href="/help.html">Help</a></nav>
+</header>
+
+<main id="app" aria-live="polite">
+  <section id="welcome" hidden>
+    <h1>Your rentals, in one place.</h1>
+    <p class="lede">Properties, units, tenants, leases, rent and repairs, for houses and for commercial space. Compare each property with public sale records, listings and building permits. Free, and there is no account to make.</p>
+    <div class="grid two">
+      <form class="card" id="create">
+        <h2>Start a workspace</h2>
+        <label>Your name or company<input name="name" required maxlength="80" autocomplete="organization" placeholder="Felton Rentals"></label>
+        <button>Create workspace</button>
+        <p class="muted small">You get one key. It is the only way in, so save it in your password manager.</p>
+      </form>
+      <form class="card" id="signin">
+        <h2>I have a key</h2>
+        <label>Workspace key<input name="key" required autocomplete="off" spellcheck="false" placeholder="pm_…"></label>
+        <button class="quiet">Open workspace</button>
+        <p class="muted small">The same key works in the <a href="/help.html#cli">command line</a> and for <a href="/help.html#mcp">AI agents</a>.</p>
+      </form>
+    </div>
+    <p class="muted">No workspace needed to <a href="#market">search public market data</a> or <a href="/listings">browse listings</a>.</p>
+  </section>
+  <section id="view"></section>
+  <p id="status" role="status"></p>
+</main>
+
+<dialog id="dialog"><form method="dialog" id="form"></form></dialog>
+<!--footer-->
+<script src="/app.js" type="module"></script>
+</body>
+</html>
