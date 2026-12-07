@@ -56,6 +56,16 @@ test('browser download envelope decrypts only with the matching key and job',asy
   const open=(job:string)=>webcrypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:Buffer.from(job)},k,b)
   assert.equal(Buffer.from(await open(job)).toString(),link);await assert.rejects(open(id()))
 })
+test('login names its sites and reports a window that closed without a sign-in',async()=>{
+  const {spawnSync}=await import('node:child_process'),{mkdtempSync,writeFileSync,chmodSync,existsSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path')
+  const dir=mkdtempSync(join(tmpdir(),'cp-login-')),fake=join(dir,'chromium');writeFileSync(fake,'#!/bin/sh\nexit 0\n');chmodSync(fake,0o755)
+  const run=(...a:string[])=>spawnSync(process.execPath,[new URL('../src/cli.ts',import.meta.url).pathname,...a],{encoding:'utf8',env:{...process.env,COURSEPACK_ENV:join(dir,'worker.env'),COURSEPACK_LOGIN_BROWSER:fake,COURSEPACK_BROWSER:''}})
+  const none=run('login');assert.equal(none.status,1);assert.match(none.stderr,/coursepack login edx/)
+  assert.equal(run('login','example').status,1)
+  const closed=run('login','udemy','--wait','1');assert.equal(closed.status,1);assert.match(closed.stderr,/no Udemy sign-in was found/)
+  assert.equal(existsSync(join(dir,'worker.env')),false)
+  assert.equal(run('logout').status,0);assert.equal(existsSync(join(dir,'browser')),false)
+})
 test('app shell and install assets exist, queue responses never enter the service-worker cache',async()=>{
   const app=build(fixture(),key,origin)
   for(const p of ['/','/help.html','/style.css','/app.js','/sw.js','/manifest.webmanifest','/icon.svg','/icon-192.png','/icon-512.png','/healthz'])assert.equal((await app.request(p)).status,200,p)
