@@ -60,7 +60,7 @@ export class SeoIndex {
         if (before) p.set('before', before)
         let items: any[] = []
         try {
-          const r = await fetch(`${this.api}/items?${p}`, {signal: AbortSignal.timeout(20000), headers: {'user-agent': 'PropertyManager/0.1 (+https://property.pit.world)'}})
+          const r = await fetch(`${this.api}/items?${p}`, {signal: AbortSignal.timeout(20000), headers: {'user-agent': 'PropertyManager/0.1 (+https://property.pit.world)', ...(process.env.NICHEDB_API_KEY ? {authorization: 'Bearer ' + process.env.NICHEDB_API_KEY} : {})}})
           const body: any = await r.json()
           if (!r.ok || body?.error || !Array.isArray(body?.items)) { complete = false; console.error('seo index: nichedb refused', r.status, String(body?.error ?? '').slice(0, 120)); break }
           items = body.items
