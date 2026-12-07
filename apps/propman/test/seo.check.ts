@@ -1,6 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {SeoIndex, faq, homePath, cityPath, sitemapIndex, urlset, indexNowKey} from '../src/seo.ts'
+import {search, fromNiche} from '../src/homes.ts'
+import {spend} from '../src/market.ts'
 
 const idx = new SeoIndex()
 const e = (id: number, price: number, beds: number, sqft: number, zip: string, city = 'San Jose') => ({id: 'n' + id, path: `/homes/n${id}/x`, offer: 'for-rent' as const, city, state: 'CA', zip, price, beds, sqft, updated: '2026-12-0' + (id % 9 + 1)})
@@ -36,4 +38,38 @@ test('URLs: a readable address for each home, one city path, sitemaps, IndexNow 
   assert.match(sitemapIndex('https://x.test', idx), /<loc>https:\/\/x.test\/sitemaps\/homes-1.xml<\/loc>/)
   assert.equal(urlset('https://x.test', [{path: '/a?b=1&c=2', lastmod: '2026-12-07T01:00:00Z'}]).includes('<loc>https://x.test/a?b=1&amp;c=2</loc><lastmod>2026-12-07</lastmod>'), true)
   assert.match(indexNowKey('https://x.test'), /^[0-9a-f]{32}$/)
+})
+
+test('searches are served from the index: no nichedb call per page view', async () => {
+  const sf = (id: number, price: number, beds: number) => fromNiche({id, kind: 'property-listing', source: 's', updated_at: new Date().toISOString(), data: {isRental: true, price, bedrooms: beds, city: 'San Francisco', state: 'CA', postalCode: '94110', latitude: 37.75, longitude: -122.41, address: `${id} Valencia St`}})!
+  const ix = new SeoIndex()
+  ix.byOffer = {'for-rent': [sf(1, 3200, 1), sf(2, 4100, 2), sf(3, 5200, 3)], 'for-sale': []}
+  ix.builtAt = Date.now()
+  const real = globalThis.fetch
+  globalThis.fetch = (() => { throw Error('no network expected') }) as any
+  try {
+    const r = await search({status: 'for-rent', q: 'San Francisco, CA', beds: 2}, async () => [], s => ix.list(s))
+    assert.deepEqual(r.homes.map(h => h.id).sort(), ['n2', 'n3'])
+    const m = await search({status: 'for-rent', metro: 'san-francisco'}, async () => [], s => ix.list(s))
+    assert.equal(m.count, 3)
+    const street = await search({status: 'for-rent', q: '2 Valencia St, San Francisco, CA'}, async () => [], s => ix.list(s))
+    assert.deepEqual(street.homes.map(h => h.id), ['n2'])
+  } finally { globalThis.fetch = real }
+})
+
+test('an interrupted index build keeps the previous index', async () => {
+  const ix = new SeoIndex(async () => [], () => {}, 'https://nichedb.test/api/v1')
+  ix.entries = [{id: 'n1', path: '/homes/n1', offer: 'for-rent', city: 'San Francisco', state: 'CA'}]
+  ix.builtAt = 1
+  const real = globalThis.fetch
+  globalThis.fetch = (async () => new Response(JSON.stringify({error: 'Free allowance used'}), {status: 429})) as any
+  try { await ix.build(2) } finally { globalThis.fetch = real }
+  assert.equal(ix.entries.length, 1); assert.equal(ix.incomplete, true)
+})
+
+test('page views have a nichedb budget per hour', () => {
+  let ok = 0
+  for (let i = 0; i < 1000; i++) if (spend('https://nichedb.dev/api/v1/items?x=' + i)) ok++
+  assert.ok(ok > 0 && ok <= 380, String(ok))
+  assert.equal(spend('https://example.test/'), true, 'other hosts are not counted')
 })

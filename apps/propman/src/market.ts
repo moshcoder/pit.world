@@ -11,14 +11,27 @@ export const MARKET_KINDS = Object.keys(KIND)
 export const MARKET_USES = ['residential', 'commercial', 'industrial', 'land', 'mixed']
 
 const cache = new Map<string, {at: number; value: any}>()
+// nichedb allows an anonymous caller 600 requests an hour. Page views spend at most this many, so a crawler
+// walking every home page cannot use up the allowance the listing index needs; past it, cached copies or nothing.
+const BUDGET = Number(process.env.NICHEDB_BUDGET_PER_HOUR ?? 380)
+const spent = {hour: -1, n: 0}
+export function spend(url: string) {
+  if (!url.startsWith('https://nichedb.dev/')) return true
+  const h = Math.floor(Date.now() / 36e5)
+  if (spent.hour !== h) { spent.hour = h; spent.n = 0 }
+  if (spent.n >= BUDGET) return false
+  spent.n++; return true
+}
 export async function cached(url: string, ms: number, timeout = 8000) {
   const hit = cache.get(url)
   if (hit && Date.now() - hit.at < ms) return hit.value
+  if (!spend(url)) { if (hit) return hit.value; throw new Fault(503, 'Public data is busy right now. Try again in a few minutes.') }
   let r: Response
-  try { r = await fetch(url, {signal: AbortSignal.timeout(timeout), headers: {accept: 'application/json', 'user-agent': 'propman/0.1 (+https://property.pit.world)'}}) }
-  catch { throw new Fault(502, 'The public data source did not answer in time. Try again, or narrow the search.') }
+  try { r = await fetch(url, {signal: AbortSignal.timeout(timeout), headers: {accept: 'application/json', 'user-agent': 'propman/0.1 (+https://property.pit.world)', ...(process.env.NICHEDB_API_KEY && url.startsWith('https://nichedb.dev/') ? {authorization: 'Bearer ' + process.env.NICHEDB_API_KEY} : {})}}) }
+  catch { if (hit) return hit.value; throw new Fault(502, 'The public data source did not answer in time. Try again, or narrow the search.') }
   const value: any = await r.json().catch(() => null)
-  if (!r.ok || !value) throw new Fault(502, 'The public data source returned an error. Try again in a moment.')
+  // Rate-limited or failing: the last good copy beats an empty page.
+  if (!r.ok || !value || value.error) { if (hit) return hit.value; throw new Fault(502, 'The public data source is busy. Try again in a moment.') }
   if (cache.size > 300) cache.delete(cache.keys().next().value!)
   cache.set(url, {at: Date.now(), value})
   return value

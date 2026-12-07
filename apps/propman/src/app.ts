@@ -103,8 +103,9 @@ export function build(db: Db, o: Options) {
   // Every active listing, indexed in the background for the city pages, sitemaps and IndexNow.
   const idx = o.seo ?? new SeoIndex(own, o.warm ? paths => { indexNow(o.origin, paths) } : undefined)
   if (o.warm) { setTimeout(() => idx.ready().then(() => indexNow(o.origin, ['/listings', '/rentals', '/homes-for-sale', '/metros', ...idx.states('for-rent').map(([s]) => statePath('for-rent', s)), ...idx.states('for-sale').map(([s]) => statePath('for-sale', s))])).catch(() => {}), 2000); setInterval(() => idx.ready().catch(() => {}), 30 * 6e4) }
+  const indexed = (status: string) => idx.list(status), known = (id: string) => idx.homes.get(id)
   const searchHomes = async (c: any) => {
-    const query = c.req.query(), r = await homes.search(query, own)
+    const query = c.req.query(), r = await homes.search(query, own, indexed)
     c.header('Cache-Control', 'public, max-age=120')
     // Filtered or free-text searches are for people; the city pages are what search engines should index.
     const filtered = Object.keys(query).some(k => k !== 'status' && query[k] !== '')
@@ -137,7 +138,7 @@ export function build(db: Db, o: Options) {
       idx.ready().catch(() => {}) // figures appear once the first build finishes; the listings never wait for it
       const s = idx.stats(offer, st, citySlug)
       const cityName = s?.city ?? citySlug.replace(/-/g, ' ').replace(/\b[a-z]/g, x => x.toUpperCase())
-      const r = await homes.search({...c.req.query(), q: `${cityName}, ${st}`, status: offer}, own)
+      const r = await homes.search({...c.req.query(), q: `${cityName}, ${st}`, status: offer}, own, indexed)
       if (!s && !r.count) return notFound(c, `No ${O.noun} in ${cityName}, ${st} right now`, `Nothing is listed in ${cityName} at the moment. Coverage grows area by area.`)
       const located = r.homes.find(h => h.lat != null && h.lon != null)
       const [rent, rate] = await Promise.all([offer === 'for-rent' && located ? fairRent(located.lat, located.lon, st).catch(() => null) : null, offer === 'for-sale' ? homes.mortgageRate() : null])
@@ -167,20 +168,20 @@ export function build(db: Db, o: Options) {
   app.get('/homes', searchHomes)
   app.get('/metros', async c => { c.header('Cache-Control', 'public, max-age=3600'); return c.html(metrosPage(await footer(), o.origin)) })
   for (const [suffix, status] of [['', 'for-sale'], ['/rent', 'for-rent'], ['/sold', 'sold']] as const) app.get('/metros/:slug' + suffix, async c => {
-    const r = await homes.search({...c.req.query(), metro: c.req.param('slug'), status}, own)
+    const r = await homes.search({...c.req.query(), metro: c.req.param('slug'), status}, own, indexed)
     c.header('Cache-Control', 'public, max-age=120')
     return c.html(searchPage(r, await footer(), o.origin))
   })
   app.get('/homes/:id/:slug?', async c => {
-    const h = await homes.get(c.req.param('id'), ownOne)
+    const h = await homes.get(c.req.param('id'), ownOne, known)
     // One address per home: the id plus a readable slug. Any other spelling redirects there.
     const canonical = homePath(h)
     if (new URL(c.req.url).pathname !== canonical) return c.redirect(canonical + (new URL(c.req.url).search), 301)
     c.header('Cache-Control', 'public, max-age=300')
-    return c.html(homePage(h, await homes.extras(h), await footer(), o.origin))
+    return c.html(homePage(h, await homes.extras(h, idx.list(h.status === 'pending' ? 'for-sale' : h.status) ?? undefined), await footer(), o.origin))
   })
-  app.get('/api/v1/homes', async c => c.json(await homes.search(c.req.query(), own)))
-  app.get('/api/v1/homes/:id', async c => { const h = await homes.get(c.req.param('id'), ownOne); return c.json({home: h, ...(await homes.extras(h))}) })
+  app.get('/api/v1/homes', async c => c.json(await homes.search(c.req.query(), own, indexed)))
+  app.get('/api/v1/homes/:id', async c => { const h = await homes.get(c.req.param('id'), ownOne, known); return c.json({home: h, ...(await homes.extras(h, idx.list(h.status === 'pending' ? 'for-sale' : h.status) ?? undefined))}) })
   // A published unit's OpenListing document; people opening the link in a browser get its home page.
   app.get('/listings/:id', async c => {
     const raw = c.req.param('id'), json = raw.endsWith('.json') || !(c.req.header('accept') ?? '').includes('text/html')
