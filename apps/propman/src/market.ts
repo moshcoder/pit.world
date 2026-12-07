@@ -116,6 +116,24 @@ export async function search(a: MarketQuery) {
   return {scope: 'none', matched, results: [], note: 'No public records matched. nichedb.dev/c/housing lists the places covered so far.'}
 }
 
+const BEDS = ['studio', 'oneBedroom', 'twoBedroom', 'threeBedroom', 'fourBedroom']
+/**
+ * HUD's Fair Market Rent for the metro area or county nearest a point (US only), from nichedb.
+ * It is a payment standard (40th percentile gross rent), not what one home rents for.
+ */
+export async function fairRent(lat?: number | null, lon?: number | null, region?: string | null, bedrooms?: number | null) {
+  const p = new URLSearchParams({collection: 'housing', kind: 'housing-statistic', tags: ['rent', region && 'state:' + slug(region)].filter(Boolean).join(','), limit: '1'})
+  if (lat == null || lon == null) return null
+  p.set('lat', String(lat)); p.set('long', String(lon)); p.set('radius', '150'); p.set('sort', 'distance')
+  let body: any
+  try { body = await cached(`${NICHEDB}/items?${p}`, 864e5) } catch { return null }
+  const d = body?.items?.[0]?.data
+  if (!d?.rents) return null
+  const key = bedrooms == null ? undefined : BEDS[Math.min(Math.max(Math.round(bedrooms), 0), 4)]
+  return {area: d.place?.area ?? d.measure?.area, year: d.fiscalYear ?? d.measure?.period, rents: d.rents, for_bedrooms: key ? d.rents[key] : undefined,
+    note: 'HUD Fair Market Rent: the 40th percentile gross rent (rent plus utilities) for the whole area. A benchmark, not what one home rents for.', source: d.dataset ?? 'HUD Fair Market Rents', record: `https://nichedb.dev/c/housing/${body.items[0].id}`}
+}
+
 /** Median and range of the prices in a result set, per currency. Never mixes currencies. */
 export function stats(results: any[]) {
   const by: Record<string, number[]> = {}

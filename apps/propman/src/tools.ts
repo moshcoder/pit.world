@@ -131,6 +131,8 @@ tools.push(
       try { nearby = (await market.search({kind: 'listing', use: ['residential', 'commercial'].includes(p.use) ? p.use : undefined, lat: p.lat ?? undefined, lon: p.lon ?? undefined, city: p.city, region: p.region, limit: 12})).results } catch {}
       const comparable = nearby.filter(r => offer === 'sale' ? true : /rent|lease/i.test(`${r.title} ${r.status} ${r.summary}`))
       const prices = market.stats(comparable)
+      const hud = !commercial && offer !== 'sale' ? await market.fairRent(p.lat, p.lon, p.region, u.bedrooms).catch(() => null) : null
+      const vsHud = hud?.for_bedrooms && asking ? Math.round((asking / hud.for_bedrooms - 1) * 100) : null
 
       const checklist = [
         asking ? null : `Set an asking ${offer === 'sale' ? 'price' : 'rent'} on the unit (update_unit market_rent): nothing can be advertised without one.`,
@@ -139,6 +141,7 @@ tools.push(
         u.listing_status === 'available' ? `It is listed publicly at ${c.origin}/listings/${u.id}; share that link in every channel.` : 'Publish it (publish_listing): it gets a public page to share and is offered to open directories through OpenListing.',
         'Photos: daylight, every room, the outside and the street, the best one first. Ten good photos beat thirty dark ones.',
         commercial ? 'For commercial space, state the lease type (NNN, gross), the usable area, power, parking and signage. Tenants and brokers ask about these first.' : 'State the deposit, pets, parking, laundry and which utilities are included. These are the questions you will get otherwise.',
+        vsHud != null ? `Asking ${'$' + asking.toLocaleString('en-US')} is ${Math.abs(vsHud)}% ${vsHud >= 0 ? 'above' : 'below'} HUD's ${hud!.year} Fair Market Rent for ${u.bedrooms === 0 ? 'a studio' : u.bedrooms + ' bedrooms'} in ${hud!.area} (${'$' + hud!.for_bedrooms.toLocaleString('en-US')}, rent plus utilities, 40th percentile).${vsHud > 25 ? ' That is well above the area benchmark: the listing has to show why.' : ''}` : null,
         vacantDays != null && vacantDays > 21 ? `It has been listed ${vacantDays} days. After three weeks with few enquiries, the price or the photos are usually what needs to change.` : null,
         'Fair housing: describe the property, not the people you want in it. No words about age, family, religion, national origin, disability or sex. Use the same screening rules for every applicant.',
       ].filter(Boolean)
@@ -146,6 +149,7 @@ tools.push(
       const facts = {offer, use: p.use, kind: p.kind, city: p.city, state: p.region, bedrooms: u.bedrooms, bathrooms: u.bathrooms, square_feet: u.floor_area, year_built: p.year_built,
         asking, status: u.status, days_listed: vacantDays, listed_publicly: u.listing_status === 'available', goal: a.goal ?? 'fill-fast', landlord_notes: a.notes,
         nearby_public_listings: comparable.slice(0, 8).map(r => ({title: r.title?.replace(/^\d+[^,]*,\s*/, ''), price: r.price, beds: r.bedrooms, sqft: r.floor_area, status: r.status})),
+        hud_fair_market_rent: hud?.for_bedrooms ? {area: hud.area, year: hud.year, monthly: hud.for_bedrooms, meaning: '40th percentile gross rent incl. utilities for the whole area; a benchmark, not a comp'} : undefined,
         nearby_median: prices[0] ? {currency: prices[0].currency, median: prices[0].median, count: prices[0].count} : 'none found'}
       let plan: string | undefined, written_by: string | undefined, note: string | undefined
       if (c.ai) {
@@ -160,7 +164,7 @@ Follow US fair housing rules: describe the property, never the kind of person wa
           plan = r.text.trim(); written_by = r.provider
         } catch (e) { note = e instanceof Fault ? e.message : 'The AI advisor is busy; the checklist above still applies.' }
       } else note = 'AI advice is not configured on this server; the checklist still applies.'
-      return {unit: u.label, property: p.name, offer, asking, days_listed: vacantDays, nearby_listings: comparable.length, nearby_prices: prices, checklist, plan, written_by, note}
+      return {unit: u.label, property: p.name, offer, asking, days_listed: vacantDays, fair_market_rent: hud ?? undefined, nearby_listings: comparable.length, nearby_prices: prices, checklist, plan, written_by, note}
     },
   },
   {
@@ -182,7 +186,8 @@ Follow US fair housing rules: describe the property, never the kind of person wa
         if (r.results.length) { note = say; break }
         note = r.note
       }
-      return {property: p.name, scope: r.scope, prices: market.stats(r.results), note, results: r.results}
+      const fair_market_rent = use === 'commercial' ? undefined : await market.fairRent(p.lat, p.lon, p.region).catch(() => null) ?? undefined
+      return {property: p.name, scope: r.scope, prices: market.stats(r.results), fair_market_rent, note, results: r.results}
     },
   },
   {
