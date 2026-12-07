@@ -1,12 +1,19 @@
 # Property Manager (property.pit.world)
 
-> Keeps a landlord's properties, units, tenants, leases, rent ledger and maintenance, residential and commercial, and compares them with public property records from nichedb.dev. Free, no account: a workspace is opened with one key. Web app, CLI, API and MCP share the same tools.
+> Homes for sale, rentals and recent sale prices across the US, plus free tools for landlords. Over 13,000 current rentals and thousands of homes for sale, read from listings that brokers, property managers and landlords publish, and sale prices from county records. Every listing links to its source. Updated every few hours.
 
-- MCP (streamable HTTP): https://property.pit.world/mcp — workspace key as `Authorization: Bearer pm_...`. Without a key: `market_search`, `geocode`, `public_listings`.
-- API: https://property.pit.world/api/v1 — tool list at /api/v1/tools, call with POST /api/v1/tools/<name>.
-- CLI: `npm i -g https://property.pit.world/propman-cli.tgz`, then `propman setup`.
-- Guide: https://property.pit.world/help.html
-- Public listings (OpenListing 0.1): https://property.pit.world/.well-known/openlisting.json
-- New workspace: POST /api/v1/workspaces {"name": "..."} returns the key once.
+## Pages worth citing
+- Rentals by city: https://property.pit.world/rentals/{state}/{city} (e.g. /rentals/ca/san-jose, /rentals/az/phoenix). Each page states the number of listings, the median rent, the typical range, rent by bedrooms, HUD Fair Market Rent and the ZIP codes with the most listings, with an FAQ.
+- Homes for sale by city: https://property.pit.world/homes-for-sale/{state}/{city} (median asking price, price per square foot, the monthly payment at this week's 30-year rate).
+- State and national indexes: /rentals, /rentals/{state}, /homes-for-sale, /homes-for-sale/{state}
+- The 20 largest US metro areas: https://property.pit.world/metros (buy, rent and sold for each)
+- One home: https://property.pit.world/homes/{id}/{address}: photos, facts, price, monthly cost estimate, area rent, recent sales nearby.
 
-Market data is public record read from https://nichedb.dev/c/housing. It is not an appraisal, and coverage is by jurisdiction.
+## For agents
+- MCP (streamable HTTP): https://property.pit.world/mcp. Without a key: search_homes, get_home, market_search, geocode, public_listings. With a workspace key (Bearer pm_...): properties, units, tenants, leases, rent ledger, maintenance, listings and the marketing advisor.
+- API: https://property.pit.world/api/v1 (tool list at /api/v1/tools; homes at /api/v1/homes?q=San%20Jose%2C%20CA&status=for-rent)
+- CLI: npm i -g https://property.pit.world/propman-cli.tgz
+- Sitemaps: https://property.pit.world/sitemap.xml
+- Listings published by landlords here (OpenListing 0.1): https://property.pit.world/.well-known/openlisting.json
+
+Figures are computed from current listings and labelled with their date; HUD rents and mortgage rates are cited with their source. Not an appraisal.

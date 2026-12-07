@@ -120,3 +120,12 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .metro-list li { display: flex; gap: .8rem; margin: 0; } .metro-list h2 { margin: 0; font-size: 1.1rem; } .metro-list h2 a { color: var(--ink); text-decoration: none; }
 .rank { font-size: 1.6rem; font-weight: 800; color: var(--accent); min-width: 2ch; }
 .hc-img > img { position: absolute; inset: 0; }
+
+.pager { display: flex; flex-wrap: wrap; gap: .3rem; margin: 1.2rem 0; align-items: center; } .pager a, .pager span { padding: .35rem .7rem; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; }
+.pager span[aria-current] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.market { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1rem; margin: .4rem 0 1rem; }
+.market dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem 1rem; margin: .4rem 0 0; } .market dt { color: var(--muted); font-size: .8rem; } .market dd { margin: 0; font-weight: 700; font-size: 1.05rem; }
+.faq { margin: 2rem 0 1rem; } .faq h2 { font-size: 1.2rem; } .faq details { border-top: 1px solid var(--line); padding: .6rem 0; } .faq summary { color: var(--ink); } .faq p { margin: .4rem 0 0; }
+.related { margin: 1.5rem 0; } .related h2 { font-size: 1.05rem; } .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.city-list { columns: 3 220px; padding-left: 1.1rem; } .city-list li { margin: .2rem 0; break-inside: avoid; }
+nav.crumbs { margin: 0 0 .6rem; font-size: .9rem; }

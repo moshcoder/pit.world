@@ -7,7 +7,10 @@ import {call, describe, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
 import {openIndex, openListing} from './listing.ts'
 import * as homes from './homes.ts'
-import {searchPage, homePage, metrosPage} from './homes-pages.ts'
+import {searchPage, homePage, metrosPage, hubPage, shell} from './homes-pages.ts'
+import {SeoIndex, OFFERS, STATE_NAMES, offerOfPath, cityPath, statePath, homePath, faq, faqLd, breadcrumbs, sitemapIndex, urlset, SITEMAP_HOMES, indexNow, indexNowKey, type Offer} from './seo.ts'
+import {fairRent} from './market.ts'
+import {esc, slug} from './core.ts'
 import {METROS} from './metros.ts'
 import {createRequire} from 'node:module'
 const leaflet = (f: string) => createRequire(import.meta.url).resolve('leaflet/dist/' + f)
@@ -18,7 +21,7 @@ const STATIC: Record<string, string> = {
   'propman-cli.tgz': 'application/gzip', 'homes.js': 'text/javascript', 'install.sh': 'text/plain; charset=utf-8', 'llms.txt': 'text/plain; charset=utf-8',
 }
 
-export type Options = {origin: string; ai?: Ctx['ai']; footer?: () => Promise<string>}
+export type Options = {origin: string; ai?: Ctx['ai']; footer?: () => Promise<string>; seo?: SeoIndex; warm?: boolean}
 
 export function build(db: Db, o: Options) {
   const app = new Hono()
@@ -97,10 +100,68 @@ export function build(db: Db, o: Options) {
   app.get('/.well-known/openlisting.json', async c => { c.header('Cache-Control', 'public, max-age=300'); c.header('Access-Control-Allow-Origin', '*'); return c.json(openIndex(o.origin, await db.listings())) })
   const own = () => db.listings()
   const ownOne = (id: string) => db.listing(id)
+  // Every active listing, indexed in the background for the city pages, sitemaps and IndexNow.
+  const idx = o.seo ?? new SeoIndex(own, o.warm ? paths => { indexNow(o.origin, paths) } : undefined)
+  if (o.warm) { setTimeout(() => idx.ready().then(() => indexNow(o.origin, ['/listings', '/rentals', '/homes-for-sale', '/metros', ...idx.states('for-rent').map(([s]) => statePath('for-rent', s)), ...idx.states('for-sale').map(([s]) => statePath('for-sale', s))])).catch(() => {}), 2000); setInterval(() => idx.ready().catch(() => {}), 30 * 6e4) }
   const searchHomes = async (c: any) => {
-    const r = await homes.search(c.req.query(), own)
+    const query = c.req.query(), r = await homes.search(query, own)
     c.header('Cache-Control', 'public, max-age=120')
-    return c.html(searchPage(r, await footer(), o.origin))
+    // Filtered or free-text searches are for people; the city pages are what search engines should index.
+    const filtered = Object.keys(query).some(k => k !== 'status' && query[k] !== '')
+    const city = r.where.city && r.where.state && (r.query.status === 'for-sale' || r.query.status === 'for-rent') ? idx.stats(r.query.status as Offer, r.where.state, r.where.city) : null
+    return c.html(searchPage(r, await footer(), o.origin, {noindex: filtered || !r.homes.length, canonical: city ? o.origin + cityPath(r.query.status as Offer, city.state, city.city) : undefined}))
+  }
+  const soon = () => Promise.race([idx.ready(), new Promise(ok => setTimeout(ok, 20000))])
+  const notFound = async (c: any, title: string, text: string) => c.html(shell({title: `${title} · Property Manager`, description: text, noindex: true, footer: await footer(),
+    body: `<main class="home-main"><h1>${esc(title)}</h1><p class="lede">${esc(text)}</p><p><a class="button" href="/rentals">Browse rentals</a> <a class="button quiet" href="/homes-for-sale">Homes for sale</a> <a class="button quiet" href="/metros">Largest metros</a></p></main>`}), 404)
+  const money = (v?: number) => v == null ? '' : '$' + Math.round(v).toLocaleString('en-US')
+  for (const offer of Object.keys(OFFERS) as Offer[]) {
+    const O = OFFERS[offer], other: Offer = offer === 'for-rent' ? 'for-sale' : 'for-rent'
+    app.get('/' + O.path, async c => {
+      await soon()
+      c.header('Cache-Control', 'public, max-age=600')
+      return c.html(hubPage({offer, states: idx.states(offer), cities: idx.cities(offer).slice(0, 90), total: idx.entries.filter(e => e.offer === offer).length}, await footer(), o.origin))
+    })
+    app.get(`/${O.path}/:state`, async c => {
+      const st = c.req.param('state').toUpperCase()
+      if (!STATE_NAMES[st]) return notFound(c, 'No such state', 'Use a two-letter state code, like /rentals/ca.')
+      await soon()
+      const cities = idx.cities(offer, st)
+      if (!cities.length) return notFound(c, `No ${O.noun} in ${STATE_NAMES[st]} yet`, 'Coverage grows area by area.')
+      c.header('Cache-Control', 'public, max-age=600')
+      return c.html(hubPage({offer, state: st, states: idx.states(offer), cities, total: cities.reduce((n, x) => n + x.count, 0)}, await footer(), o.origin))
+    })
+    app.get(`/${O.path}/:state/:city`, async c => {
+      const st = c.req.param('state').toUpperCase(), citySlug = slug(c.req.param('city'))
+      if (!STATE_NAMES[st]) return notFound(c, 'No such state', 'Use a two-letter state code.')
+      idx.ready().catch(() => {}) // figures appear once the first build finishes; the listings never wait for it
+      const s = idx.stats(offer, st, citySlug)
+      const cityName = s?.city ?? citySlug.replace(/-/g, ' ').replace(/\b[a-z]/g, x => x.toUpperCase())
+      const r = await homes.search({...c.req.query(), q: `${cityName}, ${st}`, status: offer}, own)
+      if (!s && !r.count) return notFound(c, `No ${O.noun} in ${cityName}, ${st} right now`, `Nothing is listed in ${cityName} at the moment. Coverage grows area by area.`)
+      const located = r.homes.find(h => h.lat != null && h.lon != null)
+      const [rent, rate] = await Promise.all([offer === 'for-rent' && located ? fairRent(located.lat, located.lon, st).catch(() => null) : null, offer === 'for-sale' ? homes.mortgageRate() : null])
+      const qa = s ? faq(s, {fairRent: rent, mortgage: rate?.rate}) : []
+      const where = `${cityName}, ${st}`, count = s?.count ?? r.count, path = cityPath(offer, st, cityName)
+      const per = offer === 'for-rent' ? '/mo' : ''
+      const facts: [string, string | undefined][] = [
+        [O.label, count.toLocaleString('en-US')], [offer === 'for-rent' ? 'Median rent' : 'Median price', s?.median ? money(s.median) + per : undefined],
+        ['Typical range', s?.low && s?.high ? `${money(s.low)} to ${money(s.high)}${per}` : undefined], ['Median price per sq ft', offer === 'for-sale' && s?.perSqft ? money(s.perSqft) : undefined],
+        ['HUD rent, 2 bd', rent?.rents?.twoBedroom ? money(rent.rents.twoBedroom) + '/mo' : undefined], ['30-year rate', rate ? rate.rate + '%' : undefined],
+        ['Most listings in', s?.zips[0] ? `ZIP ${s.zips[0][0]}` : undefined]]
+      const intro = `<section class="market" aria-label="Market figures"><p class="muted small">${esc(where)} market, from ${count.toLocaleString('en-US')} current listings. Updated ${new Date(idx.builtAt || Date.now()).toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'})}.</p><dl>${facts.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v!)}</dd></div>`).join('')}</dl></section>`
+      const nearby = idx.cities(offer, st).filter(x => slug(x.city) !== citySlug).slice(0, 18)
+      const otherStats = idx.stats(other, st, citySlug)
+      const after = (qa.length ? `<section class="faq"><h2>${esc(O.label)} in ${esc(where)}: questions and answers</h2>${qa.map(f => `<details open><summary><b>${esc(f.q)}</b></summary><p>${esc(f.a)}</p></details>`).join('')}</section>` : '')
+        + `<section class="related"><h2>More near ${esc(cityName)}</h2><p class="chips">${otherStats ? `<a class="chip" href="${cityPath(other, st, cityName)}">${esc(OFFERS[other].label)} in ${esc(cityName)} (${otherStats.count})</a>` : ''}<a class="chip" href="${statePath(offer, st)}">${esc(O.label)} in ${esc(STATE_NAMES[st])}</a>${nearby.map(x => `<a class="chip" href="${cityPath(offer, st, x.city)}">${esc(x.city)} (${x.count})</a>`).join('')}</p></section>`
+      const crumbs: [string, string][] = [['Property Manager', '/listings'], [O.label, '/' + O.path], [STATE_NAMES[st], statePath(offer, st)], [cityName, path]]
+      c.header('Cache-Control', 'public, max-age=300')
+      return c.html(searchPage(r, await footer(), o.origin, {
+        title: `${O.label} in ${where}: ${count.toLocaleString('en-US')} listings${s?.median ? `, median ${money(s.median)}${per}` : ''}`,
+        h1: `${O.label} in ${where}`, description: (qa.slice(0, 2).map(f => f.a).join(' ') || `${count} ${O.noun} in ${where} with photos, prices and a map.`).slice(0, 300),
+        canonical: o.origin + path, base: path, intro, after, noindex: !r.homes.length,
+        ld: [breadcrumbs(o.origin, crumbs), ...(qa.length ? [faqLd(qa)] : [])]}))
+    })
   }
   app.get('/listings', searchHomes)
   app.get('/homes', searchHomes)
@@ -110,8 +171,11 @@ export function build(db: Db, o: Options) {
     c.header('Cache-Control', 'public, max-age=120')
     return c.html(searchPage(r, await footer(), o.origin))
   })
-  app.get('/homes/:id', async c => {
+  app.get('/homes/:id/:slug?', async c => {
     const h = await homes.get(c.req.param('id'), ownOne)
+    // One address per home: the id plus a readable slug. Any other spelling redirects there.
+    const canonical = homePath(h)
+    if (new URL(c.req.url).pathname !== canonical) return c.redirect(canonical + (new URL(c.req.url).search), 301)
     c.header('Cache-Control', 'public, max-age=300')
     return c.html(homePage(h, await homes.extras(h), await footer(), o.origin))
   })
@@ -121,7 +185,7 @@ export function build(db: Db, o: Options) {
   app.get('/listings/:id', async c => {
     const raw = c.req.param('id'), json = raw.endsWith('.json') || !(c.req.header('accept') ?? '').includes('text/html')
     const id = raw.replace(/\.json$/, '')
-    if (!json) { uuid(id); return c.redirect('/homes/p' + id.toLowerCase(), 301) }
+    if (!json) { uuid(id); return c.redirect(homePath(homes.fromOwn(await db.listing(id.toLowerCase()))), 301) }
     let row; try { row = await db.listing(uuid(id)) } catch (e) { if (e instanceof Fault && e.status < 500) { e.status = 404; e.message = 'No such listing.' } throw e }
     c.header('Access-Control-Allow-Origin', '*'); c.header('Cache-Control', 'public, max-age=300')
     return c.json(openListing(o.origin, row))
@@ -174,13 +238,25 @@ export function build(db: Db, o: Options) {
     return c.body(png as any)
   })
   app.get('/favicon.ico', c => c.redirect('/icon.svg', 301))
-  app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nSitemap: ${o.origin}/sitemap.xml\n`))
-  app.get('/sitemap.xml', async c => {
-    const forSale = await homes.search({status: 'for-sale', limit: 200}, own).catch(() => ({homes: []}))
-    const urls = ['/', '/listings', '/listings?status=for-rent', '/listings?status=sold', '/help.html', '/metros', ...METROS.flatMap(m => [`/metros/${m.slug}`, `/metros/${m.slug}/rent`, `/metros/${m.slug}/sold`]), ...forSale.homes.map((h: any) => '/homes/' + h.id)]
-    c.header('Content-Type', 'application/xml')
-    return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(u => `<url><loc>${o.origin}${u}</loc></url>`).join('')}</urlset>`)
+  app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /mcp\nDisallow: /tiles/\nDisallow: /*?*min=\nDisallow: /*?*max=\nDisallow: /*?*sort=\n\nSitemap: ${o.origin}/sitemap.xml\n`))
+  const xml = (c: any, body: string) => { c.header('Content-Type', 'application/xml'); c.header('Cache-Control', 'public, max-age=3600'); return c.body(body) }
+  app.get('/sitemap.xml', async c => { await soon(); return xml(c, sitemapIndex(o.origin, idx)) })
+  app.get('/sitemaps/pages.xml', async c => {
+    await soon()
+    const pages = ['/listings', '/rentals', '/homes-for-sale', '/listings?status=sold', '/metros', '/help.html', '/',
+      ...METROS.flatMap(m => [`/metros/${m.slug}`, `/metros/${m.slug}/rent`, `/metros/${m.slug}/sold`]),
+      ...(Object.keys(OFFERS) as Offer[]).flatMap(of => [...idx.states(of).map(([s]) => statePath(of, s)), ...idx.cities(of).map(x => cityPath(of, x.state, x.city))])]
+    return xml(c, urlset(o.origin, pages.map(path => ({path, lastmod: new Date(idx.builtAt || Date.now()).toISOString()}))))
   })
+  app.get('/sitemaps/:file', async c => {
+    const n = Number(c.req.param('file').match(/^homes-(\d+)\.xml$/)?.[1])
+    if (!n) return c.json({error: 'Not found.'}, 404)
+    await soon()
+    const part = idx.entries.slice((n - 1) * SITEMAP_HOMES, n * SITEMAP_HOMES)
+    if (!part.length) return c.json({error: 'Not found.'}, 404)
+    return xml(c, urlset(o.origin, part.map(e => ({path: e.path, lastmod: e.updated}))))
+  })
+  app.get('/:key{[0-9a-f]{32}\\.txt}', c => c.req.param('key') === indexNowKey(o.origin) + '.txt' ? c.text(indexNowKey(o.origin)) : c.json({error: 'Not found.'}, 404))
   app.notFound(c => c.json({error: 'Not found.'}, 404))
   return app
 }
