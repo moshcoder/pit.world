@@ -1,6 +1,7 @@
 import {esc} from './core.ts'
 import {payment, type Home, type Query} from './homes.ts'
 import {METROS, type Metro} from './metros.ts'
+import {homePath, cityPath, statePath, OFFERS, STATE_NAMES, ld, breadcrumbs, type Offer} from './seo.ts'
 
 const usd = (v?: number) => v == null ? '' : '$' + Math.round(v).toLocaleString('en-US')
 const short = (v?: number) => v == null ? '—' : v >= 1e6 ? '$' + (v / 1e6).toFixed(v >= 1e7 ? 1 : 2).replace(/\.?0+$/, '') + 'M' : v >= 1e3 ? '$' + Math.round(v / 1e3) + 'K' : '$' + v
@@ -30,16 +31,16 @@ function tile(lat: number, lon: number, z = 17) {
 const ICON = `<svg viewBox="0 0 64 48" aria-hidden="true"><path d="M32 8 10 25v17h15V31h14v11h15V25z" fill="currentColor" opacity=".35"/></svg>`
 function card(h: Home) {
   const sub = h.status === 'sold' ? `Sold ${day(h.soldOn)}` : h.openHouses[0] ? `Open ${when(h.openHouses[0])}` : h.daysOnMarket != null ? `${h.daysOnMarket} day${h.daysOnMarket === 1 ? '' : 's'} on market` : h.precise ? '' : 'Listed by the landlord'
-  return `<a class="hc" href="/homes/${h.id}" data-id="${h.id}">
+  return `<a class="hc" href="${homePath(h)}" data-id="${h.id}">
 <span class="hc-img">${h.precise && h.lat != null && h.lon != null ? `<span class="tile" style="${tile(h.lat, h.lon)}"></span><i class="pt"></i>` : ICON}${h.photos[0] ? `<img src="${esc(h.photos[0])}" data-next="${esc(h.photos.slice(1, 3).join(' '))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<span class="badge ${h.status}">${STATUS[h.status]}</span>${h.photos.length > 1 ? `<span class="count">${h.photos.length} photos</span>` : ''}</span>
 <span class="hc-body"><span class="hc-price">${esc(priceText(h))}</span><span class="hc-facts">${facts(h) || (h.yearBuilt ? `Built <b>${h.yearBuilt}</b>` : h.status === 'sold' ? 'Public sale record' : '')}</span>
 <span class="hc-addr">${esc(line1(h))}</span><span class="hc-city">${esc(line2(h))}${h.type ? ' · ' + esc(h.type) : ''}</span>${sub ? `<span class="hc-sub">${esc(sub)}</span>` : ''}</span></a>`
 }
 
-function shell(o: {title: string; description: string; body: string; footer: string; head?: string; scripts?: string[]; active?: string; canonical?: string}) {
-  const nav = [['for-sale', '/listings', 'Buy'], ['for-rent', '/listings?status=for-rent', 'Rent'], ['sold', '/listings?status=sold', 'Sold']]
+export function shell(o: {title: string; description: string; body: string; footer: string; head?: string; scripts?: string[]; active?: string; canonical?: string; image?: string; noindex?: boolean}) {
+  const nav = [['for-sale', '/homes-for-sale', 'Buy'], ['for-rent', '/rentals', 'Rent'], ['sold', '/listings?status=sold', 'Sold']]
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}"><meta property="og:site_name" content="Property Manager">
+<title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}"><meta property="og:site_name" content="Property Manager"><meta property="og:type" content="website">${o.canonical ? `<meta property="og:url" content="${esc(o.canonical)}">` : ''}${o.image ? `<meta property="og:image" content="${esc(o.image)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(o.image)}">` : '<meta name="twitter:card" content="summary">'}${o.noindex ? '<meta name="robots" content="noindex, follow">' : '<meta name="robots" content="index, follow, max-image-preview:large">'}
 ${o.canonical ? `<link rel="canonical" href="${esc(o.canonical)}">` : ''}<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vendor/leaflet.css"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#16302b">${o.head ?? ''}</head>
 <body class="public homes"><header class="bar"><a class="brand" href="/listings"><img src="/icon.svg" alt="" width="28" height="28">Property Manager</a>
 <nav>${nav.map(([k, href, label]) => `<a href="${href}"${o.active === k ? ' aria-current="page"' : ''}>${label}</a>`).join('')}<a href="/metros"${o.active === 'metros' ? ' aria-current="page"' : ''}>Metros</a><a href="/">Manage rentals</a><a href="/help.html">Help</a></nav></header>
@@ -68,7 +69,10 @@ ${m ? `<input type="hidden" name="metro" value="${m.slug}"><a class="chip on" hr
 const metroPath = (m: Metro, status: string) => `/metros/${m.slug}${status === 'for-rent' ? '/rent' : status === 'sold' ? '/sold' : ''}`
 const metroStrip = (status: string, current?: string) => `<nav class="metros-strip" aria-label="Largest metro areas">${METROS.map(m => `<a class="chip${m.slug === current ? ' on' : ''}" href="${metroPath(m, status)}">${esc(m.short)}</a>`).join('')}</nav>`
 
-export function searchPage(r: {query: any; metro?: Metro; where: any; count: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string) {
+export type Seo = {title?: string; h1?: string; description?: string; canonical?: string; intro?: string; after?: string; ld?: object[]; noindex?: boolean; base?: string}
+const pager = (base: string, page: number, pages: number) => pages < 2 ? '' : `<nav class="pager" aria-label="Pages">${page > 1 ? `<a rel="prev" href="${base}${page > 2 ? (base.includes('?') ? '&' : '?') + 'page=' + (page - 1) : ''}">← Previous</a>` : ''}${Array.from({length: pages}, (_, i) => i + 1).map(n => n === page ? `<span aria-current="page">${n}</span>` : `<a href="${base}${n > 1 ? (base.includes('?') ? '&' : '?') + 'page=' + n : ''}">${n}</a>`).join('')}${page < pages ? `<a rel="next" href="${base}${base.includes('?') ? '&' : '?'}page=${page + 1}">Next →</a>` : ''}</nav>`
+
+export function searchPage(r: {query: any; metro?: Metro; where: any; count: number; page?: number; pages?: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string, seo: Seo = {}) {
   const q = r.query, place = r.metro ? ` in the ${r.metro.short} metro` : q.q ? ` in ${q.q}` : ''
   const label = q.status === 'sold' ? 'Recently sold' : q.status === 'for-rent' ? 'Rentals' : 'Homes for sale'
   const pins = r.homes.filter(h => h.precise && h.lat != null && h.lon != null).map(h => ({id: h.id, lat: h.lat, lon: h.lon, label: h.per ? short(h.price) + '/mo' : short(h.price), title: homeTitle(h), status: h.status}))
@@ -80,13 +84,17 @@ export function searchPage(r: {query: any; metro?: Metro; where: any; count: num
 <p>Try ${tries.map(([where, st]) => `<a href="/listings?q=${encodeURIComponent(where)}&status=${st}">${esc(where)} (${STATUS[st].toLowerCase()})</a>`).join(' · ')}</p>
 ${q.status === 'for-rent' ? '<p><a class="button" href="/">List your rental free</a></p>' : ''}</div>`
   const body = `<main class="search-main">${filters(q)}
-<div class="split"><section class="results" aria-label="Results">${metroStrip(q.status, r.metro?.slug)}<h1>${esc(label)}${esc(place)}</h1>
+<div class="split"><section class="results" aria-label="Results">${seo.intro ? '' : metroStrip(q.status, r.metro?.slug)}<h1>${esc(seo.h1 ?? label + place)}</h1>${seo.intro ?? ''}
 <p class="muted count">${r.more ? `The ${r.homes.length} most recent of ${r.count.toLocaleString('en-US')}+ ${q.status === 'sold' ? 'sales' : 'homes'}; narrow the search to see the rest` : `${r.count.toLocaleString('en-US')} ${r.count === 1 ? 'result' : 'results'}${r.count > r.homes.length ? `, showing ${r.homes.length}` : ''}`}${q.status === 'sold' ? ' · from public sale records' : ''}</p>
-${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>` : empty}</section>
+${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>${pager(seo.base ?? '/listings?' + new URLSearchParams(Object.entries({status: q.status, q: q.q, metro: q.metro}).filter(([, v]) => v) as [string, string][]), r.page ?? 1, r.pages ?? 1)}` : empty}${seo.after ?? ''}</section>
 <aside class="mapcol" aria-label="Map">${pins.length ? `<div id="map" class="map" data-center="${r.center ? `${r.center.lat},${r.center.lon}` : ''}"></div>` : `<div class="map nomap"><p class="muted">Homes with a known location show on the map.</p></div>`}</aside></div>
 <script type="application/json" id="pins">${JSON.stringify(pins).replace(/</g, '\\u003c')}</script></main>`
-  return shell({title: `${label}${place} · Property Manager`, description: `${r.count} ${label.toLowerCase()}${place}: photos, prices, beds, baths and square feet, on a map. Recently sold prices from public records.`,
-    body, footer, active: q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], canonical: r.metro ? origin + metroPath(r.metro, q.status) : `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`})
+  const items = {'@context': 'https://schema.org', '@type': 'ItemList', name: seo.h1 ?? label + place, numberOfItems: r.count, itemListElement: r.homes.slice(0, 30).map((h, i) => ({'@type': 'ListItem', position: i + 1, url: origin + homePath(h), name: homeTitle(h)}))}
+  const page = (r.page ?? 1) > 1 ? ` · page ${r.page}` : ''
+  return shell({title: (seo.title ?? `${label}${place} · Property Manager`) + page, description: seo.description ?? `${r.count} ${label.toLowerCase()}${place}: photos, prices, beds, baths and square feet, on a map. Recently sold prices from public records.`,
+    body, footer, active: q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], noindex: seo.noindex ?? !r.homes.length, image: r.homes.find(h => h.photos[0])?.photos[0],
+    head: [items, ...(seo.ld ?? [])].map(ld).join(''),
+    canonical: (seo.canonical ?? (r.metro ? origin + metroPath(r.metro, q.status) : `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`)) + ((r.page ?? 1) > 1 ? ((seo.canonical ?? '').includes('?') ? '&' : '?') + 'page=' + r.page : '')})
 }
 
 export function homePage(h: Home, x: {rate: any; rent: any; sold: Home[]; similar: Home[]}, footer: string, origin: string) {
@@ -118,7 +126,10 @@ export function homePage(h: Home, x: {rate: any; rent: any; sold: Home[]; simila
     address: {'@type': 'PostalAddress', streetAddress: h.precise ? h.address : undefined, addressLocality: h.city, addressRegion: h.region, postalCode: h.zip, addressCountry: 'US'},
     geo: h.precise && h.lat != null ? {'@type': 'GeoCoordinates', latitude: h.lat, longitude: h.lon} : undefined,
     offers: h.status !== 'sold' && h.price ? {'@type': 'Offer', price: h.price, priceCurrency: h.currency, availability: 'https://schema.org/InStock'} : undefined}
-  const body = `<main class="home-main"><p class="crumbs"><a href="/listings?${new URLSearchParams({...(h.city && h.region ? {q: `${h.city}, ${h.region}`} : {}), ...(h.status === 'sold' ? {status: 'sold'} : h.status === 'for-rent' ? {status: 'for-rent'} : {})})}">← ${esc(h.city ? `${STATUS[h.status === 'pending' ? 'for-sale' : h.status]} in ${h.city}` : 'Back to search')}</a></p>
+  const offer: Offer | undefined = h.status === 'for-rent' ? 'for-rent' : h.status === 'for-sale' || h.status === 'pending' ? 'for-sale' : undefined
+  const st = h.region?.toUpperCase()
+  const crumbs: [string, string][] = offer && st && h.city ? [['Property Manager', '/listings'], [OFFERS[offer].label, '/' + OFFERS[offer].path], [STATE_NAMES[st] ?? st, statePath(offer, st)], [h.city, cityPath(offer, st, h.city)], [line1(h) || title, homePath(h)]] : [['Property Manager', '/listings'], [title, homePath(h)]]
+  const body = `<main class="home-main"><nav class="crumbs" aria-label="Breadcrumb">${crumbs.slice(0, -1).map(([n, p]) => `<a href="${p}">${esc(n)}</a>`).join(' › ')}</nav>
 ${gallery}
 <div class="home-grid"><div class="home-info">
 <header class="home-head"><span class="badge ${h.status}">${STATUS[h.status]}</span><p class="home-price">${esc(priceText(h))}</p><p class="home-facts">${facts(h)}</p><h1>${esc(line1(h) || title)}</h1><p class="muted">${esc(line2(h))}</p>
@@ -133,8 +144,12 @@ ${nearSold}${similar}
 </div><aside class="home-side"><div class="card sticky"><p class="home-price">${esc(priceText(h))}</p><p class="muted small">${esc(h.attribution ?? '')}</p>${ask}
 ${h.status !== 'sold' ? `<p class="muted small">Own a rental? <a href="/">List it free</a> and manage tenants, rent and repairs.</p>` : ''}</div></aside></div>
 <script type="application/json" id="pins">${JSON.stringify(h.precise && h.lat != null ? [{id: h.id, lat: h.lat, lon: h.lon, label: h.per ? short(h.price) + '/mo' : short(h.price), title, status: h.status}] : []).replace(/</g, '\\u003c')}</script></main>`
-  return shell({title: `${title} · ${priceText(h)} · ${STATUS[h.status]}`, description: `${STATUS[h.status]}: ${title}. ${facts(h).replace(/<[^>]+>/g, '')}. ${priceText(h)}.`, body, footer, active: h.status === 'pending' ? 'for-sale' : h.status,
-    scripts: ['/vendor/leaflet.js', '/homes.js'], canonical: `${origin}/homes/${h.id}`, head: `<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`})
+  const plain = facts(h).replace(/<[^>]+>/g, '').replace(/·/g, ', ')
+  const listing = {'@context': 'https://schema.org', '@type': 'RealEstateListing', name: `${title}`, url: origin + homePath(h), datePosted: h.listedAt, image: h.photos.slice(0, 5), description: h.description?.slice(0, 500),
+    offers: h.price && h.status !== 'sold' ? {'@type': 'Offer', price: h.price, priceCurrency: h.currency, availability: h.status === 'off-market' ? 'https://schema.org/Discontinued' : 'https://schema.org/InStock', businessFunction: h.per ? 'http://purl.org/goodrelations/v1#LeaseOut' : 'http://purl.org/goodrelations/v1#Sell'} : undefined, about: ld}
+  return shell({title: `${title} | ${plain ? plain + ' | ' : ''}${priceText(h)}${h.status === 'sold' ? ' sold' : h.per ? '' : ''} · ${STATUS[h.status]}`, description: `${STATUS[h.status]}: ${title}. ${plain}. ${priceText(h)}.${h.description ? ' ' + h.description.slice(0, 140) : ''}`.slice(0, 300), body, footer, active: h.status === 'pending' ? 'for-sale' : h.status,
+    scripts: ['/vendor/leaflet.js', '/homes.js'], canonical: origin + homePath(h), image: h.photos[0], noindex: h.status === 'off-market',
+    head: [listing, breadcrumbs(origin, crumbs)].map(x => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, '\\u003c')}</script>`).join('')})
 }
 
 /** The metro index: the 20 largest US metro areas, each with buy, rent and sold. */
@@ -145,4 +160,18 @@ export function metrosPage(footer: string, origin: string) {
 <p class="row"><a class="button small" href="/metros/${m.slug}">Buy</a><a class="button small quiet" href="/metros/${m.slug}/rent">Rent</a><a class="button small quiet" href="/metros/${m.slug}/sold">Sold</a></p></div></li>`).join('')}</ol>
 <p class="muted small">Outside the US there is no open listing data yet; public sale prices exist for England and Wales and will join when they carry locations.</p></main>`
   return shell({title: 'Homes for sale and rent in the 20 largest US metro areas · Property Manager', description: 'Homes for sale, rentals and recent sale prices in New York, Los Angeles, Chicago, Dallas-Fort Worth, Houston and the rest of the 20 largest US metro areas.', body, footer, active: 'metros', canonical: origin + '/metros'})
+}
+
+/** The index of a whole offer (all states) or one state: links to every city with listings. */
+export function hubPage(o: {offer: Offer; state?: string; states: [string, number][]; cities: {city: string; state: string; count: number}[]; total: number}, footer: string, origin: string) {
+  const O = OFFERS[o.offer], other: Offer = o.offer === 'for-rent' ? 'for-sale' : 'for-rent', where = o.state ? STATE_NAMES[o.state] ?? o.state : 'the US'
+  const crumbs: [string, string][] = [['Property Manager', '/listings'], [O.label, '/' + O.path], ...(o.state ? [[where, statePath(o.offer, o.state)] as [string, string]] : [])]
+  const body = `<main class="home-main"><nav class="crumbs" aria-label="Breadcrumb">${crumbs.slice(0, -1).map(([n, p]) => `<a href="${p}">${esc(n)}</a>`).join(' › ')}</nav>
+<h1>${esc(O.label)} in ${esc(where)}</h1>
+<p class="lede">${o.total.toLocaleString('en-US')} ${O.noun} listed now${o.state ? '' : ` across ${o.states.length} states`}, from brokers, property managers and landlords. Every listing links to its source. Updated every few hours.</p>
+${o.state ? '' : `<h2>By state</h2><p class="chips">${o.states.map(([s, n]) => `<a class="chip" href="${statePath(o.offer, s)}">${esc(STATE_NAMES[s] ?? s)} <span class="muted">${n.toLocaleString('en-US')}</span></a>`).join(' ')}</p>`}
+<h2>${o.state ? 'Cities' : 'Top cities'}</h2><ul class="city-list">${o.cities.map(c => `<li><a href="${cityPath(o.offer, c.state, c.city)}">${esc(O.label)} in ${esc(c.city)}, ${c.state}</a> <span class="muted">${c.count.toLocaleString('en-US')}</span></li>`).join('')}</ul>
+<p><a href="${o.state ? statePath(other, o.state) : '/' + OFFERS[other].path}">${esc(OFFERS[other].label)} in ${esc(where)} →</a> · <a href="/metros">The 20 largest metro areas →</a></p></main>`
+  return shell({title: `${O.label} in ${where} · ${o.total.toLocaleString('en-US')} listings · Property Manager`, description: `${o.total.toLocaleString('en-US')} ${O.noun} in ${where} by city, with photos, prices, maps and market figures. Listings from brokers, property managers and landlords, updated every few hours.`,
+    body, footer, active: o.offer, canonical: origin + (o.state ? statePath(o.offer, o.state) : '/' + O.path), noindex: !o.total, head: ld(breadcrumbs(origin, crumbs))})
 }

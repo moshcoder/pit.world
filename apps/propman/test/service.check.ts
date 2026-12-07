@@ -117,14 +117,17 @@ test('publishing a unit serves an OpenListing document without the street addres
   assert.equal(doc.subject.property.bedrooms, 1); assert.equal(doc.seller.name, 'Felton Rentals')
   assert.ok(!JSON.stringify(doc).includes('Secret Lane'))
   const moved = await req('/listings/' + u.id, {key: null, accept: 'text/html'})
-  assert.equal(moved.status, 301); assert.equal(moved.headers.get('location'), '/homes/p' + u.id)
-  const html = await (await req('/homes/p' + u.id, {key: null, accept: 'text/html'})).text()
+  assert.equal(moved.status, 301); assert.equal(moved.headers.get('location'), `/homes/p${u.id}/house-felton-ca-95018`, 'one hop to the address URL, never the street')
+  const bare = await req('/homes/p' + u.id, {key: null, accept: 'text/html'})
+  assert.equal(bare.status, 301); assert.equal(bare.headers.get('location'), `/homes/p${u.id}/house-felton-ca-95018`)
+  const html = await (await req(`/homes/p${u.id}/house-felton-ca-95018`, {key: null, accept: 'text/html'})).text()
+  assert.ok(html.includes(`<link rel="canonical" href="${origin}/homes/p${u.id}/house-felton-ca-95018">`) && html.includes('"@type":"RealEstateListing"') && html.includes('"@type":"BreadcrumbList"'))
   assert.ok(html.includes('Quiet &lt;b&gt;cottage&lt;/b&gt;') && !html.includes('<b>cottage') && !html.includes('Secret Lane') && html.includes('<footer>ring</footer>'))
   const index = await (await req('/.well-known/openlisting.json', {key: null})).json() as any
   assert.equal(index.type, 'logicsrc.openlisting.index')
   assert.deepEqual(index.listings.map((l: any) => [l.id, l.offer, l.status]), [[pub.url, 'rent', 'available']])
   const search = await (await req('/listings?status=for-rent&q=Felton%2C%20CA', {key: null})).text()
-  assert.ok(search.includes('$2,450/mo') && search.includes(`/homes/p${u.id}`) && !search.includes('Secret Lane'), 'own rental is in the rent search')
+  assert.ok(search.includes('$2,450/mo') && search.includes(`/homes/p${u.id}/house-felton-ca-95018`) && !search.includes('Secret Lane'), 'own rental is in the rent search')
   const api = await (await req('/api/v1/homes?status=for-rent&q=95018', {key: null})).json() as any
   assert.deepEqual(api.homes.map((h: any) => [h.id, h.price, h.zip, h.address]), [['p' + u.id, 2450, '95018', undefined]])
   assert.equal((await req('/listings?status=nope', {key: null})).status, 400)
@@ -186,6 +189,21 @@ test('metro pages: index of 20, buy/rent/sold pages, unknown metro 404', async (
   assert.equal((await req('/metros/atlantis', {key: null})).status, 404)
   const api = await (await req('/api/v1/homes?metro=chicago&status=for-rent', {key: null})).json() as any
   assert.equal(api.query.metro, 'chicago')
+})
+
+test('SEO surface: robots, sitemaps, IndexNow key, hubs and city 404s', async () => {
+  const robots = await (await req('/robots.txt', {key: null})).text()
+  assert.ok(robots.includes('Sitemap: https://property.test/sitemap.xml') && robots.includes('Disallow: /api/'))
+  assert.match(await (await req('/sitemap.xml', {key: null})).text(), /<sitemapindex/)
+  const pages = await (await req('/sitemaps/pages.xml', {key: null})).text()
+  assert.ok(pages.includes('/rentals</loc>') && pages.includes('/metros/new-york/rent</loc>'))
+  const {indexNowKey} = await import('../src/seo.ts')
+  const k = indexNowKey(origin)
+  assert.equal(await (await req(`/${k}.txt`, {key: null})).text(), k)
+  assert.equal((await req('/0123456789abcdef0123456789abcdef.txt', {key: null})).status, 404)
+  assert.equal((await req('/rentals', {key: null})).status, 200)
+  assert.equal((await req('/rentals/zz', {key: null})).status, 404)
+  assert.equal((await req('/rentals/ca/nowhere-at-all', {key: null})).status, 404)
 })
 
 test('price statistics never mix currencies', () => {

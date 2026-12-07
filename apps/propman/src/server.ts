@@ -38,7 +38,7 @@ async function footer() {
   return html || foot.html
 }
 
-const app = build(db, {origin, ai, footer})
+const app = build(db, {origin, ai, footer, warm: true})
 createServer(async (req, res) => {
   try {
     let n = 0; const chunks: Buffer[] = []
