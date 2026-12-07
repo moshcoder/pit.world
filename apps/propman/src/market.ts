@@ -13,7 +13,8 @@ export const MARKET_USES = ['residential', 'commercial', 'industrial', 'land', '
 const cache = new Map<string, {at: number; value: any}>()
 // nichedb allows an anonymous caller 600 requests an hour. Page views spend at most this many, so a crawler
 // walking every home page cannot use up the allowance the listing index needs; past it, cached copies or nothing.
-const BUDGET = Number(process.env.NICHEDB_BUDGET_PER_HOUR ?? 380)
+// With a key (data plan: 120,000 an hour) the budget is far higher; anonymous it stays under the 600 limit.
+const BUDGET = Number(process.env.NICHEDB_BUDGET_PER_HOUR ?? (process.env.NICHEDB_API_KEY ? 20000 : 380))
 const spent = {hour: -1, n: 0}
 export function spend(url: string) {
   if (!url.startsWith('https://nichedb.dev/')) return true
