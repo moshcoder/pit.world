@@ -1,6 +1,6 @@
 # CoursePack
 
-Create an indexed offline ZIP from an edX learner course or a supported video URL. The CLI works on its own. The PWA, versioned API and MCP server queue the same work for a personal worker. Target hostname is `coursepack.pit.world`.
+Create an indexed offline ZIP from an edX, Coursera or Udemy course you are enrolled in, or a supported video URL. The CLI works on its own. The PWA, versioned API and MCP server queue the same work for a personal worker. Target hostname is `coursepack.pit.world`.
 
 ## Run the DelftX download on Ubuntu
 
@@ -16,11 +16,24 @@ Use Node 24, Python 3.10 or newer with venv, and FFmpeg. If Ubuntu is missing th
 
 For Firefox, use `--browser firefox`. Use `--username YOUR_EDX_USERNAME` if edX cannot identify the signed-in user automatically. A local Netscape-format edX cookie file is an alternative (`--cookies "$HOME/edx-cookies.txt"`). Protect it with mode 0600 and remove it when you are done. Never send cookies or your browser profile to the service. The installer installs current yt-dlp into its own virtual environment. Re-run it to pick up extractor fixes.
 
-The edX adapter encodes the full course key, requests the learner-specific blocks tree, walks the units in course order, and reads their student-view download anchors and course-outline handouts. It fetches those resources directly over HTTPS. Generic video URLs go to yt-dlp, which can use FFmpeg for supported media. EdX browser cookies are scoped to edX hosts. They are never passed to the generic video extractor. Do not prefix URL values with a shell prompt or another command.
+The edX adapter encodes the full course key, requests the learner-specific blocks tree, walks the units in course order, and reads their student-view download anchors and course-outline handouts. It fetches those resources directly over HTTPS. Generic video URLs go to yt-dlp, which can use FFmpeg for supported media. EdX browser cookies are scoped to edX hosts. They are never passed to the generic video extractor. Coursera and Udemy are covered in their own section below. Do not prefix URL values with a shell prompt or another command.
 
 Extract the ZIP and open `index.html`. The archive includes the files and a `manifest.json` with unit names, sizes and skipped reasons. Partial success produces a ZIP. Zero successful files or expired access with no downloads produces an error. Existing ZIPs are preserved. The default input budget is 12 GiB per archive, configurable with `--max-gib N`. Reserve disk space for the in-progress ZIP and its largest resource. Archives and browser downloads can also be limited by available RAM and c0mpute storage quotas.
 
 If your particular course renders its download controls only after JavaScript runs, copy the actual download links from that learner view to a private three-column TSV, with literal tabs between kind, title and URL. Kinds are `video`, `transcript` and `handout`. Add `--links-file "$HOME/course-links.tsv"` to use that list. The URL argument still identifies the course. The tool does not try to reconstruct stream-only, DRM, graded, locked, interactive or unavailable content. Handouts must be linked in a supported format. Use material you have permission to download and keep. [edX offline guidance](https://support.edx.org/hc/en-us/articles/206503508-Can-I-download-my-course-or-textbook).
+
+## Coursera and Udemy
+
+Sign in to the site in the browser profile you select, then pass the course URL. Any page inside the course works: it is reduced to `https://www.coursera.org/learn/COURSE` or `https://www.udemy.com/course/COURSE/`.
+
+```sh
+./coursepack fetch 'https://www.coursera.org/learn/COURSE' --browser firefox -o "$HOME/Downloads/course.zip"
+./coursepack fetch 'https://www.udemy.com/course/COURSE/' --cookies "$HOME/udemy-cookies.txt" -o "$HOME/Downloads/course.zip"
+```
+
+These two sites go through yt-dlp's own Coursera and Udemy extractors, run inside the engine with a cookie jar that holds only that site's cookies. The jar is written to a private temporary directory and removed with it. Lectures are saved in course order with English subtitles where the site offers them. The archive holds lecture video and subtitles only: readings, quizzes, PDFs and other attachments are not collected for these sites.
+
+DRM-protected lectures are not downloaded and no attempt is made to decrypt them. Most paid Udemy courses are DRM-protected, so expect those lectures in the loss report as `DRM-protected lecture, not downloaded`. Lectures the account cannot open are listed as `Not available to this account`. Udemy sits behind browser checks: the installer adds yt-dlp's `curl-cffi` extra for that, and a run can still be refused. Both sites change often, so re-run `./scripts/install-worker.sh` to pick up extractor fixes. Use these with courses you are enrolled in and may keep a personal copy of under the site's terms.
 
 ## Where the parts run
 
@@ -62,7 +75,7 @@ The PWA and browser decryption require HTTPS or localhost. The CLI can target an
 
 ## API and MCP
 
-All API calls and remote MCP requests need `Authorization: Bearer <COURSEPACK_KEY>`. Only static assets and `GET /healthz` are public. Do not put keys in query strings. Jobs accept edX course homes, individual YouTube videos, and Vimeo videos. For another trusted yt-dlp-supported site use `./coursepack fetch 'https://…' -o video.zip` locally.
+All API calls and remote MCP requests need `Authorization: Bearer <COURSEPACK_KEY>`. Only static assets and `GET /healthz` are public. Do not put keys in query strings. Jobs accept edX course homes, Coursera and Udemy course URLs, individual YouTube videos, and Vimeo videos. For another trusted yt-dlp-supported site use `./coursepack fetch 'https://…' -o video.zip` locally.
 
 | Method | Path | Result |
 | --- | --- | --- |

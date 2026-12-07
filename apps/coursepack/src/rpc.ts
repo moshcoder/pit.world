@@ -1,7 +1,7 @@
 import {Fault,source,uuid} from './core.ts'
 const schema=(properties={},required:string[]=[])=>({type:'object',properties,required,additionalProperties:false})
 const tools=[
-  {name:'inspect_source',description:'Check a URL and identify the archive method.',inputSchema:schema({url:{type:'string'}},['url'])},
+  {name:'inspect_source',description:'Check a URL and identify the archive method: an edX, Coursera or Udemy course, or a YouTube or Vimeo video.',inputSchema:schema({url:{type:'string'}},['url'])},
   {name:'create_archive',description:'Queue a private ZIP on your paired worker. Finished ZIPs go into the worker owner’s encrypted c0mpute storage.',inputSchema:schema({url:{type:'string'}},['url'])},
   {name:'archive_status',description:'Get job status, file counts and private storage reference.',inputSchema:schema({id:{type:'string'}},['id'])},
   {name:'list_archives',description:'List the latest jobs in this personal workspace.',inputSchema:schema()}
@@ -11,7 +11,7 @@ export async function rpc(m:any,api:any){
   if(!m||m.jsonrpc!=='2.0'||typeof m.method!=='string'||Array.isArray(m)||(m.id!==undefined&&typeof m.id!=='string'&&typeof m.id!=='number'))return err(-32600,'Invalid request')
   if(m.id===undefined)return null
   let result
-  if(m.method==='initialize')result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'coursepack',version:'0.1.0'}}
+  if(m.method==='initialize')result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'coursepack',version:'0.2.0'}}
   else if(m.method==='ping')result={}
   else if(m.method==='tools/list')result={tools}
   else if(m.method==='tools/call'){

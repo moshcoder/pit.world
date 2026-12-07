@@ -35,13 +35,13 @@ function client(){
   return {req,create:(url:string)=>req('/api/v1/jobs',{url}),get:(key:string)=>req('/api/v1/jobs/'+uuid(key)),list:()=>req('/api/v1/jobs')}
 }
 const auth=(o:any)=>[...(o.maxGib?['--max-gib',o.maxGib]:[]),...(o.linksFile?['--links-file',o.linksFile]:[]),...(o.username?['--username',o.username]:[]),...(o.browser?['--browser',o.browser]:[]),...(o.cookies?['--cookies',o.cookies]:[])]
-const options=(c:Command)=>c.option('--max-gib <n>','Maximum uncompressed source GiB per ZIP (default 12)').option('--browser <browser[:profile]>','Read only edX cookies from a local browser').option('--cookies <file>','Local Netscape edX cookie jar').option('--username <name>','Your edX username (otherwise detected)')
+const options=(c:Command)=>c.option('--max-gib <n>','Maximum uncompressed source GiB per ZIP (default 12)').option('--browser <browser[:profile]>','Read only that course site\'s cookies from a local browser').option('--cookies <file>','Local Netscape cookie jar for that course site').option('--username <name>','Your edX username (otherwise detected)')
 const capture=async(url:string,dest:string,opts:any,signal?:AbortSignal)=>JSON.parse(await run(py,[engine,url,'--output',dest,...auth(opts)],signal))
 const put=async(file:string,signal?:AbortSignal)=>{
   const out=await run('c0mpute',['storage','put',resolve(file)],signal)
   const ref=out.match(/\bc0p1:[a-f0-9]{20}\b/)?.[0];return objectRef(ref)
 }
-const program=new Command().name('coursepack').version('0.1.0').description('Create personal offline archives and manage your c0mpute queue.')
+const program=new Command().name('coursepack').version('0.2.0').description('Create personal offline archives and manage your c0mpute queue.')
 options(program.command('fetch <url>')).option('--links-file <tsv>','Use explicit edX download links from a local file').option('-o, --output <zip>','Destination ZIP','coursepack.zip').option('--store','Also save to c0mpute private storage').action(async(url,o)=>{
   const v=await capture(url,resolve(o.output),o)
   if(o.store){console.error('Saved '+v.archive);v.object_ref=await put(v.archive)}
@@ -78,7 +78,7 @@ options(program.command('worker')).option('--once','Process at most one job').op
     try{
       // Unique per attempt so a recoverable partial failure never overwrites a user's archive.
       const file=join(resolve(o.dir),job.id+'-'+lease+'.zip')
-      const report=await capture(s.url,file,s.kind==='edx'?o:{maxGib:o.maxGib},ctl.signal)
+      const report=await capture(s.url,file,s.kind==='video'?{maxGib:o.maxGib}:s.kind==='edx'?o:{maxGib:o.maxGib,browser:o.browser,cookies:o.cookies},ctl.signal)
       console.error('ZIP saved to '+file)
       result={lease,status:'done',files:report.files,skipped:report.skipped,object_ref:await put(file,ctl.signal)}
       console.error('Stored '+result.object_ref)

@@ -20,7 +20,17 @@ export function source(raw:unknown){
   if(['vimeo.com','www.vimeo.com','player.vimeo.com'].includes(u.hostname)){
     const m=u.pathname.match(/^\/(?:video\/)?(\d+)\/?$/);if(m)return {kind:'video',label:'Vimeo video',url:'https://vimeo.com/'+m[1]}
   }
-  throw new Fault(400,'The shared queue accepts edX course homes, YouTube, and Vimeo videos. Use coursepack fetch locally for other yt-dlp sites.')
+  if(['www.coursera.org','coursera.org'].includes(u.hostname)){
+    const m=u.pathname.match(/^\/learn\/([a-z0-9][a-z0-9-]{0,120})(?:\/.*)?$/)
+    if(!m)throw new Fault(400,'Use the Coursera course URL https://www.coursera.org/learn/COURSE.')
+    return {kind:'coursera',label:'Coursera course '+m[1],url:'https://www.coursera.org/learn/'+m[1]}
+  }
+  if(['www.udemy.com','udemy.com'].includes(u.hostname)){
+    const m=u.pathname.match(/^\/course\/([a-z0-9][a-z0-9_-]{0,160})(?:\/.*)?$/)
+    if(!m)throw new Fault(400,'Use the Udemy course URL https://www.udemy.com/course/COURSE/.')
+    return {kind:'udemy',label:'Udemy course '+m[1],url:'https://www.udemy.com/course/'+m[1]+'/'}
+  }
+  throw new Fault(400,'The shared queue accepts edX, Coursera and Udemy courses, and YouTube and Vimeo videos. Use coursepack fetch locally for other yt-dlp sites.')
 }
 export const id=()=>randomUUID()
 export function objectRef(value:unknown){if(typeof value!=='string'||!/^c0p1:[a-f0-9]{20}$/.test(value))throw new Fault(400,'Invalid c0mpute private storage reference.');return value}

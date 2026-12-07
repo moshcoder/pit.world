@@ -28,6 +28,11 @@ SUBS = {".srt", ".txt", ".vtt"}
 VIDEOS = {".mp4", ".m4v", ".webm", ".mov"}
 SAFE_EXT = DOCS | SUBS | VIDEOS | {".mp3", ".m4a", ".ogg", ".mkv"}
 LIMIT = 12 * 1024**3
+# Course sites handled by yt-dlp's own extractors: name, cookie domain, hosts, course path, canonical URL.
+SITES = {
+    "coursera": ("Coursera", "coursera.org", {"www.coursera.org", "coursera.org"}, r"/learn/([a-z0-9][a-z0-9-]{0,120})(?:/.*)?", "https://www.coursera.org/learn/{}", "https://www.coursera.org/learn/COURSE"),
+    "udemy": ("Udemy", "udemy.com", {"www.udemy.com", "udemy.com"}, r"/course/([a-z0-9][a-z0-9_-]{0,160})(?:/.*)?", "https://www.udemy.com/course/{}/", "https://www.udemy.com/course/COURSE/"),
+}
 
 def url(value):
     if not isinstance(value, str) or not value or any(c.isspace() or ord(c) < 32 for c in value):
@@ -46,6 +51,33 @@ def course_id(value):
     if not m:
         raise ValueError("For edX use the learner course home URL ending in /course/course-v1:ORG+CODE+RUN/home.")
     return m[1]
+
+def provider(value):
+    """(site key, course slug, canonical course URL) for a Coursera or Udemy course, else None."""
+    p = U.urlsplit(url(value))
+    for key, (name, _, hosts, pattern, canonical, example) in SITES.items():
+        if p.hostname in hosts:
+            m = re.fullmatch(pattern, U.unquote(p.path))
+            if not m: raise ValueError(f"For {name} use the course URL {example}.")
+            return key, m[1], canonical.format(m[1])
+    return None
+
+def site_cookies(browser, cookiefile, base):
+    """Cookies for one site only, from a local Netscape jar or a local browser profile."""
+    if cookiefile:
+        source = http.cookiejar.MozillaCookieJar(cookiefile)
+        source.load(ignore_discard=True)
+    else:
+        try:
+            from yt_dlp.cookies import extract_cookies_from_browser
+        except ImportError:
+            raise ValueError("Install yt-dlp into the Python environment used by CoursePack.")
+        name, _, profile = browser.partition(":")
+        source = extract_cookies_from_browser(name, os.path.expanduser(profile) if profile else None)
+    for c in source:
+        d = c.domain.lstrip(".")
+        if d == base or d.endswith("." + base):
+            yield copy.copy(c)
 
 def scope_url(value):
     if U.urlsplit(url(value)).hostname not in HOSTS:
@@ -91,23 +123,12 @@ class Session:
     def __init__(self, browser=None, cookiefile=None):
         jar = http.cookiejar.CookieJar()
         if cookiefile or browser:
-            if cookiefile:
-                source = http.cookiejar.MozillaCookieJar(cookiefile)
-                source.load(ignore_discard=True)
-            else:
-                try:
-                    from yt_dlp.cookies import extract_cookies_from_browser
-                except ImportError:
-                    raise ValueError("Install yt-dlp into the Python environment used by CoursePack.")
-                name, _, profile = browser.partition(":")
-                source = extract_cookies_from_browser(name, os.path.expanduser(profile) if profile else None)
             # Never send the rest of the browser's sessions to any course asset host.
-            for c in source:
-                if c.domain.lstrip(".") == "edx.org" or c.domain.lstrip(".").endswith(".edx.org"):
-                    jar.set_cookie(copy.copy(c))
+            for c in site_cookies(browser, cookiefile, "edx.org"):
+                jar.set_cookie(c)
         self.client = R.build_opener(R.ProxyHandler({}),PublicHandler(),R.HTTPCookieProcessor(jar), Redirect())
     def open(self, value):
-        return self.client.open(R.Request(url(value), headers={"User-Agent":"CoursePack/0.1 (personal offline download)", "Accept-Encoding":"identity"}), timeout=40)
+        return self.client.open(R.Request(url(value), headers={"User-Agent":"CoursePack/0.2 (personal offline download)", "Accept-Encoding":"identity"}), timeout=40)
     def body(self, value, maximum=16*1024**2):
         with self.open(scope_url(value)) as f:
             scope_url(f.geturl())
@@ -265,6 +286,89 @@ def video(value,out,max_bytes=LIMIT):
             finish(z,report)
         return report
 
+BUDGET = "Archive size budget exceeded"
+
+def reason(message):
+    """A fixed, safe reason for a yt-dlp error: never a signed URL, header or cookie path."""
+    m = message.lower()
+    if "drm" in m: return "DRM-protected lecture, not downloaded"
+    if any(w in m for w in ("premium", "purchase", "enroll", "subscri", "locked", "not available", "no video formats", "log in", "login", "sign in", "unauthorized", "forbidden", "403", "401")):
+        return "Not available to this account"
+    if "unsupported" in m or "no video" in m: return "No downloadable video in this item"
+    return "Download failed or access denied"
+
+class Log:
+    def __init__(self): self.skipped = []
+    def note(self, m):
+        # yt-dlp skips a file over --max-filesize without raising an error.
+        if "larger than max-filesize" in m: self.skipped.append({"section": "Course item", "reason": BUDGET})
+    def debug(self, m):
+        self.note(m)
+        if not m.startswith("[debug]"): print(m, file=sys.stderr)
+    def info(self, m): self.note(m); print(m, file=sys.stderr)
+    def warning(self, m): self.note(m); print("WARNING: " + m, file=sys.stderr)
+    def error(self, m):
+        print(m, file=sys.stderr)
+        tag = re.search(r"\[[\w:+-]{1,40}\] ([\w.-]{1,80}):", m)
+        self.skipped.append({"section": "Lecture " + tag[1] if tag else "Course item", "reason": reason(m)})
+
+def course(key, page, out, browser=None, cookiefile=None, max_bytes=LIMIT, label=None):
+    """A signed-in Coursera or Udemy course through yt-dlp: lectures in order, English subtitles, loss report."""
+    name, base = SITES[key][:2]
+    try:
+        import yt_dlp
+    except ImportError:
+        raise ValueError("Install yt-dlp into the Python environment used by CoursePack.")
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        jarfile = Path(tmp)/"cookies.txt"
+        jar = http.cookiejar.MozillaCookieJar(str(jarfile))
+        # Only this site's cookies reach yt-dlp. The jar lives in a private temporary directory.
+        for c in site_cookies(browser, cookiefile, base): jar.set_cookie(c)
+        if not len(jar):
+            raise ValueError(f"No {name} sign-in found. Sign in to {name} in that browser profile, or pass a {name} cookies file.")
+        fd = os.open(jarfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.close(fd)
+        jar.save(ignore_discard=True, ignore_expires=True)
+        media = Path(tmp)/"media"; media.mkdir()
+        log, meta, state = Log(), {}, {"done": 0, "over": False}
+        def hook(d):
+            info = d.get("info_dict") or {}
+            if d.get("status") == "finished":
+                state["done"] += d.get("total_bytes") or d.get("downloaded_bytes") or 0
+            elif d.get("status") == "downloading" and state["done"] + (d.get("downloaded_bytes") or 0) > max_bytes:
+                state["over"] = True
+                raise yt_dlp.utils.DownloadCancelled(BUDGET)
+            if info and "ydl" in state:
+                stem = Path(state["ydl"].prepare_filename(info)).stem
+                part = " / ".join(str(x) for x in (info.get("chapter"), info.get("title")) if x)
+                meta[stem] = part or stem
+        opts = {
+            "cookiefile": str(jarfile), "ignoreerrors": True, "noplaylist": False, "restrictfilenames": True,
+            "outtmpl": str(media/"%(playlist_index|0)04d-%(title).80B-%(id).40B.%(ext)s"),
+            "writesubtitles": True, "subtitleslangs": ["en.*"], "noprogress": True, "logger": log,
+            "progress_hooks": [hook], "max_filesize": max_bytes, "retries": 3, "fragment_retries": 3,
+            "match_filter": yt_dlp.utils.match_filter_func("!is_live"), "sleep_interval_requests": 0.5,
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            state["ydl"] = ydl
+            try: ydl.download([page])
+            except yt_dlp.utils.DownloadCancelled: pass
+            finally: state.pop("ydl", None)
+        files = [f for f in sorted(media.iterdir()) if f.is_file() and f.suffix.lower() not in (".part", ".ytdl", ".temp")]
+        report = {"title": f"{name} course {label or page}", "files": [], "skipped": list(log.skipped)}
+        if state["over"]: report["skipped"].append({"section": "Remaining lectures", "reason": BUDGET})
+        used = 0
+        with zipfile.ZipFile(out, "w", allowZip64=True) as z:
+            for f in files:
+                if f.suffix.lower() not in SAFE_EXT: continue
+                if used + f.stat().st_size > max_bytes:
+                    report["skipped"].append({"section": f.stem, "reason": BUDGET}); continue
+                section = next((v for k, v in meta.items() if f.name.startswith(k + ".")), f.stem)
+                filename = "materials/" + f.name
+                z.write(f, filename); used += f.stat().st_size
+                report["files"].append(dict(section=section, file=filename, kind="transcript" if f.suffix.lower() in SUBS else "video", bytes=f.stat().st_size))
+            finish(z, report)
+        return report
+
 def supplied_links(path):
     items,seen=[],set()
     for i,line in enumerate(Path(path).read_text().splitlines(),1):
@@ -284,7 +388,7 @@ def main():
     p.add_argument("--links-file",help="Use a local TSV of edX download links instead of automatic discovery.")
     p.add_argument("--max-gib",type=int,choices=range(1,1025),metavar="1..1024",default=12)
     auth=p.add_mutually_exclusive_group(); auth.add_argument("--browser"); auth.add_argument("--cookies")
-    a=p.parse_args(); cid=course_id(a.url); dest=a.output.expanduser().resolve()
+    a=p.parse_args(); cid=course_id(a.url); site=None if cid else provider(a.url); dest=a.output.expanduser().resolve()
     if dest.exists(): raise ValueError("Output already exists. Choose another ZIP name.")
     dest.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -293,12 +397,16 @@ def main():
             session=Session(a.browser,a.cookies)
             items,skip=(supplied_links(a.links_file),[]) if a.links_file else discover(session,cid,a.username)
             report=archive(items,skip,session,pack,cid,a.max_gib*1024**3)
+        elif site:
+            if a.links_file: raise ValueError("A links file is for edX courses only.")
+            if not (a.browser or a.cookies): raise ValueError(SITES[site[0]][0]+" needs your sign-in. Pass --browser with your local profile, or --cookies with a local cookie jar.")
+            report=course(site[0],site[2],pack,a.browser,a.cookies,a.max_gib*1024**3,site[1])
         else:
-            if a.browser or a.cookies or a.links_file: raise ValueError("Browser sign-in is supported for edX course exports only.")
+            if a.browser or a.cookies or a.links_file: raise ValueError("Browser sign-in is supported for edX, Coursera and Udemy courses only.")
             report=video(a.url,pack,a.max_gib*1024**3)
         if not report["files"]:
             for item in report["skipped"][:15]: print(item["section"]+" — "+item["reason"],file=sys.stderr)
-            raise ValueError("No downloadable materials found. No ZIP was created. Check enrollment and the download links below a lecture.")
+            raise ValueError("No downloadable materials found. No ZIP was created. Check your sign-in and enrollment, and whether the lectures are DRM-protected or download-disabled.")
         os.link(pack,dest)  # same FS, atomic and never overwrites
         print(json.dumps({"archive":str(dest),"files":len(report["files"]),"skipped":len(report["skipped"])}))
 if __name__=="__main__":
