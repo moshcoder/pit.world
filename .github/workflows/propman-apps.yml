@@ -71,7 +71,7 @@ jobs:
           - os: windows-latest
             target: --win nsis
           - os: macos-latest
-            target: --mac dmg
+            target: --mac
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -114,7 +114,7 @@ jobs:
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         run: |
-          exe="$DIST/win-unpacked/Property Manager.exe"
+          exe="$DIST/win-unpacked/propman-desktop.exe"
           ELECTRON_RUN_AS_NODE=1 "$exe" "$DIST/win-unpacked/resources/cli/propman.mjs" --version
           "$exe" --cli --version
           "$exe" --smoke="$PWD/desktop-windows.png" || true
@@ -123,9 +123,10 @@ jobs:
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
         run: |
-          app=$(ls -d "$DIST"/mac*/"Property Manager.app" | head -1)
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Property Manager" "$app/Contents/Resources/cli/propman.mjs" --version
-          "$app/Contents/MacOS/Property Manager" --smoke="$PWD/desktop-macos.png" || true
+          app=$(ls -d "$DIST"/mac*/*.app | head -1); echo "$app"
+          bin=$(ls "$app/Contents/MacOS/"* | head -1)
+          ELECTRON_RUN_AS_NODE=1 "$bin" "$app/Contents/Resources/cli/propman.mjs" --version
+          "$bin" --smoke="$PWD/desktop-macos.png" || true
           cat desktop-macos.json
           grep -q '"ok": true' desktop-macos.json
       - name: Attach to release
