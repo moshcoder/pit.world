@@ -16,6 +16,8 @@
  * already prints it or the Profullstack footer; "How do I use this?" opens the steps
  * for opening the name directly.
  *
+ * WebSockets (a c0mpute app's live updates, a chat) are relayed too: src/proxy-ws.ts.
+ *
  * Certificates: a TLS wildcard covers one label, and these hosts have at least two
  * (family.ancestry.pit.world), so each name gets its own Let's Encrypt certificate.
  * nginx picks it by SNI. A name without one is issued on its first plain-http visit,
@@ -263,7 +265,7 @@ export class Targets {
   }
 }
 
-const defaultTargets = new Targets()
+export const defaultTargets = new Targets()
 
 /** `label.ending` names in the registry's sitemap (`/n/<name>` URLs); bare endings are skipped. */
 export function namesFromSitemap(xml: string): string[] {
