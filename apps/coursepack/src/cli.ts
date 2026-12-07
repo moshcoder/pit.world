@@ -51,7 +51,7 @@ const put=async(file:string,signal?:AbortSignal)=>{
   const out=await run('c0mpute',['storage','put',resolve(file)],signal)
   const ref=out.match(/\bc0p1:[a-f0-9]{20}\b/)?.[0];return objectRef(ref)
 }
-const program=new Command().name('coursepack').version('0.2.0').description('Create personal offline archives and manage your c0mpute queue.')
+const program=new Command().name('coursepack').version('0.3.0').description('Create personal offline archives and manage your c0mpute queue.')
 options(program.command('fetch <url>')).description('Download a course or video to a ZIP on this machine, right now').option('--links-file <tsv>','Use explicit edX download links from a local file').option('-o, --output <zip>','Destination ZIP','coursepack.zip').option('--store','Also save to c0mpute private storage').action(async(url,o)=>{
   const v=await capture(url,resolve(o.output),o)
   if(o.store){console.error('Saved '+v.archive);v.object_ref=await put(v.archive)}

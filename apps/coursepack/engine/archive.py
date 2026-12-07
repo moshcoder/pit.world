@@ -129,7 +129,7 @@ class Session:
                 jar.set_cookie(c)
         self.client = R.build_opener(R.ProxyHandler({}),PublicHandler(),R.HTTPCookieProcessor(jar), Redirect())
     def open(self, value):
-        return self.client.open(R.Request(url(value), headers={"User-Agent":"CoursePack/0.2 (personal offline download)", "Accept-Encoding":"identity"}), timeout=40)
+        return self.client.open(R.Request(url(value), headers={"User-Agent":"CoursePack/0.3 (personal offline download)", "Accept-Encoding":"identity"}), timeout=40)
     def body(self, value, maximum=16*1024**2):
         with self.open(scope_url(value)) as f:
             scope_url(f.geturl())
