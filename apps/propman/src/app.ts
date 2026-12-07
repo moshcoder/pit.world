@@ -56,7 +56,7 @@ export function build(db: Db, o: Options) {
   })
   app.use('*', async (c, next) => {
     c.header('Referrer-Policy', 'no-referrer'); c.header('X-Content-Type-Options', 'nosniff')
-    c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://nichedb.dev; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+    c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://nichedb.dev; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://pit.world")
     if (c.req.path.startsWith('/api/') || c.req.path === '/mcp') c.header('Cache-Control', 'no-store')
     await next()
   })
@@ -132,10 +132,13 @@ export function build(db: Db, o: Options) {
   for (const [name, type] of Object.entries(STATIC)) app.get('/' + name, async c => {
     try {
       const file = await readFile(new URL('../web/' + name, import.meta.url))
-      c.header('Content-Type', type); c.header('Cache-Control', 'no-cache')
+      c.header('Content-Type', type)
+      // Reuse the cached copy at once and refresh it in the background: a visit then needs one round trip to the app, not seven.
+      c.header('Cache-Control', name === 'sw.js' || name === 'manifest.webmanifest' ? 'no-cache' : 'public, max-age=300, stale-while-revalidate=604800')
       return c.body(file as any)
     } catch { return c.json({error: 'Not found.'}, 404) }
   })
+  app.get('/favicon.ico', c => c.redirect('/icon.svg', 301))
   app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nSitemap: ${o.origin}/sitemap.xml\n`))
   app.get('/sitemap.xml', async c => {
     const forSale = await homes.search({status: 'for-sale', limit: 200}, own).catch(() => ({homes: []}))
