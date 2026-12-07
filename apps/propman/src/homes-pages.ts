@@ -11,7 +11,7 @@ const when = (o: {start: string; end: string}) => {
   const t = (x: Date) => x.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: tz}).replace(':00', '')
   return `${d}, ${t(a)}–${t(b)}`
 }
-const STATUS: Record<string, string> = {'for-sale': 'For sale', 'for-rent': 'For rent', sold: 'Sold', pending: 'Pending'}
+const STATUS: Record<string, string> = {'for-sale': 'For sale', 'for-rent': 'For rent', sold: 'Sold', pending: 'Pending', 'off-market': 'Off market'}
 export const priceText = (h: Home) => h.price == null ? 'Price on request' : usd(h.price) + (h.per ? '/mo' : '')
 const facts = (h: Home) => [h.beds != null && (h.beds === 0 ? 'Studio' : `<b>${h.beds}</b> bd`), h.baths != null && `<b>${h.baths}</b> ba`, h.sqft != null && `<b>${h.sqft.toLocaleString('en-US')}</b> sqft`, h.units && h.units > 1 && `<b>${h.units}</b> units`].filter(Boolean).join('<span class="dot">·</span>')
 const line1 = (h: Home) => h.address ?? (h.precise ? '' : `${h.type ? h.type[0].toUpperCase() + h.type.slice(1) : 'Home'} in ${h.city ?? h.region ?? ''}`)
@@ -31,7 +31,7 @@ const ICON = `<svg viewBox="0 0 64 48" aria-hidden="true"><path d="M32 8 10 25v1
 function card(h: Home) {
   const sub = h.status === 'sold' ? `Sold ${day(h.soldOn)}` : h.openHouses[0] ? `Open ${when(h.openHouses[0])}` : h.daysOnMarket != null ? `${h.daysOnMarket} day${h.daysOnMarket === 1 ? '' : 's'} on market` : h.precise ? '' : 'Listed by the landlord'
   return `<a class="hc" href="/homes/${h.id}" data-id="${h.id}">
-<span class="hc-img">${h.photos[0] ? `<img src="${esc(h.photos[0])}" alt="" loading="lazy" referrerpolicy="no-referrer">` : h.precise && h.lat != null && h.lon != null ? `<span class="tile" style="${tile(h.lat, h.lon)}"></span><i class="pt"></i>` : ICON}<span class="badge ${h.status}">${STATUS[h.status]}</span>${h.photos.length > 1 ? `<span class="count">${h.photos.length} photos</span>` : ''}</span>
+<span class="hc-img">${h.precise && h.lat != null && h.lon != null ? `<span class="tile" style="${tile(h.lat, h.lon)}"></span><i class="pt"></i>` : ICON}${h.photos[0] ? `<img src="${esc(h.photos[0])}" data-next="${esc(h.photos.slice(1, 3).join(' '))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<span class="badge ${h.status}">${STATUS[h.status]}</span>${h.photos.length > 1 ? `<span class="count">${h.photos.length} photos</span>` : ''}</span>
 <span class="hc-body"><span class="hc-price">${esc(priceText(h))}</span><span class="hc-facts">${facts(h) || (h.yearBuilt ? `Built <b>${h.yearBuilt}</b>` : h.status === 'sold' ? 'Public sale record' : '')}</span>
 <span class="hc-addr">${esc(line1(h))}</span><span class="hc-city">${esc(line2(h))}${h.type ? ' · ' + esc(h.type) : ''}</span>${sub ? `<span class="hc-sub">${esc(sub)}</span>` : ''}</span></a>`
 }

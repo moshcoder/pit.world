@@ -16,7 +16,7 @@ export const TYPES = ['house', 'condo', 'townhouse', 'multi-family', 'apartment'
 export const SORTS = ['newest', 'price-low', 'price-high', 'sqft'] as const
 
 export type Home = {
-  id: string; status: Status | 'pending'; price?: number; currency: string; per?: 'month'
+  id: string; status: Status | 'pending' | 'off-market'; price?: number; currency: string; per?: 'month'
   beds?: number; baths?: number; sqft?: number; lotSqft?: number; yearBuilt?: number; type?: string; use?: string
   address?: string; city?: string; region?: string; zip?: string; lat?: number; lon?: number; precise: boolean
   photos: string[]; description?: string; daysOnMarket?: number; listedAt?: string; soldOn?: string; hoa?: number
@@ -47,7 +47,9 @@ export function fromNiche(i: any): Home | null {
   if (i.kind === 'property-listing') {
     const st = (s(d.mlsStatus) ?? s(d.status) ?? '').toLowerCase()
     const rental = d.isRental === true || d.isRental === 'true'
-    const status: Home['status'] = /sold|closed/.test(st) ? 'sold' : /pending|contingent|under contract/.test(st) ? 'pending' : rental ? 'for-rent' : 'for-sale'
+    // A listing that left its source without a sale (nichedb keeps it, marked off market) is not for sale any more.
+    const gone = d.discontinued === true || d.discontinued === 'true' || /off.?market|withdrawn|expired|cancel/.test(st)
+    const status: Home['status'] = gone ? 'off-market' : /sold|closed/.test(st) ? 'sold' : /pending|contingent|under contract/.test(st) ? 'pending' : rental ? 'for-rent' : 'for-sale'
     let open: any[] = d.openHouses; if (typeof open === 'string') try { open = JSON.parse(open) } catch { open = [] }
     let attr = d.attribution; if (typeof attr === 'string') try { attr = JSON.parse(attr) } catch { attr = undefined }
     const credit = attr ? [attr.agent && `Listed by ${attr.agent}`, attr.office ?? attr.brokerage, attr.mls].filter(Boolean).join(' · ') : undefined
@@ -226,5 +228,5 @@ export async function extras(h: Home) {
     near('property-sale', 3),
     h.status === 'sold' ? Promise.resolve([]) : near('property-listing', 15),
   ])
-  return {rate, rent, sold: sold.slice(0, 8), similar: similar.filter(x => x.status !== 'sold').slice(0, 6)}
+  return {rate, rent, sold: sold.slice(0, 8), similar: similar.filter(x => x.status !== 'sold' && x.status !== 'off-market').slice(0, 6)}
 }
