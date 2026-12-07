@@ -43,10 +43,19 @@ import {
   type TrimResult,
 } from './index-store.ts'
 
-/** How many matches a search ranks: GIN hands them over unordered, so this bounds the work. */
-const SEARCH_SCAN = 3_000
+/** A whole-number setting from the environment, else the default; out of range falls back too. */
+const envCount = (name: string, fallback: number, min: number, max: number): number => {
+  const n = Number(process.env[name])
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback
+}
+/**
+ * How many matches a search ranks: GIN hands them over unordered, so this bounds the work.
+ * Each one is a random heap read when the cache is cold, so a box with little RAM for its index
+ * sets a smaller CRAWL_INDEX_SEARCH_SCAN to stay inside SEARCH_TIMEOUT_MS.
+ */
+const SEARCH_SCAN = envCount('CRAWL_INDEX_SEARCH_SCAN', 3_000, 100, 20_000)
 /** How many matches a search for one kind of page looks through (the SQLite store's KIND_SCAN). */
-const KIND_SCAN = 8_000
+const KIND_SCAN = envCount('CRAWL_INDEX_KIND_SCAN', 8_000, 100, 50_000)
 /** Each search query's own limit; the AND query and the OR fallback together stay inside pit.world's 2.5 s. */
 const SEARCH_TIMEOUT_MS = 1_100
 /**
