@@ -11,7 +11,7 @@ export const MARKET_KINDS = Object.keys(KIND)
 export const MARKET_USES = ['residential', 'commercial', 'industrial', 'land', 'mixed']
 
 const cache = new Map<string, {at: number; value: any}>()
-async function cached(url: string, ms: number, timeout = 8000) {
+export async function cached(url: string, ms: number, timeout = 8000) {
   const hit = cache.get(url)
   if (hit && Date.now() - hit.at < ms) return hit.value
   let r: Response

@@ -16,7 +16,8 @@
   "dependencies": {
     "@profullstack/ai-providers": "0.3.3",
     "@profullstack/footer": "^0.7.9",
-    "hono": "4.13.14"
+    "hono": "4.13.14",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.3.14"

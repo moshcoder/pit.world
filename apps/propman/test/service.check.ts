@@ -11,6 +11,14 @@ const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await
 const origin = 'https://property.test'
 const app = build(db, {origin, ai: async () => ({text: 'Bright two-bedroom house in Felton\n\nA quiet home with two bedrooms.', provider: 'test'}), footer: async () => '<footer>ring</footer>'})
 
+// nichedb and the geocoder are stubbed: the tests never touch the network.
+const realFetch = globalThis.fetch
+globalThis.fetch = (async (input: any, init?: any) => {
+  const u = String(input instanceof Request ? input.url : input)
+  if (u.startsWith('https://nichedb.dev/') || u.startsWith('https://geocoding.geo.census.gov/')) return new Response(JSON.stringify(u.includes('/items/') ? {error: 'not found'} : {items: []}), {status: u.includes('/items/') ? 404 : 200, headers: {'content-type': 'application/json'}})
+  return realFetch(input, init)
+}) as typeof fetch
+
 let key = ''
 const req = (path: string, init: {method?: string; body?: unknown; key?: string | null; accept?: string} = {}) => app.fetch(new Request(origin + path, {
   method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
@@ -107,18 +115,25 @@ test('publishing a unit serves an OpenListing document without the street addres
   assert.deepEqual(doc.location, {locality: 'Felton', region: 'CA', country: 'US', postal_code: '95018', precision: 'postal_code'})
   assert.equal(doc.subject.property.bedrooms, 1); assert.equal(doc.seller.name, 'Felton Rentals')
   assert.ok(!JSON.stringify(doc).includes('Secret Lane'))
-  const html = await (await req('/listings/' + u.id, {key: null, accept: 'text/html'})).text()
+  const moved = await req('/listings/' + u.id, {key: null, accept: 'text/html'})
+  assert.equal(moved.status, 301); assert.equal(moved.headers.get('location'), '/homes/p' + u.id)
+  const html = await (await req('/homes/p' + u.id, {key: null, accept: 'text/html'})).text()
   assert.ok(html.includes('Quiet &lt;b&gt;cottage&lt;/b&gt;') && !html.includes('<b>cottage') && !html.includes('Secret Lane') && html.includes('<footer>ring</footer>'))
   const index = await (await req('/.well-known/openlisting.json', {key: null})).json() as any
   assert.equal(index.type, 'logicsrc.openlisting.index')
   assert.deepEqual(index.listings.map((l: any) => [l.id, l.offer, l.status]), [[pub.url, 'rent', 'available']])
-  assert.ok((await (await req('/listings', {key: null})).text()).includes('1-bedroom house to rent in Felton'))
+  const search = await (await req('/listings?status=for-rent&q=Felton%2C%20CA', {key: null})).text()
+  assert.ok(search.includes('$2,450/mo') && search.includes(`/homes/p${u.id}`) && !search.includes('Secret Lane'), 'own rental is in the rent search')
+  const api = await (await req('/api/v1/homes?status=for-rent&q=95018', {key: null})).json() as any
+  assert.deepEqual(api.homes.map((h: any) => [h.id, h.price, h.zip, h.address]), [['p' + u.id, 2450, '95018', undefined]])
+  assert.equal((await req('/listings?status=nope', {key: null})).status, 400)
 
   assert.equal((await tool('close_listing', {unit_id: u.id})).result.status, 'closed')
   const closed = await (await req('/listings/' + u.id + '.json', {key: null})).json() as any
   assert.equal(closed.offer.status, 'closed'); assert.ok(closed.offer.closed_at)
   assert.equal((await tool('public_listings', {}, null)).result.length, 0)
   assert.equal((await req('/listings/not-a-listing', {key: null})).status, 404)
+  assert.equal((await req('/homes/x123', {key: null, accept: 'text/html'})).status, 404)
 
   const advice = (await tool('marketing_advice', {unit_id: u.id, goal: 'top-rent'})).result
   assert.equal(advice.written_by, 'test'); assert.ok(advice.checklist.some((c: string) => /Fair housing/.test(c)))
