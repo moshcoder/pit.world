@@ -18,6 +18,10 @@ url=$(printf %s "$conn" | node -e 'const d=JSON.parse(require("node:fs").readFil
 token=$(printf %s "$conn" | node -e 'const d=JSON.parse(require("node:fs").readFileSync(0,"utf8"));if(!d.token)process.exit(1);process.stdout.write(d.token)')
 c0mpute apps secrets set coursepack "C0MPUTE_DB_URL=$url" "C0MPUTE_DB_TOKEN=$token" "COURSEPACK_KEY=$COURSEPACK_KEY"
 unset conn token
-c0mpute apps deploy . --key account
+# COURSEPACK_SIGN_KEY: auto (default) keeps the owner of an app first deployed from this machine, so a
+# deploy box without the account identity file still works. COURSEPACK_DEPLOY_FLAGS: extra flags, e.g.
+# repeated --host <peer id> to pin holders so no third-party node receives the secrets.
+# shellcheck disable=SC2086
+c0mpute apps deploy . --key "${COURSEPACK_SIGN_KEY:-auto}" ${COURSEPACK_DEPLOY_FLAGS:-}
 c0mpute apps status coursepack --gateway https://gateway.c0mpute.com
 printf '%s\n' 'Set the gateway A/AAAA and the _c0mpute-app.coursepack.pit.world TXT record with the returned app ID. Then run scripts/verify-host.sh.'
