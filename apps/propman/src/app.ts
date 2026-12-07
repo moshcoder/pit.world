@@ -12,6 +12,7 @@ import {SeoIndex, OFFERS, STATE_NAMES, offerOfPath, cityPath, statePath, homePat
 import {fairRent} from './market.ts'
 import {esc, slug} from './core.ts'
 import {METROS} from './metros.ts'
+import {latestApps, downloadBody} from './download.ts'
 import {createRequire} from 'node:module'
 const leaflet = (f: string) => createRequire(import.meta.url).resolve('leaflet/dist/' + f)
 
@@ -181,6 +182,14 @@ export function build(db: Db, o: Options) {
     }))
   })
   app.get('/homes', searchHomes)
+  // Desktop, phone, CLI, MCP and PWA in one place. Installers come from the newest propman-v* GitHub release.
+  app.get('/download', async c => {
+    const rel = await latestApps()
+    c.header('Cache-Control', 'public, max-age=300')
+    c.header('Vary', 'User-Agent')
+    return c.html(shell({title: 'Download Property Manager: desktop, Android, CLI and MCP', description: 'Property Manager for Windows, macOS, Linux and Android, plus the propman command line tool, the MCP endpoint for AI agents and the installable web app. Free, no account.',
+      body: downloadBody(rel, o.origin, c.req.header('user-agent')), footer: await footer(), active: 'download', canonical: o.origin + '/download'}))
+  })
   app.get('/metros', async c => { c.header('Cache-Control', 'public, max-age=3600'); return c.html(metrosPage(await footer(), o.origin)) })
   for (const [suffix, status] of [['', 'for-sale'], ['/rent', 'for-rent'], ['/sold', 'sold']] as const) app.get('/metros/:slug' + suffix, async c => {
     const r = await homes.search({...c.req.query(), metro: c.req.param('slug'), status}, own, indexed)
@@ -259,7 +268,7 @@ export function build(db: Db, o: Options) {
   app.get('/sitemap.xml', async c => { await soon(); return xml(c, sitemapIndex(o.origin, idx)) })
   app.get('/sitemaps/pages.xml', async c => {
     await soon()
-    const pages = ['/listings', '/rentals', '/homes-for-sale', '/listings?status=sold', '/commercial', '/commercial/for-sale', '/metros', '/help.html', '/',
+    const pages = ['/listings', '/rentals', '/homes-for-sale', '/listings?status=sold', '/commercial', '/commercial/for-sale', '/metros', '/help.html', '/download', '/',
       ...METROS.flatMap(m => [`/metros/${m.slug}`, `/metros/${m.slug}/rent`, `/metros/${m.slug}/sold`]),
       ...(Object.keys(OFFERS) as Offer[]).flatMap(of => [...idx.states(of).map(([s]) => statePath(of, s)), ...idx.cities(of).map(x => cityPath(of, x.state, x.city))])]
     return xml(c, urlset(o.origin, pages.map(path => ({path, lastmod: new Date(idx.builtAt || Date.now()).toISOString()}))))

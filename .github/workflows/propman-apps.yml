@@ -1,0 +1,249 @@
+name: Property Manager apps
+# Desktop (Electron, with the propman CLI inside) and mobile (Expo) builds for property.pit.world.
+# Pull requests build and test everything. A propman-v* tag (or a manual run with a tag) also
+# publishes the installers to a GitHub release. Builds go to Releases, never long-lived
+# artifacts: the org keeps artifacts for one day and pays for their storage.
+on:
+  pull_request:
+    paths: ['apps/propman/desktop/**', 'apps/propman/mobile/**', 'apps/propman/cli/**', '.github/workflows/propman-apps.yml']
+  push:
+    tags: ['propman-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and publish (propman-vX.Y.Z, matching apps/propman/desktop/package.json)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: propman-apps-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version=$(node -p "require('./apps/propman/desktop/package.json').version")
+          mobile=$(node -p "require('./apps/propman/mobile/app.json').expo.version")
+          [ "$version" = "$mobile" ] || { echo "desktop $version and mobile $mobile versions differ"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -n "$TAG" ]; then
+            [ "$TAG" = "propman-v$version" ] || { echo "tag $TAG does not match version $version"; exit 1; }
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Draft release (published when every build is attached)
+        if: steps.v.outputs.release == 'true'
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --latest=false \
+            --target "$GITHUB_SHA" --title "Property Manager ${{ steps.v.outputs.version }}" \
+            --notes "Property Manager (https://property.pit.world) desktop and mobile apps. Downloads by platform: https://property.pit.world/download
+
+          - Linux: AppImage (any distro) or .deb (Debian/Ubuntu)
+          - Windows: Setup .exe (per-user, no admin)
+          - macOS: universal .dmg (not yet notarized: right-click the app, Open, the first time)
+          - Android: .apk to install directly (Play Store listing pending); .aab is the Play upload bundle
+          - iOS: simulator build only until the App Store listing exists
+
+          The desktop app includes the propman command line tool: File > Install command line tool."
+
+  desktop:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: --linux AppImage deb
+          - os: windows-latest
+            target: --win nsis
+          - os: macos-latest
+            target: --mac dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/propman/desktop
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run stage-cli
+      - run: npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
+      - name: Smoke test (Linux): launch under Xvfb, screenshot, CLI shim, .deb install
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
+          app=dist/linux-unpacked/propman-desktop
+          "$app" --cli --version
+          "$app" --cli search-homes --q "Oakland, CA" --status for-rent --limit 2 --json | head -c 300; echo
+          # The shim the app writes: ELECTRON_RUN_AS_NODE=1 exec <binary> resources/cli/propman.mjs
+          ELECTRON_RUN_AS_NODE=1 dist/linux-unpacked/propman-desktop.bin dist/linux-unpacked/resources/cli/propman.mjs tools | head -3
+          xvfb-run -a -s "-screen 0 1280x900x24" "$app" --smoke="$PWD/desktop-linux.png" 2>&1 | grep -E '^SMOKE' | tee smoke.txt
+          grep -q '"ok":true' smoke.txt
+          sudo apt-get install -y -qq ./dist/*.deb >/dev/null
+          propman-desktop --cli --version
+          ls -l "/opt/Property Manager/"
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          exe="dist/win-unpacked/Property Manager.exe"
+          ELECTRON_RUN_AS_NODE=1 "$exe" dist/win-unpacked/resources/cli/propman.mjs --version
+          "$exe" --cli --version
+          "$exe" --smoke="$PWD/desktop-windows.png" || true
+          cat desktop-windows.json
+          grep -q '"ok": true' desktop-windows.json
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app=$(ls -d dist/mac*/"Property Manager.app" | head -1)
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Property Manager" "$app/Contents/Resources/cli/propman.mjs" --version
+          "$app/Contents/MacOS/Property Manager" --smoke="$PWD/desktop-macos.png" || true
+          cat desktop-macos.json
+          grep -q '"ok": true' desktop-macos.json
+      - name: Attach to release
+        if: needs.prepare.outputs.release == 'true'
+        run: |
+          shopt -s nullglob
+          files=(dist/*.AppImage dist/*.deb dist/*.exe dist/*.dmg desktop-*.png)
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+      - name: Screenshots (pull requests; kept one day)
+        if: needs.prepare.outputs.release != 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screens-${{ runner.os }}
+          path: apps/propman/desktop/desktop-*.png
+          retention-days: 1
+          if-no-files-found: ignore
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/propman/mobile
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npx expo prebuild --platform android --no-install --clean
+      - name: Gradle release build (APK + AAB)
+        working-directory: apps/propman/mobile/android
+        run: ./gradlew --no-daemon assembleRelease bundleRelease
+      - name: Sign with the Property Manager release key
+        env:
+          KS_B64: ${{ secrets.PROPMAN_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.PROPMAN_ANDROID_STORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.PROPMAN_ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p dist
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          aab=android/app/build/outputs/bundle/release/app-release.aab
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if [ -n "$KS_B64" ]; then
+            umask 077; echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            "$bt/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:KS_PASS --ks-key-alias "$KS_ALIAS" --out "dist/PropertyManager-$VERSION-android.apk" "$apk"
+            jarsigner -keystore "$RUNNER_TEMP/release.jks" -storepass:env KS_PASS -signedjar "dist/PropertyManager-$VERSION-android.aab" "$aab" "$KS_ALIAS" >/dev/null
+            rm -f "$RUNNER_TEMP/release.jks"
+          else
+            echo "::warning::No release key in this context (fork PR): the APK keeps the debug signature"
+            cp "$apk" "dist/PropertyManager-$VERSION-android.apk"; cp "$aab" "dist/PropertyManager-$VERSION-android.aab"
+          fi
+          "$bt/apksigner" verify --print-certs "dist/PropertyManager-$VERSION-android.apk" | head -3
+          ls -l dist
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          working-directory: apps/propman/mobile
+          script: |
+            adb install -r dist/PropertyManager-${{ needs.prepare.outputs.version }}-android.apk
+            adb shell pm grant world.pit.property android.permission.POST_NOTIFICATIONS || true
+            adb shell monkey -p world.pit.property -c android.intent.category.LAUNCHER 1
+            sleep 25
+            adb shell pidof world.pit.property
+            adb exec-out screencap -p > android-search.png
+            adb shell am start -W -a android.intent.action.VIEW -d "propman://homes/n961110379" world.pit.property
+            sleep 15
+            adb exec-out screencap -p > android-home.png
+            adb shell pidof world.pit.property
+            adb logcat -d -s ReactNativeJS:V | tail -20
+      - name: Attach to release
+        if: needs.prepare.outputs.release == 'true'
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber dist/*.apk dist/*.aab android-*.png
+      - name: Screenshots (pull requests; kept one day)
+        if: needs.prepare.outputs.release != 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screens
+          path: apps/propman/mobile/android-*.png
+          retention-days: 1
+          if-no-files-found: ignore
+
+  ios:
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/propman/mobile
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm ci --no-audit --no-fund
+      - run: npx expo prebuild --platform ios --clean
+      - name: Simulator build (unsigned; no Apple certificates yet)
+        run: |
+          ws=$(ls -d ios/*.xcworkspace | head -1); scheme=$(basename "$ws" .xcworkspace)
+          xcodebuild -workspace "$ws" -scheme "$scheme" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tail -5
+          app=$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)
+          mkdir -p dist && (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/apps/propman/mobile/dist/PropertyManager-$VERSION-ios-simulator.zip" "$(basename "$app")")
+          ls -l dist
+      - name: Attach to release
+        if: needs.prepare.outputs.release == 'true'
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber dist/*.zip
+
+  publish:
+    needs: [prepare, desktop, android, ios]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest=false
+      - run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[] | "\(.name)  \(.size)")'

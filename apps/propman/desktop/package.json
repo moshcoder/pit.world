@@ -1,0 +1,28 @@
+{
+  "name": "propman-desktop",
+  "productName": "Property Manager",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Property Manager for the desktop: the property.pit.world app in a window, with rent-due and urgent-repair notifications, the workspace key in the OS keychain, and the propman CLI inside.",
+  "homepage": "https://property.pit.world/download",
+  "author": {
+    "name": "Profullstack, Inc.",
+    "email": "hello@profullstack.com"
+  },
+  "license": "MIT",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "stage-cli": "node scripts/stage-cli.mjs",
+    "test": "node --test test/*.check.cjs",
+    "dist": "npm run stage-cli && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "minimatch@^9.0.0": "11.0.10",
+    "minimatch@^10.0.0": "11.0.10"
+  }
+}

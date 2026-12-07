@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="public">
-<header class="bar"><a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">Property Manager</a><nav><a href="/listings">Listings</a><a href="/help.html" aria-current="page">Help</a><a href="/">Open the app</a></nav></header>
+<header class="bar"><a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">Property Manager</a><nav><a href="/listings">Listings</a><a href="/download">Apps</a><a href="/help.html" aria-current="page">Help</a><a href="/">Open the app</a></nav></header>
 <main class="doc">
 <h1>How to use Property Manager</h1>
 <p class="lede">Everything below works the same in the web app, the command line and through an AI agent. Pick whichever you like; they share one workspace.</p>
@@ -41,8 +41,11 @@
 <p>The <b>Market</b> tab searches recorded sales, published listings, building permits and statistics such as mortgage rates, for homes and for commercial property. It needs no workspace. Press <b>Comps</b> on one of your properties to see what is recorded near it, with the median price.</p>
 <p>The data comes from <a href="https://nichedb.dev/c/housing">nichedb.dev</a>, which reads county and city open-data portals and other public sources. Coverage is by jurisdiction and grows over time; a place with no records shows none rather than a guess. Every row links to its source. This is public record, not an appraisal, and MLS feeds are not included because they are licensed.</p>
 
+<h2 id="apps">Desktop and phone apps</h2>
+<p>Property Manager also comes as a desktop app for Windows, macOS and Linux and as an Android app; get them on the <a href="/download">download page</a>. The desktop app is this web app in its own window, with notifications when rent is due or a repair is marked urgent, the workspace key kept in the system keychain, <code>propman://</code> links (for example <code>propman://money</code>), and the command line tool built in: <b>File, Install command line tool</b> adds a <code>propman</code> command that runs on the app's own Node, so you need nothing else installed. The phone app has native home search with a map, home pages with a payment calculator, and your summary, rent roll, payments and repair tickets, with a reminder on each lease's due day. All of them use the same workspace key.</p>
+
 <h2 id="cli">Command line</h2>
-<pre>npm i -g https://property.pit.world/propman-cli.tgz    # needs Node 22.6 or newer
+<pre>npm i -g https://property.pit.world/propman-cli.tgz    # needs Node 22.6 or newer (or use the one in the desktop app)
 propman setup            # paste your key, or press Enter to make a workspace
 propman summary
 propman add-property --name "Pine Dr house" --address "1101 Pine Dr" --city Felton --region CA

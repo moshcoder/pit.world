@@ -4,3 +4,5 @@ test
 *.log
 cli/node_modules
 web/propman-cli.tgz
+desktop
+mobile
