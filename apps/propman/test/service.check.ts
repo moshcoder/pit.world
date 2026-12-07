@@ -1,0 +1,153 @@
+import {test, before} from 'node:test'
+import assert from 'node:assert/strict'
+import {PGlite} from '@electric-sql/pglite'
+import {Db} from '../src/db.ts'
+import {build} from '../src/app.ts'
+import {stats} from '../src/market.ts'
+
+// The real SQL against a real Postgres, in process. Rows go through JSON like they do over the c0mpute gateway.
+const pg = new PGlite()
+const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, params)).rows)))
+const origin = 'https://property.test'
+const app = build(db, {origin, ai: async () => ({text: 'Bright two-bedroom house in Felton\n\nA quiet home with two bedrooms.', provider: 'test'}), footer: async () => '<footer>ring</footer>'})
+
+let key = ''
+const req = (path: string, init: {method?: string; body?: unknown; key?: string | null; accept?: string} = {}) => app.fetch(new Request(origin + path, {
+  method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
+  headers: {...(init.body === undefined ? {} : {'content-type': 'application/json'}), ...(init.key === null ? {} : {authorization: 'Bearer ' + (init.key ?? key)}), ...(init.accept ? {accept: init.accept} : {})},
+  body: init.body === undefined ? undefined : JSON.stringify(init.body),
+}))
+const tool = async (name: string, args: unknown = {}, k?: string | null) => { const r = await req('/api/v1/tools/' + name, {body: args, key: k}); return {status: r.status, ...(await r.json() as any)} }
+const mcp = async (method: string, params?: unknown, k?: string | null) => (await (await req('/mcp', {body: {jsonrpc: '2.0', id: 1, method, params}, key: k})).json() as any)
+
+before(async () => {
+  await db.init(); await db.init() // a second boot must be harmless
+  const r = await req('/api/v1/workspaces', {body: {name: 'Felton Rentals'}, key: null})
+  assert.equal(r.status, 201)
+  key = (await r.json() as any).key
+  assert.match(key, /^pm_[\w-]{43}$/)
+})
+
+test('a workspace key is required, and only its own records are visible', async () => {
+  assert.equal((await tool('summary', {}, null)).status, 401)
+  assert.equal((await tool('summary', {}, 'pm_' + 'x'.repeat(43))).status, 401)
+  const other = (await (await req('/api/v1/workspaces', {body: {name: 'Someone else'}, key: null})).json() as any).key
+  const p = (await tool('add_property', {name: 'Theirs'}, other)).result
+  assert.equal((await req('/api/v1/properties/' + p.id)).status, 404)
+  assert.equal((await tool('add_unit', {property_id: p.id, label: 'A'})).status, 404, 'cannot attach a unit to another workspace\'s property')
+  assert.deepEqual((await tool('list_properties')).result, [])
+})
+
+test('the landlord path: property, unit, tenant, lease, rent, payment, expense', async () => {
+  const p = (await tool('add_property', {name: 'Pine Dr house', city: 'Felton', region: 'CA', postal_code: '95018', purchase_price: 850000, year_built: 1962})).result
+  assert.equal(p.use, 'residential'); assert.equal(p.purchase_price, 850000)
+  const u = (await tool('add_unit', {property_id: p.id, label: 'Main house', bedrooms: 2, bathrooms: 1.5, floor_area: 1100, market_rent: 3200})).result
+  assert.equal(u.status, 'vacant'); assert.equal(u.bathrooms, 1.5)
+  const t = (await tool('add_tenant', {name: 'Sam Rivera', email: 'sam@example.com'})).result
+  const l = (await tool('add_lease', {unit_id: u.id, tenant_id: t.id, start_date: '2026-01-01', rent: 3200, deposit: 3200})).result
+  assert.equal(l.status, 'active'); assert.equal(l.due_day, 1); assert.equal(l.start_date, '2026-01-01')
+  assert.equal((await db.get((await db.workspace(key)).id, 'units', u.id)).status, 'occupied')
+  assert.equal((await tool('add_lease', {unit_id: u.id, tenant_id: t.id, start_date: '2026-02-01', rent: 1})).status, 409, 'one active lease per unit')
+
+  const posted = (await tool('post_rent', {period: '2026-03'})).result
+  assert.deepEqual([posted.charged, posted.total], [1, 3200])
+  assert.equal((await tool('post_rent', {period: '2026-03'})).result.charged, 0, 'posting twice charges once')
+  await tool('record_payment', {lease_id: l.id, amount: 3000, date: '2026-03-03', memo: 'check 1042'})
+  await tool('add_charge', {lease_id: l.id, amount: 75, category: 'late-fee'})
+  await tool('add_expense', {property_id: p.id, amount: 420.5, category: 'repairs', memo: 'water heater valve'})
+  const [roll] = (await tool('rent_roll')).result
+  assert.equal(roll.balance, 275); assert.equal(roll.tenant, 'Sam Rivera'); assert.equal(roll.property, 'Pine Dr house')
+  const s = (await tool('summary')).result
+  assert.deepEqual([s.properties, s.units, s.occupied, s.occupancy, s.monthly_rent, s.owed_to_you], [1, 1, 1, 100, 3200, 275])
+  assert.equal(s.expenses_this_year, 420.5)
+  assert.equal((await tool('list_ledger', {lease_id: l.id})).result.length, 3)
+
+  const ended = (await tool('end_lease', {lease_id: l.id, end_date: '2026-06-30'})).result
+  assert.deepEqual([ended.status, ended.end_date], ['ended', '2026-06-30'])
+  assert.equal((await tool('list_units', {status: 'vacant'})).result.length, 1)
+})
+
+test('bad input is refused with a message that says what to send', async () => {
+  const r = await tool('add_property', {})
+  assert.equal(r.status, 400); assert.match(r.error, /needs name/)
+  assert.match((await tool('add_property', {name: 'x', use: 'castle'})).error, /must be one of: residential, commercial/)
+  assert.match((await tool('add_property', {name: 'x', colour: 'red'})).error, /does not take "colour"/)
+  assert.match((await tool('record_payment', {lease_id: 'nope', amount: 5})).error, /UUID/)
+  assert.equal((await tool('post_rent', {period: '2026-13'})).status, 400)
+  assert.equal((await tool('no_such_tool')).status, 404)
+})
+
+test('commercial property, maintenance tickets, and delete cascades', async () => {
+  const p = (await tool('add_property', {name: 'Mill St offices', use: 'commercial', kind: 'commercial', city: 'Santa Cruz', region: 'CA'})).result
+  const u = (await tool('add_unit', {property_id: p.id, label: 'Suite 200', floor_area: 2400, market_rent: 6000})).result
+  const t = (await tool('add_tenant', {name: 'Dana Ko', company: 'Koastal Design LLC'})).result
+  const l = (await tool('add_lease', {unit_id: u.id, tenant_id: t.id, start_date: '2026-01-01', end_date: '2030-12-31', rent: 6000, lease_type: 'nnn'})).result
+  assert.equal(l.lease_type, 'nnn')
+  const k = (await tool('add_ticket', {property_id: p.id, unit_id: u.id, title: 'HVAC not cooling', priority: 'urgent'})).result
+  assert.equal(k.status, 'open')
+  assert.equal((await tool('summary')).result.urgent_tickets, 1)
+  const done = (await tool('update_ticket', {id: k.id, status: 'done', cost: 380, vendor: 'Coast Air'})).result
+  assert.deepEqual([done.status, done.cost], ['done', 380])
+  assert.match((await tool('update_unit', {id: u.id, property_id: p.id})).error, /does not take|cannot be changed/)
+  assert.equal((await tool('delete_record', {type: 'property', id: p.id})).status, 200)
+  assert.equal((await tool('list_leases', {unit_id: u.id})).result.length, 0)
+  assert.equal((await tool('list_tickets')).result.length, 0)
+})
+
+test('publishing a unit serves an OpenListing document without the street address or tenant', async () => {
+  const p = (await tool('add_property', {name: 'Listing test', address: '12 Secret Lane', city: 'Felton', region: 'CA', postal_code: '95018', lat: 37.05, lon: -122.07})).result
+  const u = (await tool('add_unit', {property_id: p.id, label: 'Cottage', bedrooms: 1, bathrooms: 1, floor_area: 640, market_rent: 2450})).result
+  assert.equal((await tool('workspace', {contact: 'javascript:alert(1)'})).status, 400)
+  await tool('workspace', {contact: 'mailto:rentals@example.com'})
+  const pub = (await tool('publish_listing', {unit_id: u.id, description: 'Quiet <b>cottage</b> under redwoods.'})).result
+  assert.equal(pub.url, `${origin}/listings/${u.id}`)
+  const doc = await (await req('/listings/' + u.id, {key: null})).json() as any
+  assert.deepEqual([doc.type, doc.version, doc.id], ['logicsrc.openlisting', '0.1', pub.url])
+  assert.deepEqual(doc.offer, {type: 'rent', status: 'available', price: {amount: '2450.00', currency: 'USD', per: 'month'}})
+  assert.deepEqual(doc.location, {locality: 'Felton', region: 'CA', country: 'US', postal_code: '95018', precision: 'postal_code'})
+  assert.equal(doc.subject.property.bedrooms, 1); assert.equal(doc.seller.name, 'Felton Rentals')
+  assert.ok(!JSON.stringify(doc).includes('Secret Lane'))
+  const html = await (await req('/listings/' + u.id, {key: null, accept: 'text/html'})).text()
+  assert.ok(html.includes('Quiet &lt;b&gt;cottage&lt;/b&gt;') && !html.includes('<b>cottage') && !html.includes('Secret Lane') && html.includes('<footer>ring</footer>'))
+  const index = await (await req('/.well-known/openlisting.json', {key: null})).json() as any
+  assert.equal(index.type, 'logicsrc.openlisting.index')
+  assert.deepEqual(index.listings.map((l: any) => [l.id, l.offer, l.status]), [[pub.url, 'rent', 'available']])
+  assert.ok((await (await req('/listings', {key: null})).text()).includes('1-bedroom house to rent in Felton'))
+
+  assert.equal((await tool('close_listing', {unit_id: u.id})).result.status, 'closed')
+  const closed = await (await req('/listings/' + u.id + '.json', {key: null})).json() as any
+  assert.equal(closed.offer.status, 'closed'); assert.ok(closed.offer.closed_at)
+  assert.equal((await tool('public_listings', {}, null)).result.length, 0)
+  assert.equal((await req('/listings/not-a-listing', {key: null})).status, 404)
+
+  const draft = (await tool('draft_listing', {unit_id: u.id})).result
+  assert.deepEqual([draft.title, draft.saved, draft.written_by], ['Bright two-bedroom house in Felton', false, 'test'])
+})
+
+test('MCP: handshake, tool list, a keyed call, and a refusal without a key', async () => {
+  const init = await mcp('initialize', {protocolVersion: '2025-06-18'}, null)
+  assert.equal(init.result.protocolVersion, '2025-06-18'); assert.equal(init.result.serverInfo.name, 'propman')
+  const names = (await mcp('tools/list', undefined, null)).result.tools.map((t: any) => t.name)
+  for (const n of ['summary', 'add_property', 'list_units', 'update_lease', 'post_rent', 'publish_listing', 'market_search', 'property_comps']) assert.ok(names.includes(n), n)
+  const ok = await mcp('tools/call', {name: 'summary', arguments: {}})
+  assert.equal(JSON.parse(ok.result.content[0].text).properties, 2)
+  const no = await mcp('tools/call', {name: 'summary', arguments: {}}, null)
+  assert.ok(no.result.isError); assert.match(no.result.content[0].text, /workspace key/)
+  assert.equal((await req('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}, key: null})).status, 202)
+})
+
+test('REST record routes mirror the tools', async () => {
+  const made = await req('/api/v1/tenants', {body: {name: 'Rest Tenant'}})
+  assert.equal(made.status, 201)
+  const t = await made.json() as any
+  assert.equal(((await (await req('/api/v1/tenants/' + t.id, {method: 'PATCH', body: {phone: '831-555-0100'}})).json()) as any).phone, '831-555-0100')
+  assert.ok(((await (await req('/api/v1/tenants')).json()) as any[]).some(x => x.id === t.id))
+  assert.equal((await req('/api/v1/tenants/' + t.id, {method: 'DELETE'})).status, 200)
+  assert.equal((await req('/api/v1/tenants/' + t.id)).status, 404)
+  assert.equal((await req('/healthz', {key: null})).status, 200)
+})
+
+test('price statistics never mix currencies', () => {
+  assert.deepEqual(stats([{price: 100, currency: 'USD'}, {price: 300, currency: 'USD'}, {price: 50, currency: 'GBP'}, {price: null, currency: 'USD'}]),
+    [{currency: 'USD', count: 2, median: 200, low: 100, high: 300}, {currency: 'GBP', count: 1, median: 50, low: 50, high: 50}])
+})

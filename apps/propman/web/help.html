@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help · Property Manager</title>
+<meta name="description" content="How to use Property Manager: start a workspace, add properties and leases, post rent, publish a listing, compare against public records, and use the command line, API and MCP.">
+<meta name="theme-color" content="#16302b">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="public">
+<header class="bar"><a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28">Property Manager</a><nav><a href="/listings">Listings</a><a href="/help.html" aria-current="page">Help</a><a href="/">Open the app</a></nav></header>
+<main class="doc">
+<h1>How to use Property Manager</h1>
+<p class="lede">Everything below works the same in the web app, the command line and through an AI agent. Pick whichever you like; they share one workspace.</p>
+
+<h2 id="start">1. Start a workspace</h2>
+<p>Open <a href="/">the app</a>, type your name or company, and press <b>Create workspace</b>. You are shown one <b>workspace key</b> (it starts with <code>pm_</code>). Save it in your password manager: it is the only way in, there is no email or password, and it cannot be recovered if lost. To open the workspace on another device, paste the key under <b>I have a key</b>. You can read it again any time under <b>Settings</b>.</p>
+
+<h2 id="records">2. Add what you own</h2>
+<ol>
+<li><b>Property</b>: a building or a parcel. Give it a name and its address. A US address is placed on the map for you, which is what market comparisons use. Mark it residential or commercial.</li>
+<li><b>Unit</b>: what you rent out. A whole house is one property with one unit. A fourplex has four. An office building has one per suite.</li>
+<li><b>Tenant</b>: a person, or a contact with a company for a commercial lease.</li>
+<li><b>Lease</b>: ties one unit to one tenant, with the rent, the start date and the day rent is due. The unit turns occupied. Commercial leases can be marked gross, modified gross, NNN or percentage.</li>
+</ol>
+
+<h2 id="rent">3. Each month</h2>
+<ol>
+<li>Press <b>Post this month's rent</b>. Every active lease is charged its rent once. Pressing it again does nothing, so you cannot double charge.</li>
+<li>When money arrives, press <b>Record payment</b> on that lease. The balance updates. A balance above zero means the tenant is behind.</li>
+<li>Add late fees or utilities with <b>Charge</b>, and what you spend with <b>Add expense</b>. The overview shows what came in and went out this year.</li>
+</ol>
+
+<h2 id="listing">4. Fill a vacancy</h2>
+<p>On a vacant unit press <b>List publicly</b>, set the price and publish. The listing appears on <a href="/listings">the listings page</a> with its own link to share. <b>Only the city, state and ZIP are published, never the street address, and never anything about a tenant.</b> Add a contact link under Settings so people can reach you. You can have AI draft the wording: it is sent the size, type and city only.</p>
+<p>Each listing is also an <a href="https://logicsrc.com/docs/openlisting">OpenListing</a> file, indexed at <a href="/.well-known/openlisting.json"><code>/.well-known/openlisting.json</code></a>, so open directories such as <a href="https://nichedb.dev/c/listings">nichedb.dev</a> can carry it. When the unit is let, press <b>Close listing</b>; it stays readable for 90 days marked as no longer available.</p>
+
+<h2 id="market">5. Compare with public records</h2>
+<p>The <b>Market</b> tab searches recorded sales, published listings, building permits and statistics such as mortgage rates, for homes and for commercial property. It needs no workspace. Press <b>Comps</b> on one of your properties to see what is recorded near it, with the median price.</p>
+<p>The data comes from <a href="https://nichedb.dev/c/housing">nichedb.dev</a>, which reads county and city open-data portals and other public sources. Coverage is by jurisdiction and grows over time; a place with no records shows none rather than a guess. Every row links to its source. This is public record, not an appraisal, and MLS feeds are not included because they are licensed.</p>
+
+<h2 id="cli">Command line</h2>
+<pre>npm i -g https://property.pit.world/propman-cli.tgz    # needs Node 22.6 or newer
+propman setup            # paste your key, or press Enter to make a workspace
+propman summary
+propman add-property --name "Pine Dr house" --address "1101 Pine Dr" --city Felton --region CA
+propman list-properties  # copy the id
+propman add-unit --property-id ID --label "Main house" --bedrooms 2 --market-rent 3200
+propman add-tenant --name "Sam Rivera"
+propman add-lease --unit-id ID --tenant-id ID --start-date 2026-01-01 --rent 3200
+propman post-rent
+propman rent-roll        # copy the lease id
+propman record-payment --lease-id ID --amount 3200
+propman market-search --kind sale --near "1101 Pine Dr, Felton, CA 95018"
+propman tui              # live dashboard; r refreshes, q quits</pre>
+<p><code>propman tools</code> lists every command and <code>propman COMMAND --help</code> its flags. Add <code>--json</code> for raw output. The key is kept in <code>~/.config/propman/config.json</code>, readable only by you.</p>
+
+<h2 id="mcp">AI agents (MCP)</h2>
+<p>The MCP endpoint is <code>https://property.pit.world/mcp</code>. Send your workspace key as a Bearer token. In Claude Code:</p>
+<pre>claude mcp add --transport http propman https://property.pit.world/mcp --header "Authorization: Bearer pm_YOUR_KEY"</pre>
+<p>For a client that only speaks stdio, run <code>propman mcp</code> after <code>propman setup</code>. Without a key an agent can still use <code>market_search</code>, <code>geocode</code> and <code>public_listings</code>.</p>
+
+<h2 id="api">API</h2>
+<pre>curl -s https://property.pit.world/api/v1/tools            # every action and what it takes
+curl -s https://property.pit.world/api/v1/properties -H "Authorization: Bearer pm_YOUR_KEY"
+curl -s https://property.pit.world/api/v1/tools/post_rent -H "Authorization: Bearer pm_YOUR_KEY" \
+  -H "Content-Type: application/json" -d '{"period":"2026-01"}'</pre>
+<p>Records also have plain REST routes: <code>GET</code>, <code>POST</code>, <code>PATCH</code> and <code>DELETE</code> on <code>/api/v1/properties</code>, <code>units</code>, <code>tenants</code>, <code>leases</code> and <code>tickets</code>.</p>
+
+<h2 id="privacy">Your data</h2>
+<ul>
+<li>A workspace is private to whoever holds its key. Nothing is public until you publish a listing, and a listing never includes a street address or tenant.</li>
+<li>Records are kept in a database on the <a href="https://c0mpute.com">c0mpute</a> network. Deleting a record deletes it for good.</li>
+<li>Keep sensitive tenant details (ID numbers, bank details) out of notes. This is a ledger, not a vault.</li>
+<li>Amounts are plain numbers in your own currency; the app shows them with a $ sign.</li>
+</ul>
+</main>
+</body>
+</html>

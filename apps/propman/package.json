@@ -1,0 +1,24 @@
+{
+  "name": "@profullstack/propman",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Property Manager: rentals and commercial property on c0mpute, with public market data from nichedb.dev",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.check.ts",
+    "pack-cli": "cd cli && npm pack --pack-destination ../web >/dev/null && mv ../web/propman-*.tgz ../web/propman-cli.tgz",
+    "dev": "node test/dev-server.ts"
+  },
+  "dependencies": {
+    "@profullstack/ai-providers": "0.3.3",
+    "@profullstack/footer": "latest",
+    "hono": "4.13.14"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14"
+  }
+}

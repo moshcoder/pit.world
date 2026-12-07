@@ -1,0 +1,180 @@
+import {Fault, period} from './core.ts'
+import {entities, schemaOf} from './model.ts'
+import type {Db} from './db.ts'
+import * as market from './market.ts'
+import {openListing, titleOf} from './listing.ts'
+
+/**
+ * Every action the app can take, defined once. The HTTP API, the MCP endpoint,
+ * the CLI and the PWA all call these by name, so they cannot drift apart.
+ */
+export type Ctx = {db: Db; ws: {id: string; name: string} | null; origin: string; ai?: (system: string, user: string) => Promise<{text: string; provider: string}>}
+export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
+
+const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
+const N = (description: string) => ({type: 'number', description})
+const ws = (c: Ctx) => c.ws!.id
+const address = (p: any) => [p.address, p.city, p.region, p.postal_code].filter(Boolean).join(', ')
+
+export const tools: Tool[] = [
+  {
+    name: 'summary', description: 'The whole portfolio at a glance: properties, units, occupancy, monthly rent, what tenants owe, collected and spent this year, open maintenance.',
+    properties: {}, required: [], run: c => c.db.summary(ws(c)),
+  },
+]
+
+for (const [name, e] of Object.entries(entities)) {
+  const full = schemaOf(name), part = schemaOf(name, true)
+  const filters = Object.fromEntries(Object.entries(e.fields).filter(([, f]) => f.type === 'uuid' || f.type === 'enum').map(([k, f]) => [k, S(`Only ${name} with this ${k}`, f.values ? {enum: [...f.values]} : {})]))
+  tools.push(
+    {name: `list_${name}`, description: `List ${name}. Each is ${e.label}.`, properties: filters, required: [], run: (c, a) => c.db.list(ws(c), name, a)},
+    {
+      name: `add_${e.one}`, description: `Add ${e.label}.` + (name === 'properties' ? ' A US street address is placed on the map for you, which is what market comparisons use.' : name === 'leases' ? ' The unit becomes occupied.' : ''),
+      properties: full.properties, required: full.required,
+      run: async (c, a) => {
+        if (name === 'properties' && a.lat === undefined && a.address && (a.country ?? 'US') === 'US') {
+          const g = await market.geocode(address(a)).catch(() => null)
+          if (g) a = {...a, lat: g.lat, lon: g.lon, city: a.city ?? g.city, region: a.region ?? g.region, postal_code: a.postal_code ?? g.postal_code}
+        }
+        return c.db.create(ws(c), name, a)
+      },
+    },
+    {
+      name: `update_${e.one}`, description: `Change fields of ${e.label}. Send only what changes.`,
+      properties: {id: S(`The ${e.one} id`), ...part.properties}, required: ['id'],
+      run: (c, {id, ...rest}) => c.db.update(ws(c), name, id, rest),
+    },
+  )
+}
+
+tools.push(
+  {
+    name: 'delete_record', description: 'Delete one record for good. Deleting a property also deletes its units, leases, ledger and tickets; deleting a unit or tenant deletes its leases.',
+    properties: {type: S('What to delete', {enum: [...Object.values(entities).map(e => e.one), 'ledger_entry']}), id: S('Its id')}, required: ['type', 'id'],
+    run: (c, a) => {
+      if (a.type === 'ledger_entry') return c.db.removeEntry(ws(c), a.id)
+      const name = Object.keys(entities).find(k => entities[k].one === a.type)
+      if (!name) throw new Fault(400, 'type must be property, unit, tenant, lease, ticket or ledger_entry.')
+      return c.db.remove(ws(c), name, a.id)
+    },
+  },
+  {
+    name: 'end_lease', description: 'End an active lease. The unit becomes vacant. The lease and its ledger stay on record.',
+    properties: {lease_id: S('The lease id'), end_date: S('Last day (YYYY-MM-DD); today when left out')}, required: ['lease_id'],
+    run: (c, a) => c.db.endLease(ws(c), a.lease_id, a.end_date),
+  },
+  {
+    name: 'rent_roll', description: 'Every lease with its property, unit, tenant, monthly rent and what the tenant currently owes (balance above zero means behind).',
+    properties: {status: S('active (default), ended or all', {enum: ['active', 'ended', 'all']})}, required: [],
+    run: (c, a) => c.db.rentRoll(ws(c), a.status ?? 'active'),
+  },
+  {
+    name: 'post_rent', description: 'Charge every active lease its rent for one month. Safe to repeat: a lease is charged once per month.',
+    properties: {period: S('The month, YYYY-MM; this month when left out')}, required: [],
+    run: (c, a) => c.db.postRent(ws(c), period(a.period)),
+  },
+  {
+    name: 'record_payment', description: 'Record money received from a tenant against a lease.',
+    properties: {lease_id: S('The lease id'), amount: N('Amount received'), date: S('Date received (YYYY-MM-DD); today when left out'), memo: S('Note, e.g. "check 1042"')}, required: ['lease_id', 'amount'],
+    run: (c, a) => c.db.addEntry(ws(c), {...a, kind: 'payment'}),
+  },
+  {
+    name: 'add_charge', description: 'Charge a tenant something other than monthly rent: a late fee, utilities, damage, CAM for a commercial lease.',
+    properties: {lease_id: S('The lease id'), amount: N('Amount'), category: S('e.g. late-fee, utilities, cam, damage'), date: S('Date (YYYY-MM-DD); today when left out'), memo: S('Note')}, required: ['lease_id', 'amount'],
+    run: (c, a) => c.db.addEntry(ws(c), {...a, kind: 'charge'}),
+  },
+  {
+    name: 'add_expense', description: 'Record money you spent on a property: repairs, tax, insurance, utilities, mortgage.',
+    properties: {property_id: S('The property id'), amount: N('Amount'), category: S('e.g. repairs, tax, insurance, utilities, mortgage'), date: S('Date (YYYY-MM-DD); today when left out'), memo: S('Note')}, required: ['property_id', 'amount'],
+    run: (c, a) => c.db.addEntry(ws(c), {...a, kind: 'expense'}),
+  },
+  {
+    name: 'list_ledger', description: 'Charges, payments and expenses, newest first.',
+    properties: {lease_id: S('Only this lease'), property_id: S('Only this property'), limit: N('How many, up to 1000 (default 100)')}, required: [],
+    run: (c, a) => c.db.ledger(ws(c), a),
+  },
+  {
+    name: 'publish_listing', description: 'Put a unit on the public listings page, and in the OpenListing index other directories read. The street address is never published, only city, state and ZIP. Tenant details are never published.',
+    properties: {unit_id: S('The unit id'), offer_type: S('rent (default), lease (commercial) or sale', {enum: ['rent', 'lease', 'sale']}), price: N('Monthly rent or sale price; the unit\'s market rent when left out'), title: S('Headline; written for you when left out'), description: S('Description'), available_from: S('Date it is available (YYYY-MM-DD)')}, required: ['unit_id'],
+    run: async (c, a) => { const r = await c.db.publish(ws(c), a); return {url: `${c.origin}/listings/${r.id}`, listing: openListing(c.origin, r)} },
+  },
+  {
+    name: 'close_listing', description: 'Mark a published listing closed (let or sold), pending or withdrawn. A closed listing stays readable for 90 days so directories learn it is gone.',
+    properties: {unit_id: S('The unit id'), status: S('closed (default), pending or withdrawn', {enum: ['closed', 'pending', 'withdrawn']})}, required: ['unit_id'],
+    run: async (c, a) => { const r = await c.db.closeListing(ws(c), a.unit_id, a.status ?? 'closed'); return {url: `${c.origin}/listings/${r.id}`, status: r.status} },
+  },
+  {
+    name: 'draft_listing', description: 'Have AI draft a headline and description for a unit from its facts (bedrooms, area, city). Only those facts are sent, never the address or tenant. Nothing is saved or published: pass the result to publish_listing.',
+    properties: {unit_id: S('The unit id'), notes: S('Anything to mention, e.g. "new roof, walk to the park"')}, required: ['unit_id'],
+    run: async (c, a) => {
+      if (!c.ai) throw new Fault(503, 'AI drafting is not configured on this server.')
+      if (a.notes !== undefined && (typeof a.notes !== 'string' || a.notes.length > 600)) throw new Fault(400, 'notes must be text of up to 600 characters.')
+      const u = await c.db.get(ws(c), 'units', a.unit_id), p = await c.db.get(ws(c), 'properties', u.property_id)
+      const facts = {kind: p.kind, use: p.use, bedrooms: u.bedrooms, bathrooms: u.bathrooms, square_feet: u.floor_area, year_built: p.year_built, city: p.city, state: p.region, monthly_rent: u.market_rent, landlord_notes: a.notes}
+      const {text, provider} = await c.ai('You write honest property listings for a landlord. Use only the facts given; never invent features, schools, views or distances. Reply with exactly two parts: a headline of at most 12 words on the first line, then a blank line, then a description of 60 to 110 words in plain sentences. No emoji, no exclamation marks, no markdown.',
+        'Facts (absent means unknown, do not mention it):\n' + JSON.stringify(Object.fromEntries(Object.entries(facts).filter(([, v]) => v != null && v !== ''))))
+      const [head, ...rest] = text.trim().split(/\n+/)
+      return {title: head.replace(/^["#*\s]+|["*\s]+$/g, '').slice(0, 140), description: rest.join(' ').trim().slice(0, 4000), written_by: provider, saved: false}
+    },
+  },
+  {
+    name: 'property_comps', description: 'Public records near one of your properties, from nichedb.dev: recent sales, listings and building permits, matched to its use (residential or commercial), with the median price. Looks within the radius first, then the same city, then the same state.',
+    properties: {property_id: S('The property id'), kind: S('sale (default), listing, permit or statistic', {enum: market.MARKET_KINDS}), radius_km: N('Search radius in km (default 10)'), limit: N('How many, up to 50 (default 20)')}, required: ['property_id'],
+    run: async (c, a) => {
+      const p = await c.db.get(ws(c), 'properties', a.property_id)
+      if (p.lat == null && !p.city && !p.region) throw new Fault(400, 'This property has no address yet. Add its city and state (update_property) so it can be compared.')
+      const use = ['residential', 'commercial', 'industrial', 'land', 'mixed'].includes(p.use) ? p.use : undefined
+      const place = {lat: p.lat ?? undefined, lon: p.lon ?? undefined, city: p.city, region: p.region, radius_km: a.radius_km, limit: a.limit}
+      // Public records are uneven: an area may publish sales but not say what each property is used for, or publish
+      // listings but no sales. Rather than show nothing, widen one step at a time and say what was widened.
+      const tries: [string, string | undefined, string | undefined][] = [[a.kind ?? 'sale', use, undefined]]
+      if (use) tries.push([a.kind ?? 'sale', undefined, `No records marked ${use} here, so these are records of every use.`])
+      if (!a.kind) tries.push(['listing', undefined, 'No recorded sales are published for this area yet, so these are current listings instead.'])
+      let r: any = {scope: 'none', results: []}, note: string | undefined
+      for (const [kind, u, say] of tries) {
+        r = await market.search({...place, kind, use: u})
+        if (r.results.length) { note = say; break }
+        note = r.note
+      }
+      return {property: p.name, scope: r.scope, prices: market.stats(r.results), note, results: r.results}
+    },
+  },
+  {
+    name: 'workspace', description: 'Read or change the workspace: its name (shown as the landlord on public listings) and the contact link shown on listings.',
+    properties: {name: S('New name'), contact: S('An https:// or mailto: link people can reach you at')}, required: [],
+    run: (c, a) => a.name || a.contact ? c.db.updateWorkspace(ws(c), a) : Promise.resolve(c.ws),
+  },
+  {
+    name: 'market_search', open: true, description: 'Search public property data from nichedb.dev without an account: recorded sales, listings, building permits and statistics such as mortgage rates and rents, residential and commercial. Give words to search, or a place (a US street address in near, or city and region).',
+    properties: {q: S('Words to search for, e.g. a street or a town'), kind: S('sale, listing, permit or statistic', {enum: market.MARKET_KINDS}), use: S('residential, commercial, industrial, land or mixed', {enum: market.MARKET_USES}), near: S('A US street address to search around'), city: S('City'), region: S('State, e.g. CA'), lat: N('Latitude'), lon: N('Longitude'), radius_km: N('Radius in km (default 10)'), limit: N('How many, up to 50 (default 20)')}, required: [],
+    run: async (_c, a) => { const r = await market.search(a); return {...r, prices: market.stats(r.results)} },
+  },
+  {
+    name: 'geocode', open: true, description: 'Place a US street address on the map (US Census Bureau geocoder).',
+    properties: {address: S('Full street address')}, required: ['address'],
+    run: async (_c, a) => (await market.geocode(a.address)) ?? {found: false, note: 'No match. The lookup covers US street addresses.'},
+  },
+  {
+    name: 'public_listings', open: true, description: 'Units landlords have published here, as OpenListing documents: to rent, to lease or for sale.',
+    properties: {}, required: [],
+    run: async c => (await c.db.listings()).filter(r => r.status === 'available' || r.status === 'pending').map(r => ({title: titleOf(r), ...openListing(c.origin, r)})),
+  },
+)
+
+export const byName = new Map(tools.map(t => [t.name, t]))
+
+/** Run one tool by name after checking its arguments. This is the only way in. */
+export async function call(c: Ctx, name: string, args: unknown) {
+  const t = byName.get(name)
+  if (!t) throw new Fault(404, `Unknown tool "${name}".`)
+  if (!t.open && !c.ws) throw new Fault(401, 'This needs your workspace key. Create a workspace in the app, or run "propman setup".')
+  const a = args ?? {}
+  if (typeof a !== 'object' || Array.isArray(a)) throw new Fault(400, 'Arguments must be an object.')
+  const unknown = Object.keys(a).find(k => !(k in t.properties))
+  if (unknown) throw new Fault(400, `${name} does not take "${unknown}". It takes: ${Object.keys(t.properties).join(', ') || 'nothing'}.`)
+  const missing = t.required.find(k => (a as any)[k] === undefined || (a as any)[k] === '')
+  if (missing) throw new Fault(400, `${name} needs ${missing}: ${t.properties[missing].description}.`)
+  return t.run(c, a)
+}
+
+export const describe = () => tools.map(t => ({name: t.name, description: t.description, needsKey: !t.open, inputSchema: {type: 'object', properties: t.properties, required: t.required, additionalProperties: false}}))
