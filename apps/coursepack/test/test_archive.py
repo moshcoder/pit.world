@@ -74,6 +74,25 @@ class ArchiveTests(unittest.TestCase):
             p=Path(d)/'jar';p.write_text('# Netscape HTTP Cookie File\n.coursera.org\tTRUE\t/\tTRUE\t2147483647\tCAUTH\tc\nwww.udemy.com\tFALSE\t/\tTRUE\t2147483647\taccess_token\tu\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tsessionid\te\n.notcoursera.org\tTRUE\t/\tTRUE\t2147483647\tx\ty\n')
             self.assertEqual([c.name for c in A.site_cookies(None,str(p),'coursera.org')],['CAUTH'])
             self.assertEqual([c.name for c in A.site_cookies(None,str(p),'udemy.com')],['access_token'])
+    def test_published_video_downloads_from_the_blocks_api(self):
+        mp4={'encoded_videos':{'hls':{'url':'https://edx-video.net/a/master.m3u8'},'mobile_low':{'url':'https://edx-video.net/a/low.mp4'},'desktop_mp4':{'url':'https://edx-video.net/a/desktop.mp4'}},'transcripts':{'es':'https://courses.edx.org/t/es','en':'https://courses.edx.org/t/en'},'only_on_web':False}
+        items,_=A.published({'display_name':'Lecture 1','student_view_data':mp4})
+        self.assertEqual([(i['kind'],i['url'],i['ext']) for i in items],[('video','https://edx-video.net/a/desktop.mp4','.mp4'),('transcript','https://courses.edx.org/t/en','.srt')])
+        tube,_=A.published({'display_name':'L2','student_view_data':{'encoded_videos':{'youtube':{'url':'https://www.youtube.com/watch?v=abcdefghijk'}},'transcripts':{}}})
+        self.assertEqual([(i['kind'],i.get('via')) for i in tube],[('video','youtube')])
+        self.assertEqual(A.published({'student_view_data':{'only_on_web':True,'encoded_videos':mp4['encoded_videos']}}),([],'Video plays on the web only'))
+        self.assertEqual(A.published({'student_view_data':{'encoded_videos':{'hls':{'url':'https://edx-video.net/a/master.m3u8'}},'transcripts':{'en':'https://evil.example/t'}}})[0],[])
+        self.assertEqual(A.published({'type':'video'}),(None,''))
+        class Api(Fixture):
+            def data(self,u):
+                if u.endswith('/me') or '/outline/' in u:return super().data(u)
+                assert 'student_view_data=video' in u
+                return {'root':'c','blocks':{'c':{'type':'course','children':['a','b','w']},'a':{'type':'video','display_name':'Lecture 1','student_view_data':mp4},'b':{'type':'video','display_name':'Old style','student_view_url':'https://courses.edx.org/xblock/v'},'w':{'type':'video','display_name':'Web','student_view_data':{'only_on_web':True}}}}
+        out,err=io.StringIO(),io.StringIO()
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err): items,miss=A.discover(Api(),CID)
+        self.assertEqual([(i['kind'],i['section']) for i in items],[('handout','Course handouts'),('video','Lecture 1'),('transcript','Lecture 1'),('video','Old style'),('transcript','Old style')])
+        self.assertEqual(miss,[{'section':'Web','reason':'Video plays on the web only'}])
+        self.assertEqual(out.getvalue(),'');self.assertIn('Found 5 files',err.getvalue());self.assertNotIn('sig=private',err.getvalue())
     def test_signin_report_names_sites_only(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'jar';p.write_text('# Netscape HTTP Cookie File\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tedxloggedin\ttrue\n.coursera.org\tTRUE\t/\tTRUE\t2147483647\t_ga\tanonymous\n')

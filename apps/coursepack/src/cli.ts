@@ -6,8 +6,8 @@ import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {fileURLToPath} from 'node:url'
 import {homedir} from 'node:os'
-import {resolve,join,dirname} from 'node:path'
-import {mkdir,access,readFile,writeFile,chmod} from 'node:fs/promises'
+import {resolve,join,dirname,basename,delimiter} from 'node:path'
+import {mkdir,access,readFile,writeFile,chmod,rm,realpath,constants} from 'node:fs/promises'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {source,uuid,objectRef,Fault} from './core.ts'
 import {rpc} from './rpc.ts'
@@ -51,7 +51,7 @@ const put=async(file:string,signal?:AbortSignal)=>{
   const out=await run('c0mpute',['storage','put',resolve(file)],signal)
   const ref=out.match(/\bc0p1:[a-f0-9]{20}\b/)?.[0];return objectRef(ref)
 }
-const program=new Command().name('coursepack').version('0.2.0').description('Create personal offline archives and manage your c0mpute queue.')
+const program=new Command().name('coursepack').version('0.3.0').description('Create personal offline archives and manage your c0mpute queue.')
 options(program.command('fetch <url>')).description('Download a course or video to a ZIP on this machine, right now').option('--links-file <tsv>','Use explicit edX download links from a local file').option('-o, --output <zip>','Destination ZIP','coursepack.zip').option('--store','Also save to c0mpute private storage').action(async(url,o)=>{
   const v=await capture(url,resolve(o.output),o)
   if(o.store){console.error('Saved '+v.archive);v.object_ref=await put(v.archive)}
@@ -72,6 +72,60 @@ program.command('setup').description('Save the workspace key, service URL and br
   process.env.COURSEPACK_KEY=key;if(o.url)process.env.COURSEPACK_URL=o.url
   try{await client().list();console.error('The service at '+service()+' accepted the key.')}catch(e){console.error('Saved, but the check failed: '+(e as Error).message);process.exitCode=1}
 })
+// Sign-in pages for `coursepack login`. The window uses CoursePack's own browser profile, never your everyday one.
+const sites:Record<string,[string,string]>={edx:['edX','https://authn.edx.org/login'],coursera:['Coursera','https://www.coursera.org/?authMode=login'],udemy:['Udemy','https://www.udemy.com/join/login-popup/']}
+const runnable=async(p:string)=>{try{await access(p,constants.X_OK);return true}catch{return false}}
+async function loginBrowser(){
+  const home=homedir(), named=process.env.COURSEPACK_LOGIN_BROWSER
+  const list=named?[named]:[join(home,'.local/lib/tronbrowser/current/engine/chrome'),join(home,'.local/lib/tronbrowser/tronbrowser/engine/chrome'),'google-chrome','google-chrome-stable','brave-browser','microsoft-edge','microsoft-edge-stable','chromium','chromium-browser','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Chromium.app/Contents/MacOS/Chromium','/Applications/Brave Browser.app/Contents/MacOS/Brave Browser']
+  for(const c of list){
+    const found=c.includes('/')?(await runnable(c)?c:null):(await Promise.all((process.env.PATH||'').split(delimiter).filter(Boolean).map(async d=>await runnable(join(d,c))?join(d,c):null))).find(Boolean)
+    if(found)return found
+  }
+  throw Error(named?'COURSEPACK_LOGIN_BROWSER is not a program that can be run: '+named:'No Chrome, Chromium, Brave or Edge found for the sign-in window. Install one, or set COURSEPACK_LOGIN_BROWSER to its path. Without a screen, sign in on another computer and use --cookies.')
+}
+async function loginProfile(bin:string){
+  // A snap browser cannot write to hidden folders in your home directory.
+  let real=bin;try{real=await realpath(bin)}catch{}
+  const snap=bin.startsWith('/snap/')||real.includes('/snapd')||real.startsWith('/snap/')
+  const dir=snap?join(homedir(),'snap',basename(bin),'common','coursepack-browser'):join(dirname(conf()),'browser')
+  const n=basename(bin).toLowerCase(), name=n.includes('brave')?'brave':n.includes('edge')?'edge':n.includes('google')?'chrome':'chromium'
+  return {dir,spec:name+':'+join(dir,'Default')}
+}
+const signedIn=async(spec:string):Promise<Record<string,boolean>>=>{try{return JSON.parse(await new Promise<string>((ok,fail)=>{
+  const p=spawn(py,[engine,'--signin','--browser',spec],{stdio:['ignore','pipe','ignore']});let s='';p.stdout.on('data',c=>{s+=c});p.on('error',fail);p.on('close',n=>n===0?ok(s):fail(Error('check failed')))
+}))}catch{return {}}}
+program.command('login [site]').description('Sign in to a course site (edx, coursera or udemy) in a CoursePack browser window').option('--wait <minutes>','Give up after this many minutes','15').action(async(site,o)=>{
+  const k=String(site||'').toLowerCase()
+  if(!sites[k])throw Error('Say which site: coursepack login edx   |   coursepack login coursera   |   coursepack login udemy')
+  const [label,page]=sites[k], bin=await loginBrowser(), {dir,spec}=await loginProfile(bin)
+  await mkdir(dir,{recursive:true,mode:0o700})
+  console.error('Opening a browser window for '+label+'.\n  1. Sign in the way you normally do (Google sign-in works).\n  2. Open one of your courses to make sure you are in.\n  3. Come back here. This command finishes by itself once it sees the sign-in.')
+  // The basic password store keeps this profile readable without a desktop keyring, so a background worker can use it.
+  const child=spawn(bin,['--user-data-dir='+dir,'--no-first-run','--no-default-browser-check',...(process.platform==='linux'?['--password-store=basic']:[]),page],{stdio:'ignore',detached:true})
+  let closed=false;child.on('error',()=>{closed=true});child.on('close',()=>{closed=true});child.unref()
+  const until=Date.now()+Math.max(1,Number(o.wait)||15)*60000
+  let ok=false
+  while(Date.now()<until){
+    const was=closed
+    await sleep(was?500:3000)
+    ok=(await signedIn(spec))[label]===true
+    if(ok||was)break
+  }
+  if(!ok){console.error(closed?'The window closed and no '+label+' sign-in was found. Run the command again and finish signing in before closing it.':'Still no '+label+' sign-in after waiting. Run the command again when you are ready.');process.exitCode=1;return}
+  await save({COURSEPACK_BROWSER:spec})
+  const all=await signedIn(spec)
+  console.error('Signed in to '+label+'. You can close the browser window.\nCoursePack will use this sign-in from now on: '+Object.entries(all).map(([s,v])=>s+(v?' yes':' no')).join(', ')+'.\nNext: coursepack fetch \'COURSE-URL\' -o course.zip')
+})
+program.command('logout').description('Forget every sign-in made with coursepack login').action(async()=>{
+  const dirs=[join(dirname(conf()),'browser'),...['chromium','brave'].map(n=>join(homedir(),'snap',n,'common','coursepack-browser'))]
+  for(const d of dirs)await rm(d,{recursive:true,force:true})
+  if(dirs.some(d=>(process.env.COURSEPACK_BROWSER||'').includes(d))){
+    const lines=(await readFile(conf(),'utf8').catch(()=>'')).split('\n').filter(l=>l.trim()&&!l.startsWith('COURSEPACK_BROWSER='))
+    await writeFile(conf(),lines.join('\n')+'\n',{mode:0o600})
+  }
+  console.error('Signed out. The CoursePack browser profile was deleted.')
+})
 program.command('key').description('Print the workspace key saved on this machine (paste it into the website)').action(()=>{
   if(!process.env.COURSEPACK_KEY)throw new Fault(401,'No workspace key on this machine yet. Run: coursepack setup')
   console.log(process.env.COURSEPACK_KEY)
@@ -87,11 +141,11 @@ program.command('doctor').description('Check this machine: key, service, downloa
   await check('ffmpeg',true,async()=>(await run('ffmpeg',['-version'])).split('\n')[0].split(' Copyright')[0])
   await check('c0mpute (only for the queue and --store)',false,async()=>first(await run('c0mpute',['--version'])))
   const browser=process.env.COURSEPACK_BROWSER
-  await check('browser profile',false,()=>{if(!browser)throw Error('not saved. Run: coursepack setup --browser firefox   (or pass --browser on each command)');return browser})
+  await check('browser profile',false,()=>{if(!browser)throw Error('no sign-in yet. Run: coursepack login edx   (or coursera, udemy)');return browser})
   if(browser)await check('course sign-ins in that browser',false,async()=>{
     let v:Record<string,boolean>
     try{v=JSON.parse(await run(py,[engine,'--signin','--browser',browser]))}catch{throw Error('could not read that browser profile. Check the name or path saved with: coursepack setup --browser ...')}
-    return Object.entries(v).map(([site,ok])=>site+(ok?' signed in':' NOT signed in')).join(', ')
+    return Object.entries(v).map(([site,ok])=>site+(ok?' signed in':' NOT signed in (coursepack login '+site.toLowerCase()+')')).join(', ')
   })
   if(bad)process.exitCode=1
 })

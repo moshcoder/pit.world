@@ -34,17 +34,31 @@ The key is created once, when the service is deployed, and is the service's `COU
 | Someone else deployed the service | Ask them for it, or read `COURSEPACK_KEY` from the team vault (`logicsrc teams export profullstack coursepack prod`). |
 | You are deploying a new service | `coursepack setup --new-key` creates one and saves it here. Give the same value to the service as `COURSEPACK_KEY` (see "Deploy on c0mpute.com"). |
 
-Save the key on this computer, along with the browser you are signed in to your courses with:
+Save the key on this computer:
 
 ```sh
-coursepack setup --browser firefox
+coursepack setup
 ```
 
 It asks you to paste the key, checks that the service accepts it, and writes `~/.config/coursepack/worker.env` (readable only by you). Every `coursepack` command reads that file, so there is nothing to export.
 
-For `--browser` use `firefox`, `chrome`, `chromium`, `brave`, `edge` or `safari`. For a browser installed somewhere unusual, add its profile folder, for example `chromium:$HOME/snap/chromium/common/chromium/Default`.
+You only need the key for the website and the queue. `coursepack fetch` works without it.
 
-### 3. Check that everything works
+### 3. Sign in to your course site
+
+```sh
+coursepack login edx        # or: coursepack login coursera   /   coursepack login udemy
+```
+
+A browser window opens on the site's sign-in page. Sign in the way you normally do (Google sign-in and two-step codes work), open one of your courses, and go back to the terminal. The command finishes by itself when it sees the sign-in, and every later command uses it. Run it once per site.
+
+The window is CoursePack's own browser profile, kept in `~/.config/coursepack/browser`. Your everyday browser is not touched, and the sign-in never leaves this computer. `coursepack logout` deletes it. Sign-ins expire after days or weeks: when a download says you are not signed in, run `coursepack login` again.
+
+It needs Chrome, Chromium, Brave or Edge installed. To pick one, add `COURSEPACK_LOGIN_BROWSER=/path/to/browser` to `~/.config/coursepack/worker.env`.
+
+Already signed in with your normal browser and would rather use that? Skip `login` and save it instead: `coursepack setup --browser firefox` (or `chrome`, `chromium`, `brave`, `edge`, `safari`, or `chromium:/path/to/profile`).
+
+### 4. Check that everything works
 
 ```sh
 coursepack doctor
@@ -52,15 +66,17 @@ coursepack doctor
 
 It reports the key, the service, yt-dlp, FFmpeg, c0mpute, and which course sites your browser is signed in to. Fix anything marked `FAIL` before going on.
 
-### 4. Download a course
+### 5. Download a course
 
-Sign in to the course site in your browser and make sure you can open the course. Then use either way.
+Use either way.
 
 Straight to a file on this computer:
 
 ```sh
 coursepack fetch 'https://learning.edx.org/course/course-v1:ORG+CODE+RUN/home' -o ~/Downloads/course.zip
 ```
+
+It prints what it is doing as it goes: the outline, how many files it found, then one line per file. A course with a few hours of video takes several minutes and a few GB.
 
 Or through the queue: paste the address on the website and press **Queue archive** (the website asks for the workspace key from step 2), or type `coursepack queue 'URL'`. A queued job waits until your worker is running:
 
@@ -74,6 +90,8 @@ Leave it running. Finished ZIPs are kept in `~/Downloads/coursepack`. Unzip one 
 
 | I want to | Type this |
 | --- | --- |
+| Sign in to a course site | `coursepack login edx` (or `coursera`, `udemy`) |
+| Forget those sign-ins | `coursepack logout` |
 | See my workspace key | `coursepack key` |
 | Check that everything is working | `coursepack doctor` |
 | Check a link before downloading | `coursepack inspect 'URL'` |
@@ -133,7 +151,9 @@ A service does not see your desktop session. On KDE add `XDG_CURRENT_DESKTOP=KDE
 | "Enter your workspace key" on the website | The key is missing or wrong. Print it with `coursepack key` and paste it again. |
 | `coursepack: command not found` | Run `./scripts/install-worker.sh`, or use `./coursepack` from this directory. |
 | A job stays on "Waiting for your worker" | The worker is not running. Type `coursepack worker`. |
-| "HTTP 401" or "No sign-in found" | You are not signed in to that course site in the browser the worker uses. Sign in, then `coursepack doctor`. |
+| "HTTP 401" or "No sign-in found" | The sign-in is missing or expired. Run `coursepack login edx` (or `coursera`, `udemy`), then `coursepack doctor`. |
+| `coursepack login` says no browser was found | Install Chrome, Chromium, Brave or Edge, or set `COURSEPACK_LOGIN_BROWSER` to its path. |
+| It seems to hang | It prints progress as it works. If nothing has printed for several minutes, press Ctrl+C and run `coursepack doctor`. |
 | "cannot decrypt v11 cookies" | See the note about `XDG_CURRENT_DESKTOP` above. |
 | "No downloadable materials found" | The course offers no downloads to your account, or its lectures are DRM-protected. CoursePack does not remove DRM. |
 | The ZIP is missing lectures | Open `index.html` in the ZIP and read the Skipped list. "Archive size budget exceeded" means raise `--max-gib`. |
@@ -157,7 +177,7 @@ Sign in to the course using the browser profile you will select. The long form, 
 
 For Firefox, use `--browser firefox`. Use `--username YOUR_EDX_USERNAME` if edX cannot identify the signed-in user automatically. A local Netscape-format edX cookie file is an alternative (`--cookies "$HOME/edx-cookies.txt"`). Protect it with mode 0600 and remove it when you are done. Never send cookies or your browser profile to the service. The installer installs current yt-dlp into its own virtual environment. Re-run it to pick up extractor fixes.
 
-The edX adapter encodes the full course key, requests the learner-specific blocks tree, walks the units in course order, and reads their student-view download anchors and course-outline handouts. It fetches those resources directly over HTTPS. Generic video URLs go to yt-dlp, which can use FFmpeg for supported media. EdX browser cookies are scoped to edX hosts. They are never passed to the generic video extractor. Coursera and Udemy are covered in their own section below. Do not prefix URL values with a shell prompt or another command.
+The edX adapter encodes the full course key, requests the learner-specific blocks tree, and walks the units in course order. For each video it takes the MP4 and transcript the course publishes for offline use in that API (the same data the edX apps read); a video published only as a YouTube embed is fetched from YouTube with yt-dlp, without your edX cookies. Videos the course marks web-only are skipped and listed. It also reads the units' download anchors and the course-outline handouts. It fetches those resources directly over HTTPS. Generic video URLs go to yt-dlp, which can use FFmpeg for supported media. EdX browser cookies are scoped to edX hosts. They are never passed to the generic video extractor. Coursera and Udemy are covered in their own section below. Do not prefix URL values with a shell prompt or another command.
 
 Extract the ZIP and open `index.html`. The archive includes the files and a `manifest.json` with unit names, sizes and skipped reasons. Partial success produces a ZIP. Zero successful files or expired access with no downloads produces an error. Existing ZIPs are preserved. The default input budget is 12 GiB per archive, configurable with `--max-gib N`. Reserve disk space for the in-progress ZIP and its largest resource. Archives and browser downloads can also be limited by available RAM and c0mpute storage quotas.
 

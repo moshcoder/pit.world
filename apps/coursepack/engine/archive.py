@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse as U
 import urllib.request as R
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -128,7 +129,7 @@ class Session:
                 jar.set_cookie(c)
         self.client = R.build_opener(R.ProxyHandler({}),PublicHandler(),R.HTTPCookieProcessor(jar), Redirect())
     def open(self, value):
-        return self.client.open(R.Request(url(value), headers={"User-Agent":"CoursePack/0.2 (personal offline download)", "Accept-Encoding":"identity"}), timeout=40)
+        return self.client.open(R.Request(url(value), headers={"User-Agent":"CoursePack/0.3 (personal offline download)", "Accept-Encoding":"identity"}), timeout=40)
     def body(self, value, maximum=16*1024**2):
         with self.open(scope_url(value)) as f:
             scope_url(f.geturl())
@@ -195,12 +196,48 @@ def walk(tree):
         yield b, " / ".join(path + ([title] if not path or path[-1]!=title else []))
         stack.extend((k,path) for k in reversed(b.get("children", [])))
 
+def say(message):
+    """Progress for the person watching. stdout stays reserved for the final JSON result."""
+    print(message, file=sys.stderr, flush=True)
+
+ENCODINGS = ("desktop_mp4", "desktop_webm", "mobile_high", "mobile_low", "fallback")
+YOUTUBE = {"www.youtube.com", "youtube.com", "youtu.be", "m.youtube.com"}
+
+def published(b):
+    """Video and transcript the course publishes for offline use in the blocks API, as the edX apps read them.
+    Returns (items, reason): items is None when the API carried no video data for this block."""
+    d = b.get("student_view_data")
+    if not isinstance(d, dict): return None, ""
+    if d.get("only_on_web"): return [], "Video plays on the web only"
+    name, found = b.get("display_name") or "Video", []
+    enc = d.get("encoded_videos") if isinstance(d.get("encoded_videos"), dict) else {}
+    def link(key):
+        v = enc.get(key)
+        try: return url(v.get("url")) if isinstance(v, dict) and v.get("url") else None
+        except ValueError: return None
+    for key in ENCODINGS:
+        u = link(key)
+        ext = Path(U.unquote(U.urlsplit(u).path)).suffix.lower() if u else ""
+        if u and ext in VIDEOS:
+            found.append({"url": u, "name": name, "kind": "video", "ext": ext}); break
+    else:
+        u = link("youtube")
+        if u and U.urlsplit(u).hostname in YOUTUBE:
+            found.append({"url": u, "name": name, "kind": "video", "ext": ".mp4", "via": "youtube"})
+    tr = d.get("transcripts") if isinstance(d.get("transcripts"), dict) else {}
+    lang = "en" if "en" in tr else next((k for k in sorted(tr) if k.lower().startswith("en")), next(iter(sorted(tr)), None))
+    if lang:
+        try: found.append({"url": scope_url(tr[lang]), "name": name + " transcript (" + slug(lang) + ")", "kind": "transcript", "ext": ".srt"})
+        except (ValueError, TypeError): pass
+    return found, "No downloadable encoding published for this video"
+
 def discover(session, cid, username=None):
     if not username:
         me = session.data(LMS + "/api/user/v1/me")
         username = me.get("username") if isinstance(me,dict) else None
     if not username: raise ValueError("Could not identify learner. Pass --username with your edX username and local sign-in.")
-    q = U.urlencode(dict(course_id=cid, username=username, depth="all", requested_fields="children", return_type="dict"))
+    q = U.urlencode(dict(course_id=cid, username=username, depth="all", requested_fields="children,student_view_data", student_view_data="video", return_type="dict"))
+    say("Reading the course outline from edX...")
     tree = session.data(LMS + "/api/courses/v1/blocks/?" + q)
     out, skipped, seen = [], [], set()
     def add(markup, origin, section):
@@ -218,17 +255,49 @@ def discover(session, cid, username=None):
             raw = session.body(LMS+"/courses/"+U.quote(cid,safe=":+")+"/info").decode(errors="replace")
             add(raw,LMS+"/courses/"+cid+"/info","Course handouts")
     except (ValueError,OSError,AttributeError): skipped.append({"section":"Course handouts","reason":"Handout page unavailable"})
-    for b,section in walk(tree):
+    units = list(walk(tree))
+    api = lambda b: b.get("type") == "video" and isinstance(b.get("student_view_data"), dict)
+    pages = [b for b,_ in units if b.get("type") in ("video","html") and not api(b)]
+    say(f"Outline: {len(units)} units, {sum(b.get('type')=='video' for b,_ in units)} videos. Reading {len(pages)} unit pages for download links...")
+    def load(b):
+        try:
+            origin = scope_url(U.urljoin(LMS,b["student_view_url"]))
+            return origin, session.body(origin).decode(errors="replace")
+        except (ValueError,TypeError,KeyError,OSError): return None
+    loaded = {}
+    # Unit pages are independent. Reading a few at a time turns minutes of silence into seconds.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for n,(b,page) in enumerate(zip(pages, pool.map(load, pages)), 1):
+            loaded[id(b)] = page
+            if n % 25 == 0 or n == len(pages): say(f"  read {n}/{len(pages)} unit pages")
+    for b,section in units:
         if b.get("type") not in ("video","html"):
             if b.get("type") not in ("course","chapter","sequential","vertical"):
                 skipped.append({"section":section,"reason":"Interactive or unsupported unit"})
             continue
-        try:
-            origin = scope_url(U.urljoin(LMS,b["student_view_url"]))
-            markup = session.body(origin).decode(errors="replace")
-            if not add(markup,origin,section): skipped.append({"section":section,"reason":"No supported download link in learner view"})
-        except (ValueError,TypeError,KeyError,OSError): skipped.append({"section":section,"reason":"Learner view unavailable"})
+        if api(b):
+            found, why = published(b)
+            for a in found:
+                if a["url"] not in seen:
+                    seen.add(a["url"]); out.append(dict(a,section=section))
+            if not found: skipped.append({"section":section,"reason":why})
+            continue
+        page = loaded.get(id(b))
+        if page is None: skipped.append({"section":section,"reason":"Learner view unavailable"})
+        elif not add(page[1],page[0],section): skipped.append({"section":section,"reason":"No supported download link in learner view"})
+    say(f"Found {len(out)} files to download: " + ", ".join(f"{sum(a['kind']==k for a in out)} {k}s" for k in ("video","transcript","handout")) + ".")
     return out,skipped
+
+def youtube(value, tmp, max_bytes):
+    """One public YouTube lecture the course embeds, through yt-dlp. No course cookies are passed."""
+    if U.urlsplit(url(value)).hostname not in YOUTUBE: raise ValueError("Download failed or access denied")
+    dest = Path(tmp)/"yt"; dest.mkdir(exist_ok=True)
+    for old in dest.iterdir(): old.unlink()
+    try: result = subprocess.run([sys.executable,"-m","yt_dlp","--ignore-config","--no-playlist","--match-filter","!is_live","--max-filesize",str(max(1,max_bytes)),"--no-progress","-f","bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b","--merge-output-format","mp4","--restrict-filenames","-o",str(dest)+"/%(id).50B.%(ext)s","--",value],timeout=7200,stdout=sys.stderr)
+    except subprocess.SubprocessError: raise ValueError("Download failed or access denied") from None
+    files = [f for f in dest.iterdir() if f.is_file() and f.suffix.lower() in VIDEOS]
+    if result.returncode != 0 or len(files) != 1: raise ValueError("Download failed or access denied")
+    return files[0]
 
 def archive(items, skipped, session, out, title, max_bytes=LIMIT):
     report = {"title":title,"files":[],"skipped":list(skipped)}
@@ -236,8 +305,14 @@ def archive(items, skipped, session, out, title, max_bytes=LIMIT):
         used = 0
         for i,a in enumerate(items,1):
             part = Path(tmp)/"asset"
+            say(f"[{i}/{len(items)}] {a['kind']}: {str(a['name'])[:70]}")
             try:
-                with session.open(a["url"]) as f, part.open("wb") as w:
+                if a.get("via") == "youtube":
+                    got = youtube(a["url"], tmp, max_bytes-used)
+                    ext = got.suffix.lower(); got.replace(part)
+                    if used+part.stat().st_size>max_bytes: raise ValueError("Archive size budget exceeded")
+                else:
+                  with session.open(a["url"]) as f, part.open("wb") as w:
                     ctype = f.headers.get_content_type()
                     if ctype in ("text/html","application/xhtml+xml","application/json","application/dash+xml","application/vnd.apple.mpegurl","application/x-mpegurl"):
                         raise ValueError("Download returned a web page or login response")
@@ -245,9 +320,12 @@ def archive(items, skipped, session, out, title, max_bytes=LIMIT):
                     if ext not in SAFE_EXT: ext = {"video":".mp4","transcript":".txt"}.get(a["kind"],".bin")
                     declared = f.headers.get("Content-Length")
                     if declared and int(declared)>max_bytes-used: raise ValueError("Archive size budget exceeded")
+                    size, mark = int(declared) if declared else 0, 0
                     while buf:=f.read(1024*512):
                         if used+w.tell()+len(buf)>max_bytes: raise ValueError("Archive size budget exceeded")
                         w.write(buf)
+                        if size>20*1024**2 and w.tell()*4//size>mark:
+                            mark = w.tell()*4//size; say(f"      {mark*25}% of {size/1024**2:.0f} MB")
                     if w.tell()==0 or (declared and w.tell()!=int(declared)): raise ValueError("Incomplete download")
                 stem = slug(a["name"])
                 if stem.lower().endswith(ext): stem = stem[:-len(ext)]
@@ -259,7 +337,9 @@ def archive(items, skipped, session, out, title, max_bytes=LIMIT):
                 # Avoid leaking signed URLs, provider headers, or local cookie paths in the archive.
                 reason = str(e) if isinstance(e,ValueError) and str(e) in {"Incomplete download","Archive size budget exceeded","Download returned a web page or login response"} else "Download failed or access denied"
                 report["skipped"].append(dict(section=a["section"],reason=reason))
+                say("      skipped: "+reason)
             finally: part.unlink(missing_ok=True)
+        say(f"Writing the index. {len(report['files'])} files saved, {len(report['skipped'])} items skipped, {used/1024**2:.0f} MB.")
         finish(z,report)
     return report
 

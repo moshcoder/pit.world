@@ -11,7 +11,7 @@ conf=${COURSEPACK_ENV:-$HOME/.config/coursepack/worker.env}
 if [ -r "$conf" ]; then
   while IFS='=' read -r name value || [ -n "$name" ]; do
     case $name in
-      COURSEPACK_KEY|COURSEPACK_URL|COURSEPACK_DOWNLOAD_SECRET|COURSEPACK_BROWSER|XDG_CURRENT_DESKTOP|KDE_SESSION_VERSION)
+      COURSEPACK_KEY|COURSEPACK_URL|COURSEPACK_DOWNLOAD_SECRET|COURSEPACK_BROWSER|COURSEPACK_LOGIN_BROWSER|XDG_CURRENT_DESKTOP|KDE_SESSION_VERSION)
         eval "[ -n \"\${$name+x}\" ]" || export "$name=$value" ;;
     esac
   done < "$conf"

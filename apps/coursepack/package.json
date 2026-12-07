@@ -1,5 +1,5 @@
 {
-  "name":"@profullstack/coursepack","version":"0.2.0","private":true,"type":"module",
+  "name":"@profullstack/coursepack","version":"0.3.0","private":true,"type":"module",
   "description":"Personal offline course archives on c0mpute",
   "bin":{"coursepack":"src/cli.ts"},"engines":{"node":">=24"},
   "scripts":{"start":"node src/server.ts","test":"node --test test/*.check.ts && python3 -m unittest discover -s test -p 'test_*.py'","cli":"node src/cli.ts"},

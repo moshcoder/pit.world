@@ -11,7 +11,7 @@ export async function rpc(m:any,api:any){
   if(!m||m.jsonrpc!=='2.0'||typeof m.method!=='string'||Array.isArray(m)||(m.id!==undefined&&typeof m.id!=='string'&&typeof m.id!=='number'))return err(-32600,'Invalid request')
   if(m.id===undefined)return null
   let result
-  if(m.method==='initialize')result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'coursepack',version:'0.2.0'}}
+  if(m.method==='initialize')result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'coursepack',version:'0.3.0'}}
   else if(m.method==='ping')result={}
   else if(m.method==='tools/list')result={tools}
   else if(m.method==='tools/call'){
