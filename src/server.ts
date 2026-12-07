@@ -25,8 +25,11 @@ import { neighbors, randomSite, ringJson, ringSites, siteHref, useListings } fro
 import { RingSync } from './ring-sync.js'
 import { Directory, directoryAdult, directoryAdultJson, directoryCategory, directoryHome, directoryJson, directoryNew, directoryPaths, directorySubcategory, seedDirectory, view as directoryView } from './directory.js'
 import { ADULT_SIGN_IN, DirectorySites } from './directory-sites.js'
-import { directorySite, directorySubmitPage } from './directory.js'
-import { BULK_CAPS, createDirectoryBulk, cspSafeWidget, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
+import { directoryGuidedPage, directorySite, directorySubmitPage } from './directory.js'
+import { BULK_CAPS, createDirectoryBulk, cspSafeGuided, cspSafeWidget, GUIDED_THEME, guidedScript, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
+import * as guidedUi from '@profullstack/bulk-submit/guided'
+import { SHARE_SCRIPT, SHARE_STYLES } from '@profullstack/bulk-submit/share'
+import { SHARE_CSS, SHARE_JS } from './share-row.js'
 import type { BulkSubmit } from '@profullstack/bulk-submit'
 import { mountHono as mountBulkSubmit } from '@profullstack/bulk-submit/hono'
 import { renderWidget, SCRIPT as BULK_SCRIPT, STYLES as BULK_STYLES } from '@profullstack/bulk-submit/ui'
@@ -747,6 +750,24 @@ export function createApp(deps: Deps) {
       app.get('/directory/submit', (c) => c.html(directorySubmitPage(widget, BULK_CAPS)))
       app.get('/directory/submit.css', (c) => c.body(`${BULK_STYLES}\n${SUBMIT_THEME}`, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
       app.get('/directory/submit.js', (c) => c.body(BULK_SCRIPT, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+      // The guided flow for one site (Website, Screenshot, Review, Badge, Live): same engine and caps, held for review.
+      const guided = cspSafeGuided(
+        guidedUi.renderGuidedWidget({
+          action: '/api/submit/bulk',
+          site: 'pit.world',
+          badge: Boolean(bulk.badge),
+          title: 'Submit your site',
+          intro: 'Paste your URL. pit.world checks it, takes a screenshot and writes the listing; you review it and it goes live in the directory.',
+        }),
+      )
+      // The package ships these two but its types do not declare them.
+      const { GUIDED_SCRIPT, GUIDED_STYLES } = guidedUi as unknown as { GUIDED_SCRIPT: string; GUIDED_STYLES: string }
+      const guidedJs = guidedScript(GUIDED_SCRIPT, SHARE_SCRIPT)
+      app.get('/directory/submit/guided', (c) => c.html(directoryGuidedPage(guided, BULK_CAPS)))
+      app.get('/directory/submit/guided.css', (c) => c.body(`${GUIDED_STYLES}\n${SHARE_STYLES}\n${GUIDED_THEME}`, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+      app.get('/directory/submit/guided.js', (c) => c.body(guidedJs, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+      // The package's own guided page carries inline style and script, which the CSP refuses: send people to ours.
+      app.get('/api/submit/bulk/guided', (c) => c.redirect('/directory/submit/guided', 301))
       // Who is submitting: an admin (no cap), a signed-in member (an account's cap) or anyone (an IP's cap).
       const contexts = new WeakMap<Request, Context<Env>>()
       app.use('/api/submit/bulk', async (c, next) => {
@@ -757,9 +778,13 @@ export function createApp(deps: Deps) {
         contexts.set(c.req.raw, c)
         await next()
       })
-      mountBulkSubmit(app, bulk, {
+      // `guided` is a handler option the package's types do not list yet.
+      const bulkRoutes: Parameters<typeof mountBulkSubmit>[2] & { guided?: false } = {
         basePath: '/api/submit/bulk',
         page: false,
+        guided: false,
+        // Behind the relay the forwarded host is not ours to trust: status URLs always name pit.world.
+        publicOrigin: deps.accounts?.site ?? process.env.PIT_SITE ?? 'https://pit.world',
         identify: (req) => {
           const c = contexts.get(req)
           const ip = c?.env?.ip ?? null
@@ -771,7 +796,8 @@ export function createApp(deps: Deps) {
           if (bearer) return null
           return { account: null, ip }
         },
-      })
+      }
+      mountBulkSubmit(app, bulk, bulkRoutes)
     }
     // Screenshots and favicons the bulk flow stored, by file name only.
     if (deps.bulkShotsDir) {
@@ -1554,6 +1580,9 @@ export function createApp(deps: Deps) {
     }
   })
   app.get('/pf-player.css', (c) => c.body(playerCss(), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+  // The share row on listing pages (src/share-row.ts): its styles and the small script that adds copy link and the share sheet.
+  app.get('/share.css', (c) => c.body(SHARE_CSS, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
+  app.get('/share.js', (c) => c.body(SHARE_JS, 200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=3600' }))
   const dir = deps.publicDir ?? new URL('../public/', import.meta.url).pathname
   const TYPES: Record<string, string> = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', webmanifest: 'application/manifest+json' }
   app.get('/:file{[a-z0-9-]+\\.(css|js|svg|png|webmanifest)}', async (c) => {

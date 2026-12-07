@@ -5,6 +5,7 @@ import { CATEGORIES, PRICES, categoryOf, operatorHref, priceLabel, ringEligible 
 import { proxyUrl, ringSnippet, RSS_RING } from './ring.js'
 import { openProfilePath } from './listing-openprofile.js'
 import { voteBox, type VoteView } from './vote-html.js'
+import { SHARE_HEAD, shareRow } from './share-row.js'
 
 const p = (s: string) => encodeURIComponent(s)
 const ext = (href: string, text: string) => `<a href="${esc(href)}" rel="noreferrer noopener">${esc(text)}</a>`
@@ -403,7 +404,7 @@ export function listingPage(l: Listing, options: { quote?: QuoteState; via?: str
     path: `/b/${p(l.domain)}`,
     // An imported listing is worth indexing only once it says something: a real description and a category.
     noindex: !indexable,
-    head: `${hasOpenProfile(l) ? `<link rel="openprofile" type="text/markdown" href="${esc(openProfilePath(l.domain))}">\n` : ''}${indexable ? `<script type="application/ld+json">${listingJsonLd(l, faq)}</script>\n` : ''}`,
+    head: `${hasOpenProfile(l) ? `<link rel="openprofile" type="text/markdown" href="${esc(openProfilePath(l.domain))}">\n` : ''}${indexable ? `<script type="application/ld+json">${listingJsonLd(l, faq)}</script>\n` : ''}${SHARE_HEAD}`,
     body: `${crumbs}
 <p class="kicker">${l.sponsoredUntil ? 'Featured · Paid placement · ' : ''}Business listing${l.claimed ? ' · <span class="verified">✓ verified owner</span>' : l.seeded ? ' · listed by pit.world · unclaimed' : l.imported ? ' · unclaimed listing' : ' · unclaimed'}</p>
 <h1>${esc(title)}</h1>
@@ -414,6 +415,7 @@ ${details(l, { domain: l.domain, via })}
 ${services(l)}
 ${l.claimed ? quoteForm(l, options.quote) : ''}
 <p class="row"><a class="btn" href="${esc(websiteHref(l, via))}" rel="noreferrer noopener nofollow">Visit ${esc(l.domain)} ↗</a></p>
+${shareRow(`/b/${p(l.domain)}`, title)}
 ${similarBlock(l, options.similar ?? [])}
 ${faqBlock(l, faq)}
 ${l.claimed ? '' : l.imported ? importedNote(l) : l.seeded ? `<p class="small">Written by pit.world from public information, not by the business. Details can go out of date: check with ${esc(l.domain)} before you hire. Something wrong? The owner can claim this page to correct it, or take it down.</p>` : `<p class="small">Until it is claimed, this listing shows what ${esc(l.domain)}'s own homepage says about itself.</p>`}
