@@ -38,7 +38,7 @@ function card(h: Home) {
 }
 
 export function shell(o: {title: string; description: string; body: string; footer: string; head?: string; scripts?: string[]; active?: string; canonical?: string; image?: string; noindex?: boolean}) {
-  const nav = [['for-sale', '/homes-for-sale', 'Buy'], ['for-rent', '/rentals', 'Rent'], ['sold', '/listings?status=sold', 'Sold']]
+  const nav = [['for-sale', '/homes-for-sale', 'Buy'], ['for-rent', '/rentals', 'Rent'], ['sold', '/listings?status=sold', 'Sold'], ['commercial', '/commercial', 'Commercial']]
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}"><meta property="og:site_name" content="Property Manager"><meta property="og:type" content="website">${o.canonical ? `<meta property="og:url" content="${esc(o.canonical)}">` : ''}${o.image ? `<meta property="og:image" content="${esc(o.image)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(o.image)}">` : '<meta name="twitter:card" content="summary">'}${o.noindex ? '<meta name="robots" content="noindex, follow">' : '<meta name="robots" content="index, follow, max-image-preview:large">'}
 ${o.canonical ? `<link rel="canonical" href="${esc(o.canonical)}">` : ''}<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/vendor/leaflet.css"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#16302b">${o.head ?? ''}</head>
@@ -69,7 +69,7 @@ ${m ? `<input type="hidden" name="metro" value="${m.slug}"><a class="chip on" hr
 const metroPath = (m: Metro, status: string) => `/metros/${m.slug}${status === 'for-rent' ? '/rent' : status === 'sold' ? '/sold' : ''}`
 const metroStrip = (status: string, current?: string) => `<nav class="metros-strip" aria-label="Largest metro areas">${METROS.map(m => `<a class="chip${m.slug === current ? ' on' : ''}" href="${metroPath(m, status)}">${esc(m.short)}</a>`).join('')}</nav>`
 
-export type Seo = {title?: string; h1?: string; description?: string; canonical?: string; intro?: string; after?: string; ld?: object[]; noindex?: boolean; base?: string}
+export type Seo = {title?: string; h1?: string; description?: string; canonical?: string; intro?: string; after?: string; ld?: object[]; noindex?: boolean; base?: string; active?: string}
 const pager = (base: string, page: number, pages: number) => pages < 2 ? '' : `<nav class="pager" aria-label="Pages">${page > 1 ? `<a rel="prev" href="${base}${page > 2 ? (base.includes('?') ? '&' : '?') + 'page=' + (page - 1) : ''}">← Previous</a>` : ''}${Array.from({length: pages}, (_, i) => i + 1).map(n => n === page ? `<span aria-current="page">${n}</span>` : `<a href="${base}${n > 1 ? (base.includes('?') ? '&' : '?') + 'page=' + n : ''}">${n}</a>`).join('')}${page < pages ? `<a rel="next" href="${base}${base.includes('?') ? '&' : '?'}page=${page + 1}">Next →</a>` : ''}</nav>`
 
 export function searchPage(r: {query: any; metro?: Metro; where: any; count: number; page?: number; pages?: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string, seo: Seo = {}) {
@@ -92,7 +92,7 @@ ${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>${page
   const items = {'@context': 'https://schema.org', '@type': 'ItemList', name: seo.h1 ?? label + place, numberOfItems: r.count, itemListElement: r.homes.slice(0, 30).map((h, i) => ({'@type': 'ListItem', position: i + 1, url: origin + homePath(h), name: homeTitle(h)}))}
   const page = (r.page ?? 1) > 1 ? ` · page ${r.page}` : ''
   return shell({title: (seo.title ?? `${label}${place} · Property Manager`) + page, description: seo.description ?? `${r.count} ${label.toLowerCase()}${place}: photos, prices, beds, baths and square feet, on a map. Recently sold prices from public records.`,
-    body, footer, active: q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], noindex: seo.noindex ?? !r.homes.length, image: r.homes.find(h => h.photos[0])?.photos[0],
+    body, footer, active: seo.active ?? q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], noindex: seo.noindex ?? !r.homes.length, image: r.homes.find(h => h.photos[0])?.photos[0],
     head: [items, ...(seo.ld ?? [])].map(ld).join(''),
     canonical: (seo.canonical ?? (r.metro ? origin + metroPath(r.metro, q.status) : `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`)) + ((r.page ?? 1) > 1 ? ((seo.canonical ?? '').includes('?') ? '&' : '?') + 'page=' + r.page : '')})
 }

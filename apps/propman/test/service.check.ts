@@ -210,3 +210,16 @@ test('price statistics never mix currencies', () => {
   assert.deepEqual(stats([{price: 100, currency: 'USD'}, {price: 300, currency: 'USD'}, {price: 50, currency: 'GBP'}, {price: null, currency: 'USD'}]),
     [{currency: 'USD', count: 2, median: 200, low: 100, high: 300}, {currency: 'GBP', count: 1, median: 50, low: 50, high: 50}])
 })
+
+test('commercial pages: lease by default, sale on its own path, in the nav and the sitemap', async () => {
+  const lease = await req('/commercial', {key: null})
+  assert.equal(lease.status, 200)
+  const html = await lease.text()
+  assert.match(html, /<h1>Commercial space for lease<\/h1>/)
+  assert.match(html, /<a href="\/commercial" aria-current="page">Commercial<\/a>/)
+  assert.match(html, /<a class="chip" aria-current="page" href="\/commercial">For lease<\/a>/)
+  const sale = await (await req('/commercial/for-sale?q=San%20Francisco%2C%20CA', {key: null})).text()
+  assert.match(sale, /<h1>Commercial property for sale in San Francisco, CA<\/h1>/)
+  assert.match(sale, /href="\/commercial\/for-sale\?q=San%20Francisco%2C%20CA"/)
+  assert.match(sale, /noindex/)
+})
