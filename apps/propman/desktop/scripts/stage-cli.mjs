@@ -15,5 +15,5 @@ await cp(join(src, 'propman.mjs'), join(out, 'propman.mjs'))
 const pkg = JSON.parse(await readFile(join(src, 'package.json'), 'utf8'))
 await writeFile(join(out, 'package.json'), JSON.stringify({name: pkg.name, version: pkg.version, type: 'module', private: true, dependencies: pkg.dependencies}, null, 2) + '\n')
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-execFileSync(npm, ['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock'], {cwd: out, stdio: 'inherit', shell: process.platform === 'win32'})
+execFileSync(npm, ['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--no-bin-links'], {cwd: out, stdio: 'inherit', shell: process.platform === 'win32'})
 console.log('CLI staged in', out)
