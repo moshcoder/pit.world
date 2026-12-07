@@ -1,5 +1,6 @@
 import {Fault, slug} from './core.ts'
 import {cached, fairRent} from './market.ts'
+import {metro as findMetro, bbox, inBox, type Metro} from './metros.ts'
 
 /**
  * Homes: one shape over three sources.
@@ -87,14 +88,16 @@ export function fromOwn(r: any): Home {
   }
 }
 
-export type Query = {q?: string; status?: string; min?: number; max?: number; beds?: number; baths?: number; type?: string; sort?: string; limit?: number}
+export type Query = {metro?: string; q?: string; status?: string; min?: number; max?: number; beds?: number; baths?: number; type?: string; sort?: string; limit?: number}
 
 /** Read loose input (a form, a query string, tool arguments) into a checked Query. */
 export function parseQuery(raw: Record<string, unknown>): Required<Pick<Query, 'status' | 'sort'>> & Query {
   const num = (k: string, max: number) => { const v = raw[k]; if (v === undefined || v === '' || v === null) return undefined; const x = Number(v); if (!Number.isFinite(x) || x < 0 || x > max) throw new Fault(400, `${k} must be a number from 0 to ${max}.`); return x }
   const pick = <T extends readonly string[]>(k: string, list: T, dflt?: T[number]) => { const v = raw[k]; if (v === undefined || v === '' || v === null) return dflt; if (!list.includes(String(v))) throw new Fault(400, `${k} must be one of: ${list.join(', ')}.`); return String(v) as T[number] }
   const q = typeof raw.q === 'string' ? raw.q.trim().slice(0, 120) : undefined
-  return {q: q || undefined, status: pick('status', STATUSES, 'for-sale')!, sort: pick('sort', SORTS, 'newest')!, type: pick('type', TYPES), min: num('min', 1e10), max: num('max', 1e10), beds: num('beds', 20), baths: num('baths', 20), limit: num('limit', 200)}
+  const m = raw.metro === undefined || raw.metro === '' ? undefined : findMetro(raw.metro)
+  if (raw.metro !== undefined && raw.metro !== '' && !m) throw new Fault(404, 'No such metro area. See /metros for the list.')
+  return {metro: m?.slug, q: m ? undefined : q || undefined, status: pick('status', STATUSES, 'for-sale')!, sort: pick('sort', SORTS, 'newest')!, type: pick('type', TYPES), min: num('min', 1e10), max: num('max', 1e10), beds: num('beds', 20), baths: num('baths', 20), limit: num('limit', 200)}
 }
 
 const STATES: Record<string, string> = {alabama: 'al', alaska: 'ak', arizona: 'az', arkansas: 'ar', california: 'ca', colorado: 'co', connecticut: 'ct', delaware: 'de', florida: 'fl', georgia: 'ga', hawaii: 'hi', idaho: 'id', illinois: 'il', indiana: 'in', iowa: 'ia', kansas: 'ks', kentucky: 'ky', louisiana: 'la', maine: 'me', maryland: 'md', massachusetts: 'ma', michigan: 'mi', minnesota: 'mn', mississippi: 'ms', missouri: 'mo', montana: 'mt', nebraska: 'ne', nevada: 'nv', 'new hampshire': 'nh', 'new jersey': 'nj', 'new mexico': 'nm', 'new york': 'ny', 'north carolina': 'nc', 'north dakota': 'nd', ohio: 'oh', oklahoma: 'ok', oregon: 'or', pennsylvania: 'pa', 'rhode island': 'ri', 'south carolina': 'sc', 'south dakota': 'sd', tennessee: 'tn', texas: 'tx', utah: 'ut', vermont: 'vt', virginia: 'va', washington: 'wa', 'west virginia': 'wv', wisconsin: 'wi', wyoming: 'wy', 'district of columbia': 'dc'}
@@ -130,11 +133,17 @@ async function page(params: URLSearchParams, pages: number) {
 
 /** Search homes. Own listings are passed in so this module never touches the database. */
 export async function search(raw: Record<string, unknown>, own: () => Promise<any[]> = async () => []) {
-  const q = parseQuery(raw), where = place(q.q)
+  const q = parseQuery(raw), where = place(q.q), m: Metro | undefined = q.metro ? findMetro(q.metro) : undefined
   const tags = ['housing', where.state && 'state:' + where.state, where.city && 'city:' + where.city]
   let items: any[], more = false
   const kind = q.status === 'sold' ? 'property-sale' : 'property-listing'
-  if (where.text) {
+  if (m) {
+    // A metro is a box around its centre, newest first, paged.
+    const p = new URLSearchParams({collection: 'housing', kind, bbox: bbox(m), tags: ['housing', q.status === 'sold' && 'us', q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean).join(',')})
+    const pages = q.status === 'sold' ? 2 : 3
+    items = await page(p, pages)
+    more = items.length >= pages * 100
+  } else if (where.text) {
     const p = new URLSearchParams({collection: 'housing', kind, q: where.text, limit: '50'})
     items = (await cached(`${API}/search?${p}`, 6e5)).items ?? []
   } else {
@@ -147,11 +156,12 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
   }
   let homes = items.map(fromNiche).filter(Boolean) as Home[]
   if (q.status !== 'sold') {
-    try { homes = [...(await own()).map(fromOwn), ...homes] } catch { /* the database may be failing over; market listings still show */ }
+    try { homes = [...(await own()).map(fromOwn).filter(h => !m || (h.region && m.states.includes(h.region.toUpperCase()))), ...homes] } catch { /* the database may be failing over; market listings still show */ }
   }
   const total = homes.length
   homes = homes.filter(h => {
     if (q.status === 'sold' ? h.status !== 'sold' : !(h.status === q.status || (h.status === 'pending' && q.status === 'for-sale'))) return false
+    if (m && h.precise && !inBox(m, h.lat, h.lon)) return false
     if (where.zip && h.zip && h.zip.slice(0, 5) !== where.zip) return false
     if (where.zip && !h.zip) return false
     if (where.city && h.city && slug(h.city) !== where.city) return false
@@ -172,7 +182,7 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
   homes.sort(by[q.sort])
   const shown = homes.slice(0, q.limit ?? 120)
   const pinned = shown.filter(h => h.precise && h.lat != null && h.lon != null)
-  return {query: q, where, count: homes.length, more, scanned: total, homes: shown, center: pinned.length ? {lat: pinned.reduce((s, h) => s + h.lat!, 0) / pinned.length, lon: pinned.reduce((s, h) => s + h.lon!, 0) / pinned.length} : null}
+  return {query: q, metro: m, where, count: homes.length, more, scanned: total, homes: shown, center: pinned.length ? {lat: pinned.reduce((s, h) => s + h.lat!, 0) / pinned.length, lon: pinned.reduce((s, h) => s + h.lon!, 0) / pinned.length} : null}
 }
 
 /** One home by id: nN for a nichedb record, pUUID for a unit published here. */

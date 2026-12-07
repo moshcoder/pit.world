@@ -112,3 +112,10 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-si
 .hc-img .tile { filter: saturate(.7); } .hc-img .pt { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #a3231c; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
 .hc-img .tile { position: absolute; inset: 0; background-color: #f2efe9; background-repeat: no-repeat; background-size: 512px 512px; filter: saturate(.75); }
 .hc-img .pt { left: 50%; top: 50%; }
+.metros-strip { display: flex; gap: .4rem; overflow-x: auto; padding: 0 0 .8rem; scrollbar-width: thin; }
+.chip { display: inline-block; white-space: nowrap; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 99px; font-size: .85rem; font-weight: 600; text-decoration: none; color: var(--ink); background: var(--card); }
+.chip:hover { border-color: var(--accent); } .chip.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.filters .chip.on { padding: .45rem .8rem; }
+.metro-list { list-style: none; padding: 0; display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.metro-list li { display: flex; gap: .8rem; margin: 0; } .metro-list h2 { margin: 0; font-size: 1.1rem; } .metro-list h2 a { color: var(--ink); text-decoration: none; }
+.rank { font-size: 1.6rem; font-weight: 800; color: var(--accent); min-width: 2ch; }
