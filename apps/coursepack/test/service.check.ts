@@ -12,6 +12,9 @@ test('source normalization preserves literal + and strips unneeded query paramet
   assert.equal(source(home.replaceAll('+','%2B')+'?utm_source=x').url,home)
   assert.throws(()=>source('$ yt-dlp '+home))
   assert.equal(source('https://youtu.be/abcdefghijk?t=1').url,'https://www.youtube.com/watch?v=abcdefghijk')
+  assert.deepEqual(source('https://www.coursera.org/learn/machine-learning/home/week/1?x=1'),{kind:'coursera',label:'Coursera course machine-learning',url:'https://www.coursera.org/learn/machine-learning'})
+  assert.deepEqual(source('https://udemy.com/course/python_basics-2/learn/lecture/1234'),{kind:'udemy',label:'Udemy course python_basics-2',url:'https://www.udemy.com/course/python_basics-2/'})
+  assert.throws(()=>source('https://www.coursera.org/specializations/deep-learning'));assert.throws(()=>source('https://www.udemy.com/user/someone/'));assert.throws(()=>source('https://evil.udemy.com.example/course/x/'))
   assert.throws(()=>source('https://example.org/video.mp4'));assert.throws(()=>source('https://user:pw@learning.edx.org/test'))
 })
 test('personal API queue, claim, lease, finish, and private restore reference',async()=>{

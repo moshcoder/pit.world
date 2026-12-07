@@ -63,6 +63,57 @@ class ArchiveTests(unittest.TestCase):
             proc=next(h for h in s.client.handlers if hasattr(h,'cookiejar'))
             for host,expected in [('courses.edx.org','sessionid=edx-fixture'),('cdn.example.org',None)]:
                 req=A.R.Request('https://'+host+'/');proc.cookiejar.add_cookie_header(req);self.assertEqual(req.get_header('Cookie'),expected)
+    def test_course_sites(self):
+        self.assertEqual(A.provider('https://www.coursera.org/learn/machine-learning/home/week/1'),('coursera','machine-learning','https://www.coursera.org/learn/machine-learning'))
+        self.assertEqual(A.provider('https://www.udemy.com/course/python_basics-2/learn/lecture/1234?start=0'),('udemy','python_basics-2','https://www.udemy.com/course/python_basics-2/'))
+        self.assertIsNone(A.provider('https://www.youtube.com/watch?v=abcdefghijk'));self.assertIsNone(A.course_id('https://www.coursera.org/learn/x'))
+        for bad in ('https://www.coursera.org/specializations/deep-learning','https://www.udemy.com/user/someone/','https://www.udemy.com/course/'):
+            with self.assertRaises(ValueError): A.provider(bad)
+    def test_site_cookies_are_scoped(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'jar';p.write_text('# Netscape HTTP Cookie File\n.coursera.org\tTRUE\t/\tTRUE\t2147483647\tCAUTH\tc\nwww.udemy.com\tFALSE\t/\tTRUE\t2147483647\taccess_token\tu\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tsessionid\te\n.notcoursera.org\tTRUE\t/\tTRUE\t2147483647\tx\ty\n')
+            self.assertEqual([c.name for c in A.site_cookies(None,str(p),'coursera.org')],['CAUTH'])
+            self.assertEqual([c.name for c in A.site_cookies(None,str(p),'udemy.com')],['access_token'])
+    def test_skip_reasons_never_echo_the_message(self):
+        log=A.Log()
+        with contextlib.redirect_stderr(io.StringIO()):
+            log.error('ERROR: [udemy] 4455: This video is DRM protected; https://cdn.example/v.mpd?token=private')
+            log.error('ERROR: [coursera] intro-9: Unable to download JSON metadata: HTTP Error 403: Forbidden')
+            log.error('ERROR: something odd at https://cdn.example/?sig=private')
+        self.assertEqual(log.skipped,[{'section':'Lecture 4455','reason':'DRM-protected lecture, not downloaded'},{'section':'Lecture intro-9','reason':'Not available to this account'},{'section':'Course item','reason':'Download failed or access denied'}])
+        self.assertNotIn('private',json.dumps(log.skipped))
+    def test_course_needs_that_sites_sign_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'jar';p.write_text('# Netscape HTTP Cookie File\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tsessionid\te\n')
+            if importlib.util.find_spec('yt_dlp'):
+                with self.assertRaisesRegex(ValueError,'No Udemy sign-in'): A.course('udemy','https://www.udemy.com/course/x/',Path(d)/'o.zip',None,str(p))
+            with patch.object(sys,'argv',['engine','https://www.coursera.org/learn/x','-o',str(Path(d)/'c.zip')]):
+                with self.assertRaisesRegex(ValueError,'Coursera needs your sign-in'): A.main()
+            with patch.object(sys,'argv',['engine','https://youtu.be/abcdefghijk','-o',str(Path(d)/'v.zip'),'--cookies',str(p)]):
+                with self.assertRaisesRegex(ValueError,'edX, Coursera and Udemy'): A.main()
+    @unittest.skipUnless(importlib.util.find_spec('yt_dlp') and shutil.which('ffmpeg'),'needs yt-dlp and ffmpeg')
+    def test_real_ytdlp_course_run(self):
+        from functools import partial
+        with tempfile.TemporaryDirectory() as d:
+            web=Path(d)/'web';web.mkdir();f=web/'lecture.mp4'
+            subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','color=black:s=64x64:d=0.3','-c:v','mpeg4','-y',str(f)],check=True)
+            jar=Path(d)/'jar';jar.write_text('# Netscape HTTP Cookie File\n.coursera.org\tTRUE\t/\tTRUE\t2147483647\tCAUTH\tfixture\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tsessionid\tother\n')
+            with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(web))) as h:
+                t=threading.Thread(target=h.serve_forever,daemon=True);t.start()
+                try:
+                    page=f'http://127.0.0.1:{h.server_port}/lecture.mp4'
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        r=A.course('coursera',page,Path(d)/'course.zip',None,str(jar),label='fixture')
+                        small=A.course('coursera',page,Path(d)/'small.zip',None,str(jar),max_bytes=10)
+                        gone=A.course('coursera',page.replace('lecture','missing'),Path(d)/'gone.zip',None,str(jar))
+                    self.assertEqual(r['title'],'Coursera course fixture');self.assertEqual([x['bytes'] for x in r['files']],[f.stat().st_size]);self.assertEqual(r['files'][0]['kind'],'video')
+                    with zipfile.ZipFile(Path(d)/'course.zip') as z:
+                        self.assertIsNone(z.testzip());self.assertEqual(z.read(r['files'][0]['file']),f.read_bytes())
+                        self.assertFalse([n for n in z.namelist() if 'cookie' in n.lower()]);self.assertNotIn('fixture"',z.read('manifest.json').decode().replace('course fixture"',''))
+                    self.assertFalse(small['files']);self.assertTrue(small['skipped'])
+                    self.assertFalse(gone['files']);self.assertEqual(len(gone['skipped']),1)
+                    self.assertFalse([x for x in Path(d).iterdir() if x.name.startswith('tmp')])
+                finally:h.shutdown();t.join()
     @unittest.skipUnless(importlib.util.find_spec('yt_dlp') and shutil.which('ffmpeg'),'needs yt-dlp and ffmpeg')
     def test_real_ytdlp_on_local_video(self):
         from functools import partial
