@@ -16,6 +16,9 @@ module.exports = {
   protocols: [{name: 'Property Manager', schemes: ['propman']}],
   artifactName: name,
   npmRebuild: false,
+  // CI uploads the files itself (--publish never); this only names where update info points.
+  // Without it electron-builder 26 crashes on CI ("Cannot read properties of null (reading 'channel')").
+  publish: [{provider: 'github', owner: 'moshcoder', repo: 'pit.world', releaseType: 'release'}],
   afterPack: './scripts/after-pack.cjs',
   linux: {
     target: ['AppImage', 'deb'],

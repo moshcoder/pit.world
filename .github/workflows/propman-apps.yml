@@ -132,7 +132,7 @@ jobs:
         if: needs.prepare.outputs.release == 'true'
         run: |
           shopt -s nullglob
-          files=("$DIST"/*.AppImage "$DIST"/*.deb "$DIST"/*.exe "$DIST"/*.dmg desktop-*.png)
+          files=("$DIST"/*.AppImage "$DIST"/*.deb "$DIST"/*.exe "$DIST"/*.dmg "$DIST"/latest*.yml desktop-*.png)
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
       - name: Screenshots (pull requests; kept one day)
         if: needs.prepare.outputs.release != 'true' && always()
