@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@profullstack/ai-providers": "0.3.3",
-    "@profullstack/footer": "latest",
+    "@profullstack/footer": "^0.7.9",
     "hono": "4.13.14"
   },
   "devDependencies": {

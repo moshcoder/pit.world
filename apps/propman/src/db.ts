@@ -97,6 +97,7 @@ export class Db {
   private async refs(ws: string, e: Entity, rec: Record<string, unknown>) {
     for (const [k, f] of Object.entries(e.fields)) {
       if (!f.ref || !rec[k]) continue
+      // threatcrush-disable-next-line sql-template-interpolation  table and column names come from the static entities map (clean() rejects any other key); every value is bound
       const [hit] = await this.run(`SELECT 1 AS ok FROM ${entities[f.ref].table} WHERE id = $1 AND ws = $2`, [rec[k], ws])
       if (!hit) throw new Fault(404, `${k}: no ${entities[f.ref].one} with that id in this workspace.`)
     }
@@ -125,6 +126,7 @@ export class Db {
       if (busy && rec.status === 'active') throw new Fault(409, 'That unit already has an active lease. End it first with end_lease.')
     }
     const keys = Object.keys(rec), id = uid()
+    // threatcrush-disable-next-line sql-template-interpolation  table and column names come from the static entities map (clean() rejects any other key); every value is bound
     await this.run(`INSERT INTO ${e.table}(id, ws${keys.map(k => ', ' + k).join('')}) VALUES ($1, $2${keys.map((_, i) => `, $${i + 3}`).join('')})`, [id, ws, ...keys.map(k => rec[k])])
     if (name === 'leases' && rec.status === 'active') await this.run("UPDATE pm_units SET status = 'occupied' WHERE id = $1", [rec.unit_id])
     return this.get(ws, name, id)
@@ -135,6 +137,7 @@ export class Db {
     if (name === 'leases' && 'status' in rec) throw new Fault(400, 'Use end_lease to end a lease.')
     await this.refs(ws, e, rec)
     const closed = name === 'tickets' && rec.status ? `, closed_at = ${rec.status === 'done' ? 'coalesce(closed_at, now())' : 'NULL'}` : ''
+    // threatcrush-disable-next-line sql-template-interpolation  table and column names come from the static entities map (clean() rejects any other key); every value is bound
     const rows = await this.run(`UPDATE ${e.table} SET ${keys.map((k, i) => `${k} = $${i + 3}`).join(', ')}${closed} WHERE id = $1 AND ws = $2 RETURNING id`, [uuid(id), ws, ...keys.map(k => rec[k])])
     if (!rows.length) throw new Fault(404, `No ${e.one} with that id in this workspace.`)
     return this.get(ws, name, id)
@@ -142,6 +145,7 @@ export class Db {
   async remove(ws: string, name: string, id: unknown) {
     const e = entities[name]
     const lease = name === 'leases' ? await this.get(ws, name, id) : null
+    // threatcrush-disable-next-line sql-template-interpolation  table and column names come from the static entities map (clean() rejects any other key); every value is bound
     const rows = await this.run(`DELETE FROM ${e.table} WHERE id = $1 AND ws = $2 RETURNING id`, [uuid(id), ws])
     if (!rows.length) throw new Fault(404, `No ${e.one} with that id in this workspace.`)
     if (lease?.status === 'active') await this.run("UPDATE pm_units SET status = 'vacant' WHERE id = $1", [lease.unit_id])
