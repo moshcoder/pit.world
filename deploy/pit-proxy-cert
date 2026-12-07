@@ -5,6 +5,7 @@
 # plain-http visit (src/proxy.ts, src/services.ts), and it is safe to run by hand:
 #   pit-proxy-cert family.ancestry.pit.world
 #   pit-proxy-cert bbs.family.ancestry.pit.world     (same certificate)
+#   pit-proxy-cert --batch a.b.pit.world c.d.pit.world ...   (one certificate, up to 20 names)
 #
 # For a nested Moshpit name, one certificate covers all five of its hosts:
 #   <name>.pit.world  social.<name>  bbs.<name>  git.<name>  db.<name> (.pit.world)
@@ -24,6 +25,37 @@ if [ "${1:-}" = "--renewed" ]; then
   for d in ${RENEWED_DOMAINS:-}; do
     case "$d" in *.pit.world) install_for_nginx "${RENEWED_LINEAGE:-/etc/letsencrypt/live/$d}" "$d" ;; esac
   done
+  exit 0
+fi
+
+# Batch mode: many nested Moshpit names in ONE certificate (up to 20 names = 100 hosts).
+# Let's Encrypt allows 50 new certificates a week for pit.world, counted per certificate,
+# not per name, so a backlog of names (72 waitlist sites, 2026-12) fits in a few orders:
+#   pit-proxy-cert --batch rec.humor.pit.world sci.astro.pit.world ...
+# One failing host fails the whole order, so check each serves /.well-known first.
+# Renewal works as for any certificate: the --renewed hook installs every host it covers.
+if [ "${1:-}" = "--batch" ]; then
+  shift
+  [ "$#" -ge 1 ] && [ "$#" -le 20 ] || { echo "usage: pit-proxy-cert --batch <name>.pit.world ... (1 to 20 names)" >&2; exit 2; }
+  args="" hosts="" first=""
+  for n in "$@"; do
+    case "$n" in *.*.pit.world) ;; *) echo "batch takes nested names only: $n" >&2; exit 2 ;; esac
+    printf '%s' "$n" | grep -Eq '^[a-z0-9.-]+$' || { echo "bad host: $n" >&2; exit 2; }
+    [ -n "$first" ] || first="$n"
+    for h in "$n" "social.$n" "bbs.$n" "git.$n" "db.$n"; do args="$args -d $h"; hosts="$hosts $h"; done
+  done
+  name="pit-batch-$(printf '%s' "$*" | sha256sum | cut -c1-12)"
+  umask 022
+  mkdir -p /var/www/pit-acme/.well-known/acme-challenge
+  chmod -R a+rX /var/www/pit-acme
+  exec 9>/run/lock/pit-proxy-cert.lock
+  flock 9
+  # shellcheck disable=SC2086
+  certbot certonly --webroot -w /var/www/pit-acme $args --cert-name "$name" \
+    --non-interactive --agree-tos --keep-until-expiring --expand --quiet
+  for h in $hosts; do install_for_nginx "/etc/letsencrypt/live/$name" "$h"; done
+  nginx -t -q && systemctl reload nginx
+  echo "$name: $# names, $(echo $hosts | wc -w) hosts"
   exit 0
 fi
 
