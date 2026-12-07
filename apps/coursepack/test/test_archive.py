@@ -74,6 +74,13 @@ class ArchiveTests(unittest.TestCase):
             p=Path(d)/'jar';p.write_text('# Netscape HTTP Cookie File\n.coursera.org\tTRUE\t/\tTRUE\t2147483647\tCAUTH\tc\nwww.udemy.com\tFALSE\t/\tTRUE\t2147483647\taccess_token\tu\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tsessionid\te\n.notcoursera.org\tTRUE\t/\tTRUE\t2147483647\tx\ty\n')
             self.assertEqual([c.name for c in A.site_cookies(None,str(p),'coursera.org')],['CAUTH'])
             self.assertEqual([c.name for c in A.site_cookies(None,str(p),'udemy.com')],['access_token'])
+    def test_signin_report_names_sites_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'jar';p.write_text('# Netscape HTTP Cookie File\n.edx.org\tTRUE\t/\tTRUE\t2147483647\tedxloggedin\ttrue\n.coursera.org\tTRUE\t/\tTRUE\t2147483647\t_ga\tanonymous\n')
+            self.assertEqual(A.signin(None,str(p)),{'edX':True,'Coursera':False,'Udemy':False})
+            out=io.StringIO()
+            with patch.object(sys,'argv',['engine','--signin','--cookies',str(p)]),contextlib.redirect_stdout(out): A.main()
+            self.assertEqual(json.loads(out.getvalue()),{'edX':True,'Coursera':False,'Udemy':False})
     def test_skip_reasons_never_echo_the_message(self):
         log=A.Log()
         with contextlib.redirect_stderr(io.StringIO()):

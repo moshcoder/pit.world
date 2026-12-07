@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#152b2c"><link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css"><title>Help · CoursePack</title></head>
+<body><header><div class="wrap bar"><a class="brand" href="./"><img src="./icon.svg" width="36" height="36" alt="">CoursePack</a><span class="nav"><a href="./">Back to the app</a><span class="host">pit.world</span></span></div></header>
+<main class="wrap"><article class="doc">
+<h1>How to use CoursePack</h1>
+<p class="lead">CoursePack saves a course you are enrolled in, or a video, as one ZIP you can open offline. This page covers every step, start to finish.</p>
+
+<h2 id="parts">The three parts</h2>
+<ul>
+<li><strong>This website</strong> keeps the list of things you asked for. It does not download anything.</li>
+<li><strong>Your worker</strong> is a program on your own computer. It does the downloading, using the course logins in your own browser.</li>
+<li><strong>Your workspace key</strong> is the password that ties the two together. The website and the worker must use the same one.</li>
+</ul>
+
+<h2 id="key">Where is my workspace key?</h2>
+<p>The key is saved on the computer that runs your worker. Open a terminal there and type:</p>
+<pre><code>coursepack key</code></pre>
+<p>Copy what it prints and paste it into the <strong>Workspace key</strong> box on the front page. The website never shows the key, so this is the only way to read it.</p>
+<p>If that says no key is saved, the computer has not been set up yet. Get the key from whoever deployed this site (it is the <code>COURSEPACK_KEY</code> secret, kept in the team vault) and save it with:</p>
+<pre><code>coursepack setup</code></pre>
+<p>If <code>coursepack</code> is not found at all, install the worker first. See the next section.</p>
+
+<h2 id="install">Set up a computer (once)</h2>
+<p>You need Node 24, Python 3.10 or newer, and FFmpeg. Then, in the CoursePack folder:</p>
+<pre><code>./scripts/install-worker.sh
+coursepack setup --browser firefox
+coursepack doctor</code></pre>
+<ul>
+<li><code>setup</code> asks for the workspace key and saves it, with the browser you name, in <code>~/.config/coursepack/worker.env</code>.</li>
+<li>For <code>--browser</code> use the browser you are signed in to your courses with: <code>firefox</code>, <code>chrome</code>, <code>chromium</code>, <code>brave</code>, <code>edge</code> or <code>safari</code>. For a browser in an unusual place, add the profile folder: <code>chromium:/path/to/profile</code>.</li>
+<li><code>doctor</code> checks everything and tells you which course sites that browser is signed in to.</li>
+</ul>
+
+<h2 id="download">Download a course</h2>
+<ol>
+<li>In your browser, sign in to the course site (edX, Coursera or Udemy) and make sure you can open the course.</li>
+<li>Copy the course address.</li>
+<li>Pick one of the two ways below.</li>
+</ol>
+<p><strong>The quick way</strong>, straight to a file on this computer:</p>
+<pre><code>coursepack fetch 'https://learning.edx.org/course/course-v1:ORG+CODE+RUN/home' -o ~/Downloads/course.zip</code></pre>
+<p><strong>The queue way</strong>: paste the address on the front page and press <strong>Queue archive</strong>, or type:</p>
+<pre><code>coursepack queue 'https://www.coursera.org/learn/COURSE'</code></pre>
+<p>A queued job waits until your worker is running. Start it and leave it open:</p>
+<pre><code>coursepack worker</code></pre>
+<p>Finished ZIPs are kept in <code>~/Downloads/coursepack</code> on the worker computer. Unzip one and open <code>index.html</code>.</p>
+
+<h2 id="tasks">Common tasks</h2>
+<table><thead><tr><th>I want to</th><th>Type this</th></tr></thead><tbody>
+<tr><td>See my workspace key</td><td><code>coursepack key</code></td></tr>
+<tr><td>Check that everything is working</td><td><code>coursepack doctor</code></td></tr>
+<tr><td>Check a link before downloading</td><td><code>coursepack inspect 'URL'</code></td></tr>
+<tr><td>Download now, to a file</td><td><code>coursepack fetch 'URL' -o course.zip</code></td></tr>
+<tr><td>Download a YouTube or Vimeo video</td><td><code>coursepack fetch 'https://youtu.be/VIDEO' -o video.zip</code></td></tr>
+<tr><td>Add a job to the queue</td><td><code>coursepack queue 'URL'</code></td></tr>
+<tr><td>See my jobs</td><td><code>coursepack list</code></td></tr>
+<tr><td>See one job</td><td><code>coursepack status JOB-ID</code></td></tr>
+<tr><td>Run the worker</td><td><code>coursepack worker</code></td></tr>
+<tr><td>Allow a bigger course (in GiB)</td><td><code>coursepack fetch 'URL' --max-gib 30 -o course.zip</code></td></tr>
+<tr><td>Use a different browser once</td><td><code>coursepack fetch 'URL' --browser chrome -o course.zip</code></td></tr>
+<tr><td>Get a finished ZIP back from storage</td><td><code>coursepack restore c0p1:REFERENCE -o course.zip</code></td></tr>
+</tbody></table>
+<p>Always put the address in single quotes, as shown.</p>
+
+<h2 id="links">Which addresses work</h2>
+<table><thead><tr><th>Site</th><th>Address looks like</th></tr></thead><tbody>
+<tr><td>edX</td><td><code>https://learning.edx.org/course/course-v1:ORG+CODE+RUN/home</code></td></tr>
+<tr><td>Coursera</td><td><code>https://www.coursera.org/learn/COURSE</code></td></tr>
+<tr><td>Udemy</td><td><code>https://www.udemy.com/course/COURSE/</code></td></tr>
+<tr><td>YouTube, Vimeo</td><td>A single video address</td></tr>
+</tbody></table>
+
+<h2 id="downloads">Open a finished ZIP from this website</h2>
+<p>Each finished job on the front page shows a storage reference, and an <strong>Open private download</strong> button if your worker has a download key. To use the button, open <strong>Unlock browser downloads</strong> and paste the worker download key. Print that key on the worker computer with:</p>
+<pre><code>grep COURSEPACK_DOWNLOAD_SECRET ~/.config/coursepack/worker.env</code></pre>
+<p>The ZIP is also still in <code>~/Downloads/coursepack</code> on the worker computer, which is usually the easier place to get it.</p>
+
+<h2 id="trouble">When something goes wrong</h2>
+<table><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>
+<tr><td>"Enter your workspace key" on the website</td><td>The key is missing or wrong. Print it with <code>coursepack key</code> and paste it again.</td></tr>
+<tr><td>A job stays on "Waiting for your worker"</td><td>The worker is not running. Type <code>coursepack worker</code> on your computer.</td></tr>
+<tr><td>"HTTP 401" or "No sign-in found"</td><td>You are not signed in to that course site in the browser the worker uses. Sign in, then run <code>coursepack doctor</code> to confirm.</td></tr>
+<tr><td>"No downloadable materials found"</td><td>The course does not offer downloads to your account, or its lectures are DRM-protected. CoursePack does not remove DRM.</td></tr>
+<tr><td>The ZIP is missing lectures</td><td>Open <code>index.html</code> in the ZIP and read the Skipped list. "Archive size budget exceeded" means raise <code>--max-gib</code>.</td></tr>
+<tr><td>A job says "Worker could not finish"</td><td>Look at the text the worker printed. The ZIP may still be in <code>~/Downloads/coursepack</code>.</td></tr>
+</tbody></table>
+
+<h2 id="limits">What it will not do</h2>
+<ul>
+<li>It only saves what the site lets your own account download. Graded, locked and stream-only items are skipped.</li>
+<li>DRM-protected lectures are skipped and listed, never decrypted. Most paid Udemy courses are DRM-protected.</li>
+<li>For Coursera and Udemy it saves lecture video and subtitles, not readings or attachments.</li>
+<li>Your course logins never leave your computer. Only the list of jobs is stored on this site.</li>
+</ul>
+</article><footer><span>CoursePack · pit.world</span><span>Hosting and storage by c0mpute</span></footer></main></body></html>

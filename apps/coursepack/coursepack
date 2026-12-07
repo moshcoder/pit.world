@@ -1,5 +1,22 @@
 #!/bin/sh
 set -eu
-root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname -- "$self")/$link ;; esac
+done
+root=$(CDPATH='' cd -- "$(dirname -- "$self")" && pwd)
+# Settings saved by `coursepack setup`. A variable already set in the environment wins.
+conf=${COURSEPACK_ENV:-$HOME/.config/coursepack/worker.env}
+if [ -r "$conf" ]; then
+  while IFS='=' read -r name value || [ -n "$name" ]; do
+    case $name in
+      COURSEPACK_KEY|COURSEPACK_URL|COURSEPACK_DOWNLOAD_SECRET|COURSEPACK_BROWSER|XDG_CURRENT_DESKTOP|KDE_SESSION_VERSION)
+        eval "[ -n \"\${$name+x}\" ]" || export "$name=$value" ;;
+    esac
+  done < "$conf"
+fi
+# An optional bin/ beside this file comes first on PATH, for a wrapped c0mpute.
+if [ -d "$root/bin" ]; then PATH="$root/bin:$PATH"; export PATH; fi
 if [ -x "$root/.venv/bin/python" ]; then export COURSEPACK_PYTHON="${COURSEPACK_PYTHON:-$root/.venv/bin/python}"; fi
 exec node "$root/src/cli.ts" "$@"
