@@ -37,6 +37,7 @@ import { join as joinPath } from 'node:path'
 import { existsSync as fileExists, readFileSync as readFileBytes } from 'node:fs'
 import { describeRun, importSisters, type SisterResult } from './sister-import.js'
 import { liveCerts, proxiedName, proxyRequest, registrySweep, Targets } from './proxy.js'
+import { isWebSocketUpgrade, proxyWebSocket, relayWebSocket } from './proxy-ws.js'
 import { backfillFor, featuredFor } from './featured.js'
 import { Promoted } from './promoted.js'
 import { listingCard, MAX_PROS_PAGE, PROS_PER_PAGE } from './listings-html.js'
@@ -2052,6 +2053,8 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     // Proxied sites take uploads (family.ancestry photos) and can be slow to answer.
     idleTimeout: 120,
     maxRequestBodySize: 32 * 1024 * 1024,
+    // WebSockets relayed to Moshpit names (src/proxy-ws.ts).
+    websocket: relayWebSocket,
     fetch(request, srv) {
       // Behind nginx on loopback the peer is always 127.0.0.1; nginx passes the visitor in X-Real-IP.
       const peer = srv.requestIP(request)?.address ?? ''
@@ -2098,6 +2101,8 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
         // A local proxy serving the name under another host (nginx: chovy.hacker.w3bs.org) says so in X-Forwarded-Host.
         const asked = local ? String(request.headers.get('x-forwarded-host') ?? '').trim().toLowerCase().replace(/:\d+$/, '') : ''
         const publicHost = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(asked) && asked.includes('.') ? asked : undefined
+        // A WebSocket (over https only; plain http is sent to https first) is relayed message by message (src/proxy-ws.ts).
+        if (proto === 'https' && isWebSocketUpgrade(request)) return proxyWebSocket(request, srv, name, forwarded || peer, proxyDeps, publicHost)
         return proxyRequest(request, name, forwarded || peer, (local && request.headers.get('x-forwarded-proto')) || 'http', proxyDeps, publicHost)
       }
       // threatcrush-disable-next-line js-ssrf-outbound-request  not an outbound request: Hono's in-process dispatch of the incoming request
