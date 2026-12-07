@@ -126,6 +126,7 @@ export const FILED: Record<string, string[]> = {
   'opensocial.pwa.pit.world': ['computers/communication'],
   'opensourcelegends.pwa.pit.world': ['arts/collectibles', 'computers/software'],
   'recipepdfs.pwa.pit.world': ['recreation/food'],
+  'reddttytui.pwa.pit.world': ['computers/software', 'society/community'],
   'ringhuman.pwa.pit.world': ['computers/communication', 'computers/ai'],
   'saasrow.pwa.pit.world': ['computers/software'],
   'submitfleet.pwa.pit.world': ['computers/web-dev'],
