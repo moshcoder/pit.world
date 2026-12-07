@@ -73,7 +73,8 @@ export function fromNiche(i: any): Home | null {
     const commercial = /commercial/i.test(String(d.propertyType)) || (rental && !!text && COMMERCIAL_TEXT.test(text))
     const area = commercial && rental ? statedArea(text) : undefined
     // A listing that left its source without a sale (nichedb keeps it, marked off market) is not for sale any more.
-    const gone = d.discontinued === true || d.discontinued === 'true' || /off.?market|withdrawn|expired|cancel/.test(st)
+    const unseen = (n(d.daysOnMarket) != null || d.provider === 'ruuster' || d.mlsId != null) && typeof i.updated_at === 'string' && Date.now() - Date.parse(i.updated_at) > 14 * 864e5
+    const gone = unseen || d.discontinued === true || d.discontinued === 'true' || /off.?market|withdrawn|expired|cancel/.test(st)
     const status: Home['status'] = gone ? 'off-market' : /sold|closed/.test(st) ? 'sold' : /pending|contingent|under contract/.test(st) ? 'pending' : rental ? 'for-rent' : 'for-sale'
     let open: any[] = d.openHouses; if (typeof open === 'string') try { open = JSON.parse(open) } catch { open = [] }
     let attr = d.attribution; if (typeof attr === 'string') try { attr = JSON.parse(attr) } catch { attr = undefined }
@@ -159,15 +160,19 @@ async function page(params: URLSearchParams, pages: number) {
 }
 
 /** Search homes. Own listings are passed in so this module never touches the database. */
-export async function search(raw: Record<string, unknown>, own: () => Promise<any[]> = async () => []) {
+export async function search(raw: Record<string, unknown>, own: () => Promise<any[]> = async () => [], indexed: (status: string) => Home[] | null = () => null) {
   const q = parseQuery(raw), where = place(q.q), m: Metro | undefined = q.metro ? findMetro(q.metro) : undefined
   const tags = ['housing', where.state && 'state:' + where.state, where.city && 'city:' + where.city]
-  let items: any[], more = false
+  let items: any[] = [], more = false
+  const fromIndex = q.status === 'sold' ? null : indexed(q.status)
   const kind = q.status === 'sold' ? 'property-sale' : 'property-listing'
-  if (m) {
+  const offer = q.status === 'for-rent' ? ['rental', 'status:active'] : q.status === 'for-sale' ? ['for-sale', 'status:active'] : []
+  if (fromIndex) {
+    // Served from the app's own index of active listings: no call to nichedb per page view.
+  } else if (m) {
     // A metro is a box around its centre, newest first, paged.
-    const p = new URLSearchParams({collection: 'housing', kind, bbox: bbox(m), tags: ['housing', q.status === 'sold' && 'us', q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean).join(',')})
-    const pages = q.status === 'sold' ? 2 : 3
+    const p = new URLSearchParams({collection: 'housing', kind, bbox: bbox(m), tags: ['housing', ...offer, q.status === 'sold' && 'us', q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean).join(',')})
+    const pages = q.status === 'sold' ? 2 : 4
     items = await page(p, pages)
     more = items.length >= pages * 100
   } else if (where.text) {
@@ -175,20 +180,22 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
     items = (await cached(`${API}/search?${p}`, 6e5)).items ?? []
   } else {
     const p = new URLSearchParams({collection: 'housing', kind})
-    const t = [...tags, q.status === 'sold' && 'us', q.status === 'sold' && where.zip && 'zip:' + where.zip, q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean)
+    const t = [...tags, ...offer, q.status === 'sold' && 'us', q.status === 'sold' && where.zip && 'zip:' + where.zip, q.type === 'commercial' && q.status === 'sold' && 'use:commercial'].filter(Boolean)
     p.set('tags', t.join(','))
-    const pages = q.status === 'sold' ? 2 : 3
+    const pages = q.status === 'sold' ? 2 : 4
     items = await page(p, pages)
     more = items.length >= pages * 100
   }
-  let homes = items.map(fromNiche).filter(Boolean) as Home[]
-  if (q.status !== 'sold') {
+  let homes = fromIndex ? [...fromIndex] : items.map(fromNiche).filter(Boolean) as Home[]
+  if (fromIndex && where.text) { const street = where.text.split(',')[0].trim().toLowerCase(); homes = homes.filter(h => (h.address ?? '').toLowerCase().includes(street)) }
+  if (q.status !== 'sold' && !fromIndex) {
     try { homes = [...(await own()).map(fromOwn).filter(h => !m || (h.region && m.states.includes(h.region.toUpperCase()))), ...homes] } catch { /* the database may be failing over; market listings still show */ }
   }
   const total = homes.length
   homes = homes.filter(h => {
     if (q.status === 'sold' ? h.status !== 'sold' : !(h.status === q.status || (h.status === 'pending' && q.status === 'for-sale'))) return false
     if (m && h.precise && !inBox(m, h.lat, h.lon)) return false
+    if (m && !h.precise && !(h.region && m.states.includes(h.region.toUpperCase()))) return false
     if (where.zip && h.zip && h.zip.slice(0, 5) !== where.zip) return false
     if (where.zip && !h.zip) return false
     if (where.city && h.city && slug(h.city) !== where.city) return false
@@ -214,7 +221,9 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
 }
 
 /** One home by id: nN for a nichedb record, pUUID for a unit published here. */
-export async function get(id: string, own: (uuid: string) => Promise<any>) {
+export async function get(id: string, own: (uuid: string) => Promise<any>, indexed?: (id: string) => Home | undefined) {
+  const known = indexed?.(id)
+  if (known) return known
   if (/^p[\da-f-]{36}$/i.test(id)) return fromOwn(await own(id.slice(1)))
   if (!/^n\d{1,15}$/.test(id)) throw new Fault(404, 'No such home.')
   let body: any
@@ -242,7 +251,7 @@ export function payment(price: number, rate: number, o: {down?: number; years?: 
 }
 
 /** What goes around a home's page: nearby sales, similar homes, the rent benchmark, the mortgage rate. Each part fails alone. */
-export async function extras(h: Home) {
+export async function extras(h: Home, pool?: Home[]) {
   const near = async (kind: string, radius: number) => {
     if (h.lat == null || h.lon == null) return []
     const p = new URLSearchParams({collection: 'housing', kind, lat: String(h.lat), long: String(h.lon), radius: String(radius), sort: 'distance', limit: '12'})
@@ -252,7 +261,10 @@ export async function extras(h: Home) {
     mortgageRate(),
     h.use === 'commercial' ? null : fairRent(h.lat, h.lon, h.region, h.beds).catch(() => null),
     near('property-sale', 3),
-    h.status === 'sold' ? Promise.resolve([]) : near('property-listing', 15),
+    h.status === 'sold' ? Promise.resolve([]) : pool && h.lat != null && h.lon != null
+      // Nearby homes from the app's own index, nearest first, within about 15 km.
+      ? Promise.resolve(pool.filter(x => x.id !== h.id && x.lat != null && x.lon != null).map(x => ({x, d: (x.lat! - h.lat!) ** 2 + ((x.lon! - h.lon!) * Math.cos(h.lat! * Math.PI / 180)) ** 2})).filter(e => e.d < 0.0185).sort((a, b) => a.d - b.d).slice(0, 12).map(e => e.x))
+      : near('property-listing', 15),
   ])
   return {rate, rent, sold: sold.slice(0, 8), similar: similar.filter(x => x.status !== 'sold' && x.status !== 'off-market').slice(0, 6)}
 }

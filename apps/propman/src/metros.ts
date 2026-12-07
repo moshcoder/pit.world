@@ -17,7 +17,8 @@ export const METROS: Metro[] = [
   {slug: 'phoenix', name: 'Phoenix-Mesa-Chandler', short: 'Phoenix', states: ['AZ'], lat: 33.45, lon: -112.05, km: 60},
   {slug: 'boston', name: 'Boston-Cambridge-Newton', short: 'Boston', states: ['MA', 'NH'], lat: 42.4, lon: -71.15, km: 55},
   {slug: 'riverside', name: 'Riverside-San Bernardino-Ontario', short: 'Inland Empire', states: ['CA'], lat: 34.0, lon: -117.3, km: 60},
-  {slug: 'san-francisco', name: 'San Francisco-Oakland-Fremont', short: 'San Francisco Bay Area', states: ['CA'], lat: 37.75, lon: -122.25, km: 50},
+  // The whole Bay Area (the San Francisco-Oakland and San Jose metros, Marin to Santa Cruz): the site's home market.
+  {slug: 'san-francisco', name: 'San Francisco Bay Area: San Francisco, Oakland, San Jose', short: 'SF Bay Area', states: ['CA'], lat: 37.65, lon: -122.15, km: 80},
   {slug: 'detroit', name: 'Detroit-Warren-Dearborn', short: 'Detroit', states: ['MI'], lat: 42.45, lon: -83.2, km: 55},
   {slug: 'seattle', name: 'Seattle-Tacoma-Bellevue', short: 'Seattle', states: ['WA'], lat: 47.5, lon: -122.3, km: 55},
   {slug: 'minneapolis', name: 'Minneapolis-St. Paul-Bloomington', short: 'Minneapolis-St. Paul', states: ['MN', 'WI'], lat: 44.97, lon: -93.2, km: 55},
@@ -40,3 +41,6 @@ export const inBox = (m: Metro, lat?: number, lon?: number) => {
   const [w, s, e, n] = bbox(m).split(',').map(Number)
   return lat >= s && lat <= n && lon >= w && lon <= e
 }
+
+/** The market the site opens on. */
+export const HOME_METRO = 'san-francisco'

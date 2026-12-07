@@ -27,6 +27,9 @@ test('an MLS listing keeps its photos, facts, open houses and attribution', () =
   assert.equal(fromNiche({id: 1, kind: 'property-listing', data: {mlsStatus: 'Pending', isRental: 'false'}})!.status, 'pending')
   assert.equal(fromNiche({id: 6, kind: 'property-listing', data: {mlsStatus: 'Off market', discontinued: true}})!.status, 'off-market')
   assert.equal(fromNiche({id: 7, kind: 'property-listing', data: {status: 'Withdrawn'}})!.status, 'off-market')
+  assert.equal(fromNiche({id: 8, kind: 'property-listing', updated_at: '2026-01-01T00:00:00Z', data: {mlsStatus: 'Active', daysOnMarket: 3}})!.status, 'off-market', 'an MLS row unchanged for 14 days is gone')
+  assert.equal(fromNiche({id: 9, kind: 'property-listing', updated_at: new Date().toISOString(), data: {mlsStatus: 'Active', daysOnMarket: 3}})!.status, 'for-sale')
+  assert.equal(fromNiche({id: 10, kind: 'property-listing', updated_at: '2026-01-01T00:00:00Z', data: {isRental: true, price: 2000}})!.status, 'for-rent', 'no days-on-market field: age says nothing')
   assert.equal(fromNiche({id: 2, kind: 'property-listing', data: {isRental: 'true', price: '3100'}})!.per, 'month')
 })
 
