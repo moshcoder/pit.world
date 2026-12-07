@@ -25,6 +25,8 @@ test('an MLS listing keeps its photos, facts, open houses and attribution', () =
   assert.equal(h.openHouses.length, 1, 'past open houses dropped')
   assert.equal(h.attribution, 'Listed by Andy Tse · California Regional Multiple Listing Service (CRMLS)')
   assert.equal(fromNiche({id: 1, kind: 'property-listing', data: {mlsStatus: 'Pending', isRental: 'false'}})!.status, 'pending')
+  assert.equal(fromNiche({id: 6, kind: 'property-listing', data: {mlsStatus: 'Off market', discontinued: true}})!.status, 'off-market')
+  assert.equal(fromNiche({id: 7, kind: 'property-listing', data: {status: 'Withdrawn'}})!.status, 'off-market')
   assert.equal(fromNiche({id: 2, kind: 'property-listing', data: {isRental: 'true', price: '3100'}})!.per, 'month')
 })
 

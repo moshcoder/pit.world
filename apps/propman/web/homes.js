@@ -2,6 +2,19 @@
 // Everything here is an enhancement; the pages work without it.
 const $ = (s, el = document) => el.querySelector(s)
 
+// Listing photos are hosted by the listing's source, and a listing that changed or left the market loses them
+// (the host then answers 403). Try the listing's next photo; when none load, drop the image so the map shows.
+function photoFailed(img) {
+  const next = (img.dataset.next || '').split(' ').filter(Boolean)
+  if (next.length) { img.dataset.next = next.slice(1).join(' '); img.src = next[0]; return }
+  const gallery = img.closest('.gallery')
+  img.remove()
+  if (gallery && !gallery.querySelector('img')) { gallery.classList.add('none'); gallery.textContent = 'Photos are no longer available from the listing source.' }
+}
+document.addEventListener('error', e => { if (e.target instanceof HTMLImageElement && e.target.closest('.hc-img, .gallery')) photoFailed(e.target) }, true)
+// Photos that failed before this deferred script ran.
+for (const img of document.querySelectorAll('.hc-img img, .gallery img')) if (img.complete && img.naturalWidth === 0 && img.src) photoFailed(img)
+
 const form = $('form.filters')
 if (form) for (const el of form.querySelectorAll('select, input[type=radio]')) el.addEventListener('change', () => form.requestSubmit())
 
