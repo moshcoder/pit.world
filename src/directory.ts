@@ -17,6 +17,7 @@
  */
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { docPage, esc } from './html.js'
+import { SHARE_HEAD, shareRow } from './share-row.js'
 import { RING } from './ring.js'
 import { CATEGORIES as PRO_CATEGORIES } from './pros.js'
 import { ADULT, ADULT_NOTICE, siteHost, type DirectorySite, type DirectorySites } from './directory-sites.js'
@@ -473,14 +474,14 @@ function siteList(v: View, list: Entry[], here = ''): string {
 }
 
 const searchBox = (q = '') =>
-  `<form class="dir-search" action="/directory" method="get" role="search"><input type="search" name="q" value="${esc(q)}" placeholder="Search the directory" aria-label="Search the directory"><button type="submit">Search</button> <a href="/directory/new">What's New</a> · <a href="/ring/random">Random Link</a> · <a href="/directory/submit">Submit Sites</a></form>`
+  `<form class="dir-search" action="/directory" method="get" role="search"><input type="search" name="q" value="${esc(q)}" placeholder="Search the directory" aria-label="Search the directory"><button type="submit">Search</button> <a href="/directory/new">What's New</a> · <a href="/ring/random">Random Link</a> · <a href="/directory/submit/guided">Submit Your Site</a> · <a href="/directory/submit">Bulk Submit</a></form>`
 
 const legend = (v: View) =>
   `<p class="dir-legend"><span class="dir-new">NEW!</span> added in the last two weeks · <span class="dir-cool">&#9733;</span> in the <a href="/ring">pit.world ring</a> · <span class="dir-via">via</span> first listed on a sister directory${v.down ? ` · ${v.down} site${v.down === 1 ? '' : 's'} not answering right now, listed again when they are back` : ''}</p>`
 
 const footer = `<h2>Add your site</h2>
 <p>Every <code>*.pit.world</code> site is listed on its own: register a Moshpit name and it is relayed at <code>&lt;name&gt;.pit.world</code> and shows up here within the hour, filed by what its homepage says it is. A good <code>&lt;title&gt;</code> and meta description get you filed in the right place. <a href="/connect">Get on Moshpit</a> · <a href="/b">claim your listing</a> · <a href="/api/directory">this directory as JSON</a>.</p>
-<p>Any other site: <a href="/directory/submit">submit it here</a> (one or a thousand at once; each is checked, described and filed on its own), or launch it on ${Object.values(SOURCES)
+<p>Any other site: <a href="/directory/submit/guided">submit yours here</a> in five steps, or <a href="/directory/submit">bulk submit</a> (one or a thousand at once; each is checked, described and filed on its own), or launch it on ${Object.values(SOURCES)
   .map((s) => `<a href="${esc(s.home)}">${esc(s.label)}</a>`)
   .join(', ')} and it is filed here within the hour and read into <a href="/status">pit.world's own index</a>.</p>`
 
@@ -618,6 +619,7 @@ ${e.shot ? `<p><a href="${esc(e.url)}" rel="nofollow noopener"><img class="dir-s
 ${e.details && e.details !== e.about ? `<p>${esc(e.details)}</p>` : ''}
 ${e.tags?.length ? `<p class="dir-tags">Tags: ${e.tags.map((t) => esc(t)).join(', ')}</p>` : ''}
 <p>Filed in: ${where.join('; ') || 'not filed yet'}${e.added ? ` · added ${new Date(e.added).toISOString().slice(0, 10)}` : ''}</p>
+${adult ? '' : shareRow(siteHref(e.host), e.name)}
 <p class="muted">Listed through <a href="/directory/submit">bulk submit</a>: checked, scanned and described automatically. <a href="/directory">Back to the directory</a>.</p>`
   return {
     adult: Boolean(adult),
@@ -625,7 +627,7 @@ ${e.tags?.length ? `<p class="dir-tags">Tags: ${e.tags.map((t) => esc(t)).join('
       title: `${e.name} · The pit.world Directory`,
       description: (e.about || `${e.host} in the pit.world Directory.`).slice(0, 300),
       path: siteHref(e.host),
-      ...(adult ? { noindex: true } : {}),
+      ...(adult ? { noindex: true } : { head: SHARE_HEAD }),
       body,
     }),
   }
@@ -650,6 +652,30 @@ ${widget}
 <p class="muted">Anyone may paste up to ${caps.anonymous} domains a day; <a href="/signin?next=/directory/submit">signed-in</a> members up to ${caps.member.toLocaleString('en-US')}. Adult sites are filed under ${esc(ADULT.name)} only. Also from the command line (<code>pit directory submit &lt; domains.txt</code>), the API (<code>POST /api/submit/bulk</code>) and the MCP tools <code>submit_domains</code> and <code>batch_status</code>.</p>`,
   })
 }
+
+/** /directory/submit/guided: one site, five steps (Website, Screenshot, Review, Badge, Live). `widget` is the package's guided markup without inline style or script. */
+export function directoryGuidedPage(widget: string, caps: { anonymous: number; member: number }): string {
+  return docPage({
+    title: 'Submit your site · The pit.world Directory',
+    description: 'Paste one URL: pit.world checks it, takes a screenshot and writes the listing, you review it, add the optional badge, and it goes live in the pit.world Directory.',
+    path: '/directory/submit/guided',
+    head: '<link rel="stylesheet" href="/directory/submit/guided.css">',
+    body: `<p class="dir-crumbs"><a href="/directory">Top</a> &gt; <a href="/directory/submit">Submit</a> &gt; Your site</p>
+${widget}
+<h2>How it works</h2>
+<ol class="dir-steps">
+<li><b>Website</b>: paste your URL. Real, working sites only; parked, spam and unsafe sites are turned away automatically.</li>
+<li><b>Screenshot</b>: DNS, HTTPS, ThreatCrush reputation and adult checks, then a screenshot, and a name, descriptions, tags and a category written by c0mpute.</li>
+<li><b>Review</b>: read what was written and change anything (plain text, no links). Leave it alone and it publishes itself after ${GUIDED_HOLD_MINUTES} minutes.</li>
+<li><b>Badge</b>: optional. Put a link back to your listing on your homepage and verify it.</li>
+<li><b>Live</b>: your listing page, with links to share it on X, Bluesky, W3BS Social, Mastodon and more.</li>
+</ol>
+<p class="muted">Up to ${caps.anonymous} sites a day from anyone, ${caps.member.toLocaleString('en-US')} for <a href="/signin?next=/directory/submit/guided">signed-in</a> members. Adult sites are filed under ${esc(ADULT.name)} only. Many sites at once? <a href="/directory/submit">Bulk submit</a> takes a thousand in one paste. Also from the API: <code>POST /api/submit/bulk</code> with <code>{"url": "https://example.com", "review": true}</code>, then <code>POST /api/submit/bulk/&lt;batchId&gt;/review</code> to publish or <code>/withdraw</code> to cancel.</p>`,
+  })
+}
+
+/** How long a guided listing waits for its submitter before it publishes itself. */
+export const GUIDED_HOLD_MINUTES = 30
 
 function directorySearch(v: View, q: string): string {
   const needle = q.toLowerCase()

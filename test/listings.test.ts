@@ -182,6 +182,18 @@ describe('listings: listed by pit.world (seeded)', () => {
     expect(await (await h.request('/sitemaps/listings-1.xml')).text()).toContain('/b/acme-builders.com')
   })
 
+  it('carries share links on the listing page, plain links that work without JavaScript', async () => {
+    const h = harness()
+    seedAcme(h)
+    const page = await (await h.request('/b/acme-builders.com', { headers: BROWSER })).text()
+    expect(page).toContain('<link rel="stylesheet" href="/share.css">')
+    expect(page).toContain('class="pf-share" data-url="https://pit.world/b/acme-builders.com"')
+    const text = encodeURIComponent('Acme Builders, Inc., found on pit.world https://pit.world/b/acme-builders.com')
+    expect(page).toContain(`href="https://social.w3bs.org/intent/compose?text=${text}"`)
+    expect(page).toContain(`href="https://bsky.app/intent/compose?text=${text}"`)
+    expect(page).toContain('href="https://x.com/intent/post?text=')
+  })
+
   it('adds Trial Stack AI from its public site without inventing a location or license', async () => {
     const h = harness()
     expect(ensurePublicDirectorySeeds(h.listings)).toBe(PUBLIC_DIRECTORY_SEEDS.length)

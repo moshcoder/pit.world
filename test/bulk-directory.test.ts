@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sqliteStore } from '@profullstack/bulk-submit'
 import { Accounts } from '../src/accounts.ts'
-import { BULK_CAPS, createDirectoryBulk, cspSafeWidget, directoryCategories, filePath, shotName, uncappedAdmins } from '../src/bulk-directory.ts'
+import { BULK_CAPS, createDirectoryBulk, cspSafeGuided, cspSafeWidget, directoryBadge, directoryCategories, filePath, guidedScript, shotName, uncappedAdmins } from '../src/bulk-directory.ts'
+import * as guidedUi from '@profullstack/bulk-submit/guided'
+import { SHARE_SCRIPT } from '@profullstack/bulk-submit/share'
 import { CATEGORIES, Directory } from '../src/directory.ts'
 import { DirectorySites } from '../src/directory-sites.ts'
 import { Listings } from '../src/listings.ts'
@@ -270,5 +272,113 @@ describe('bulk submit: the routes', () => {
     const admin = await req('/api/submit/bulk', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer admin-token-for-tests' }, body: JSON.stringify({ domains: 'goodtool.dev' }) })
     expect(admin.status).toBe(202)
     await bulk.stop()
+  })
+
+  /** Poll a guided submission until its one item reaches `until`. */
+  async function waitFor(req: (path: string) => Response | Promise<Response>, batchId: string, until: (item: any) => boolean) {
+    for (let i = 0; i < 400; i++) {
+      const body = (await (await req(`/api/submit/bulk/${batchId}`)).json()) as any
+      if (body.items?.[0] && until(body.items[0])) return body
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    throw new Error('guided submission never got there')
+  }
+
+  it('serves the guided page: five steps, no inline script or style, and its own CSS and script', async () => {
+    const { req, bulk } = app()
+    const res = await req('/directory/submit/guided')
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    const steps = [...html.matchAll(/<li data-step="([a-z]+)"/g)].map((m) => m[1])
+    expect(steps).toEqual(['website', 'screenshot', 'review', 'badge', 'live'])
+    expect(html).toContain('data-action="/api/submit/bulk"')
+    expect(html).toContain('data-site="pit.world"')
+    expect(html).toContain('<link rel="stylesheet" href="/directory/submit/guided.css">')
+    const section = html.slice(html.indexOf('<section class="guided-submit"'), html.indexOf('</section>'))
+    expect(section).toContain('<script src="/directory/submit/guided.js"></script>')
+    expect(section).not.toMatch(/<script>|<style|<template/)
+    const js = await (await req('/directory/submit/guided.js')).text()
+    expect(js).toContain('pfShareInit()')
+    expect(js).not.toContain("createElement('script')")
+    expect(await (await req('/directory/submit/guided.css')).text()).toContain('.guided-submit{--bs-accent:var(--accent)')
+    // The package's own page (inline script, refused by the CSP) sends people to ours.
+    const pkg = await req('/api/submit/bulk/guided')
+    expect(pkg.status).toBe(301)
+    expect(pkg.headers.get('location')).toBe('/directory/submit/guided')
+    // The directory offers it first, and bulk next to it.
+    const home = await (await req('/directory')).text()
+    expect(home).toContain('href="/directory/submit/guided"')
+    expect(home).toContain('href="/directory/submit"')
+    await bulk.stop()
+  })
+
+  it('guided: holds the listing for review, publishes the edits, and the listing carries share links', async () => {
+    const { req, bulk, sites } = app()
+    const res = await req('/api/submit/bulk', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({ url: 'https://goodtool.dev', review: true }),
+    })
+    expect(res.status).toBe(202)
+    const { batchId, statusUrl } = (await res.json()) as any
+    // Status links always name pit.world, whatever host the relay forwarded.
+    expect(statusUrl).toBe(`https://pit.world/api/submit/bulk/${batchId}`)
+    const held = await waitFor(req, batchId, (it) => it.awaiting === 'review')
+    expect(held.items[0].review.category).toBe('computers/software')
+    expect(held.guided.badge.html).toContain('https://pit.world/directory/site/goodtool.dev')
+    expect(held.guided.categories).toContain('recreation/food')
+    expect(sites.get('goodtool.dev')).toBeNull()
+
+    const done = await req(`/api/submit/bulk/${batchId}/review`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'GoodTool Renamer', category: 'computers/software' }),
+    })
+    expect(done.status).toBeLessThan(300)
+    await waitFor(req, batchId, (it) => it.state === 'done')
+    expect(sites.get('goodtool.dev')!.name).toBe('GoodTool Renamer')
+
+    const page = await (await req('/directory/site/goodtool.dev')).text()
+    expect(page).toContain('<link rel="stylesheet" href="/share.css">')
+    expect(page).toContain('<script src="/share.js" defer></script>')
+    expect(page).toContain('class="pf-share"')
+    expect(page).toContain('https://social.w3bs.org/intent/compose?text=')
+    expect(page).toContain(encodeURIComponent('GoodTool Renamer, found on pit.world https://pit.world/directory/site/goodtool.dev'))
+    expect(page).toContain('https://bsky.app/intent/compose?text=')
+    expect(page).toContain('https://x.com/intent/post?')
+    expect((await req('/share.js')).headers.get('content-type')).toContain('javascript')
+    expect(await (await req('/share.css')).text()).toContain('.pf-share')
+    await bulk.stop()
+  })
+
+  it('guided: a withdrawn submission is never filed', async () => {
+    const { req, bulk, sites } = app()
+    const res = await req('/api/submit/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://cookbook.blog', review: true }) })
+    const { batchId } = (await res.json()) as any
+    await waitFor(req, batchId, (it) => it.awaiting === 'review')
+    const gone = await req(`/api/submit/bulk/${batchId}/withdraw`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    expect(gone.status).toBeLessThan(300)
+    const after = await waitFor(req, batchId, (it) => it.state !== 'queued' || !it.awaiting)
+    expect(after.items[0].state).not.toBe('done')
+    expect(sites.get('cookbook.blog')).toBeNull()
+    await bulk.stop()
+  })
+})
+
+describe('guided submit: pieces', () => {
+  it('turns the inline share script into a call the CSP allows', () => {
+    const { GUIDED_SCRIPT } = guidedUi as unknown as { GUIDED_SCRIPT: string }
+    const js = guidedScript(GUIDED_SCRIPT, SHARE_SCRIPT)
+    expect(js.startsWith('const pfShareInit=(()=>{')).toBe(true)
+    expect(js).not.toContain('sc.textContent')
+    expect(() => guidedScript('(()=>{})()', SHARE_SCRIPT)).toThrow(/INLINE_SHARE/)
+    expect(cspSafeGuided('<style>.a{}</style><section><template class="gs-share-js">x</template><script>go()</script></section>')).toBe('<section><script src="/directory/submit/guided.js"></script></section>')
+  })
+
+  it('badges link back to the listing, and are never required', () => {
+    const b = directoryBadge('https://pit.world/')
+    expect(b.required).toBe(false)
+    expect(b.html({ origin: 'https://www.goodtool.dev' })).toBe('<a href="https://pit.world/directory/site/goodtool.dev" target="_blank" rel="noopener">Listed on the pit.world Directory</a>')
+    expect(b.html(null)).toContain('href="https://pit.world/directory"')
   })
 })

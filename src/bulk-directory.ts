@@ -21,7 +21,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createBulkSubmit, createDefaultAi, createPageFetcher, sqliteStore, type BulkSubmit, type BulkSubmitOptions, type ListingRecord, type SiteAdapter, type Store } from '@profullstack/bulk-submit'
 import { ADULT, isAdultPath, siteHost, type DirectorySites } from './directory-sites.js'
-import { BULK_SOURCE, CATEGORIES, siteHref } from './directory.js'
+import { BULK_SOURCE, CATEGORIES, GUIDED_HOLD_MINUTES, siteHref } from './directory.js'
 
 /** Domains a day: anonymous callers per IP, signed-in members per account. Admins have no cap. */
 export const BULK_CAPS = { anonymous: 50, member: 1000 } as const
@@ -202,6 +202,9 @@ export function createDirectoryBulk(options: DirectoryBulkOptions): BulkSubmit {
     // pit.world queues its own IndexNow pings (src/indexnow.ts) for the listing page, adult ones never.
     indexNow: false,
     limits: { maxPerSubmit: 1000, perAccountPerDay: BULK_CAPS.member, perIpPerDay: BULK_CAPS.anonymous, anonymous: true },
+    // The guided flow: a held listing waits for its submitter up to 30 minutes, then publishes itself.
+    review: { holdMs: GUIDED_HOLD_MS },
+    badge: directoryBadge(options.site),
     ...(options.fetcher ? { fetcher: options.fetcher } : {}),
     ...(options.screenshot !== undefined ? { screenshot: options.screenshot } : {}),
     ...(options.reputation !== undefined ? { reputation: options.reputation } : {}),
@@ -226,4 +229,53 @@ export const SUBMIT_THEME = `
 .bulk-submit{--bs-accent:var(--accent);--bs-pass:var(--accent);--bs-fail:var(--danger);--bs-flag:#e0a526;--bs-bg:transparent;--bs-fg:var(--text);--bs-muted:var(--muted);--bs-border:var(--line);--bs-font:var(--sans);--bs-mono:var(--mono);max-width:none;padding:0}
 .bulk-submit button{color:var(--accent-ink)}
 .bulk-submit textarea{background:var(--panel)}
+`
+
+/**
+ * The guided flow (one site: Website, Screenshot, Review, Badge, Live) on pit.world/directory/submit/guided.
+ * Same engine, same adapter and caps as the paste page; `review: true` holds the listing for its submitter.
+ */
+export const GUIDED_HOLD_MS = GUIDED_HOLD_MINUTES * 60_000
+
+/** The badge: a link back to the listing, optional. A site's own homepage is read; nothing is required to be listed. */
+export function directoryBadge(site = 'https://pit.world') {
+  const base = site.replace(/\/+$/, '')
+  return {
+    url: `${base}/directory`,
+    label: 'Listed on the pit.world Directory',
+    html: (record: Pick<ListingRecord, 'origin'> | null) => {
+      const host = record ? siteHost(record.origin) : null
+      const href = host ? `${base}${siteHref(host)}` : `${base}/directory`
+      return `<a href="${href}" target="_blank" rel="noopener">Listed on the pit.world Directory</a>`
+    },
+    required: false,
+    dofollow: false,
+  }
+}
+
+/** The statement in the package's script that injects the share script inline (the CSP refuses it); replaced by a call. */
+const INLINE_SHARE = "const sc=document.createElement('script');sc.textContent=root.querySelector('template.gs-share-js').content.textContent;if(root.dataset.nonce)sc.nonce=root.dataset.nonce;box.append(sc)"
+
+/** /directory/submit/guided.js: the guided script, with the share script as a function it calls instead of an inline <script>. */
+export function guidedScript(guided: string, share: string): string {
+  if (!guided.includes(INLINE_SHARE)) throw new Error('bulk-submit guided script changed: update INLINE_SHARE in src/bulk-directory.ts')
+  const init = share.trim().replace(/\(\);?$/, '')
+  return `const pfShareInit=${init};\n${guided.replace(INLINE_SHARE, 'pfShareInit()')}`
+}
+
+/** The guided widget without its inline <style>, <script> or share <template>: pit.world's CSP allows none of them. */
+export function cspSafeGuided(html: string): string {
+  return html
+    .replace(/<style[^>]*>[\s\S]*?<\/style>\s*/i, '')
+    .replace(/<template class="gs-share-js">[\s\S]*?<\/template>/i, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/i, '<script src="/directory/submit/guided.js"></script>')
+}
+
+/** pit.world's colors for the guided widget. */
+export const GUIDED_THEME = `
+.guided-submit{--bs-accent:var(--accent);--bs-pass:var(--accent);--bs-fail:var(--danger);--bs-bg:transparent;--bs-fg:var(--text);--bs-muted:var(--muted);--bs-border:var(--line);--bs-font:var(--sans);--bs-mono:var(--mono);max-width:none;padding:0}
+.guided-submit button{color:var(--accent-ink)}
+.guided-submit button.gs-ghost{color:var(--text)}
+.guided-submit input[type=text],.guided-submit select,.guided-submit textarea{background:var(--panel)}
+.pf-share{--sh-accent:var(--accent);--sh-border:var(--line)}
 `
