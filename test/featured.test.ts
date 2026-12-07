@@ -40,3 +40,8 @@ describe('featured ring sites in search', () => {
     expect(featuredFor('crypto wallet alerts payment link pentest family tree').length).toBeLessThanOrEqual(2)
   })
 })
+
+test('rental, sale and lease searches feature property.pit.world (2026-12-07: "san francisco rentals" showed none)', () => {
+  for (const q of ['san francisco rentals', 'apartments for rent in oakland', 'homes for sale san jose', 'office space for lease', 'real estate austin'])
+    expect(featuredFor(q).map((s) => s.name)).toContain('property.pit.world')
+})
