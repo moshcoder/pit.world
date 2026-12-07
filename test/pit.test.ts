@@ -1052,33 +1052,40 @@ describe('the Moshpit ring', () => {
     expect(html).toContain('moshcode deploy shop.yourname --user yourname')
   })
 
-  it('leaves Profullstack properties to the shared footer and keeps network footers for other members', async () => {
+  it('serves the clearnet footer to every ICANN host and the pit.world footer to pit.world and Moshpit names', async () => {
     const { request } = app()
-    // Profullstack properties render @profullstack/footer locally; legacy fetchers get an empty 200.
-    const icann = await request('/snippets/footer.html?site=hqterm.sh')
-    expect(icann.status).toBe(200)
-    expect(await icann.text()).toBe('')
-    const member = await request('/snippets/footer.html?site=example.org')
-    expect(member.status).toBe(200)
-    const clear = await member.text()
-    expect(clear).toContain('<b>example.org</b> is part of the Profullstack network')
-    expect(clear).toContain('data-net-footer')
-    expect(clear).not.toMatch(/pit\.world|moshpit|moshcode/i)
-    expect(clear).not.toContain('<script')
-    const subdomain = await request('/snippets/footer.html?site=docs.pairux.com')
-    expect(subdomain.status).toBe(200)
-    expect(await subdomain.text()).toBe('')
+    // Every ICANN host, fleet property or not, gets "<site> is part of the Profullstack network" and no pit.world wording.
+    for (const host of ['hqterm.sh', 'queue.vienna.profullstack.com', 'profullstack.com', 'docs.pairux.com', 'example.org']) {
+      const res = await request(`/snippets/footer.html?site=${encodeURIComponent(host)}`)
+      expect(res.status).toBe(200)
+      const clear = await res.text()
+      expect(clear).toContain(`<b>${host}</b> is part of the Profullstack network`)
+      expect(clear).toContain('data-net-footer')
+      expect(clear).toContain('data-pit-footer')
+      expect(clear).not.toMatch(/pit\.world|moshpit|moshcode/i)
+      expect(clear).not.toContain('<script')
+    }
+    const https = await (await request('/snippets/footer.html?site=https%3A%2F%2Fhqterm.sh%2F')).text()
+    expect(https).toContain('<b>hqterm.sh</b> is part of the Profullstack network')
+    // pit.world and its fleet *.pit.world hosts get the pit.world footer, never the clearnet one.
     const res = await request('/snippets/footer.html?site=pit.world')
     expect(res.headers.get('access-control-allow-origin')).toBe('*')
-    expect(await res.text()).toBe('')
-    // A Moshpit name, by itself or by its pit.world host, gets the how-to.
-    for (const site of ['foo.bar.pit.world', 'https://www.Foo.Bar.pit.world/t/x']) {
-      const moshpit = await (await request(`/snippets/footer.html?site=${encodeURIComponent(site)}`)).text()
-      expect(moshpit).toContain('<b>foo.bar</b> is a Moshpit name')
-      expect(moshpit).toContain('How do I use this?')
+    const pit = await res.text()
+    expect(pit).toContain('is part of the pit.world network')
+    expect(pit).not.toContain('data-net-footer')
+    for (const host of ['ad.network.pit.world', 'family.ancestry.pit.world', 'radio.pit.world']) {
+      const body = await (await request(`/snippets/footer.html?site=${host}`)).text()
+      expect(body).toContain('data-pit-footer')
+      expect(body).toMatch(/is a Moshpit name on pit\.world|is part of the pit\.world network/)
+      expect(body).not.toContain('Profullstack network')
     }
-    expect(await (await request('/snippets/footer.html?site=ad.network.pit.world')).text()).toBe('')
-    expect(await (await request('/snippets/footer.html?site=family.ancestry.pit.world')).text()).toBe('')
+    // A Moshpit name, by itself or by its pit.world host, gets the how-to.
+    for (const site of ['foo.bar.pit.world', 'https://www.Foo.Bar.pit.world/t/x', 'family.ancestry']) {
+      const moshpit = await (await request(`/snippets/footer.html?site=${encodeURIComponent(site)}`)).text()
+      expect(moshpit).toMatch(/<b>(foo\.bar|family\.ancestry)<\/b> is a Moshpit name/)
+      expect(moshpit).toContain('How do I use this?')
+      expect(moshpit).not.toContain('Profullstack network')
+    }
     expect((await request('/snippets/footer.html?site=%3Cx%3E')).status).toBe(400)
     expect((await request('/snippets/footer.html')).status).toBe(400)
     expect((await request('/snippets/footer.tmpl?site=a.b.pit.world')).status).toBe(200)
