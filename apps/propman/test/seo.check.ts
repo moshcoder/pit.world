@@ -44,6 +44,7 @@ test('searches are served from the index: no nichedb call per page view', async 
   const sf = (id: number, price: number, beds: number) => fromNiche({id, kind: 'property-listing', source: 's', updated_at: new Date().toISOString(), data: {isRental: true, price, bedrooms: beds, city: 'San Francisco', state: 'CA', postalCode: '94110', latitude: 37.75, longitude: -122.41, address: `${id} Valencia St`}})!
   const ix = new SeoIndex()
   ix.byOffer = {'for-rent': [sf(1, 3200, 1), sf(2, 4100, 2), sf(3, 5200, 3)], 'for-sale': []}
+  ix.complete = true
   ix.builtAt = Date.now()
   const real = globalThis.fetch
   globalThis.fetch = (() => { throw Error('no network expected') }) as any
@@ -65,6 +66,30 @@ test('an interrupted index build keeps the previous index', async () => {
   globalThis.fetch = (async () => new Response(JSON.stringify({error: 'Free allowance used'}), {status: 429})) as any
   try { await ix.build(2) } finally { globalThis.fetch = real }
   assert.equal(ix.entries.length, 1); assert.equal(ix.incomplete, true)
+})
+
+test('a build cut short resumes from its cursor, and is not served until complete', async () => {
+  const ix = new SeoIndex(async () => [], () => {}, 'https://nichedb.test/api/v1')
+  const row = (id: number) => ({id, kind: 'property-listing', updated_at: new Date().toISOString(), data: {isRental: true, price: 1000 + id, city: 'San Francisco', state: 'CA', latitude: 37.7, longitude: -122.4, address: id + ' Main St'}})
+  const seen: string[] = []
+  let refuse = true
+  const real = globalThis.fetch
+  globalThis.fetch = (async (u: string) => {
+    const url = new URL(u), before = url.searchParams.get('before') ?? '', rent = url.searchParams.get('tags')!.startsWith('rental')
+    seen.push((rent ? 'r' : 's') + before)
+    if (!rent) return new Response(JSON.stringify({items: []}))
+    if (before === '') return new Response(JSON.stringify({items: Array.from({length: 100}, (_, i) => row(1000 - i))}))
+    if (refuse) return new Response(JSON.stringify({error: 'Free allowance used'}), {status: 429})
+    return new Response(JSON.stringify({items: [row(5), row(4)]}))
+  }) as any
+  try {
+    await ix.build()
+    assert.equal(ix.list('for-rent'), null, 'a partial index is not served'); assert.equal(ix.incomplete, true)
+    refuse = false
+    await ix.build()
+    assert.equal(ix.list('for-rent')!.length, 102); assert.equal(ix.complete, true)
+    assert.deepEqual(seen.filter(x => x.startsWith('r')), ['r', 'r901', 'r901'], 'the second run resumed at the cursor')
+  } finally { globalThis.fetch = real }
 })
 
 test('page views have a nichedb budget per hour', () => {

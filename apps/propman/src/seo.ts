@@ -34,6 +34,10 @@ export class SeoIndex {
   building: Promise<void> | null = null
   /** The last build stopped early (nichedb down or rate-limited): try again soon. */
   incomplete = false
+  pausedAt?: number
+  /** True once one full read of every listing has finished; until then list() returns null. */
+  complete = false
+  private pending: {cursor: Record<string, string>; done: Record<string, boolean>; entries: Entry[]; homes: Map<string, Home>} | null = null
   known = new Set<string>()
   own: () => Promise<any[]>
   onNew: (paths: string[]) => void
@@ -44,11 +48,13 @@ export class SeoIndex {
 
   /** Read every active listing (rentals and homes for sale) from nichedb, plus units published here. */
   async build(maxPages = 250) {
-    const next: Entry[] = [], homes = new Map<string, Home>()
+    const run = this.pending ??= {cursor: {} as Record<string, string>, done: {} as Record<string, boolean>, entries: [] as Entry[], homes: new Map<string, Home>()}
+    const next = run.entries, homes = run.homes
     let complete = true
-    const keep = (h: Home, offer: Offer) => { next.push(this.entry(h, offer)); homes.set(h.id, {...h, photos: h.photos.slice(0, 40)}) }
+    const keep = (h: Home, offer: Offer) => { if (!homes.has(h.id)) next.push(this.entry(h, offer)); homes.set(h.id, {...h, photos: h.photos.slice(0, 40)}) }
     for (const offer of Object.keys(OFFERS) as Offer[]) {
-      let before = ''
+      if (run.done[offer]) continue
+      let before = run.cursor[offer] ?? ''
       for (let i = 0; i < maxPages; i++) {
         const p = new URLSearchParams({collection: 'housing', kind: 'property-listing', tags: `${OFFERS[offer].tag},status:active`, limit: '100'})
         if (before) p.set('before', before)
@@ -63,20 +69,22 @@ export class SeoIndex {
           const h = fromNiche(it)
           if (h && (h.status === offer || (h.status === 'pending' && offer === 'for-sale'))) keep(h, offer)
         }
-        if (items.length < 100) break
-        before = String(items.at(-1).id)
+        if (items.length < 100) { run.done[offer] = true; break }
+        before = String(items.at(-1).id); run.cursor[offer] = before
         await new Promise(ok => setTimeout(ok, 150))
       }
     }
+    if (!complete) { this.incomplete = true; this.pausedAt = Date.now(); this.builtAt = this.builtAt || 1; console.error('seo index: paused at', next.length, 'listings; resuming soon'); return }
+    this.pending = null
     try { for (const r of await this.own()) { const h = fromOwn(r); if (h.status === 'for-sale' || h.status === 'for-rent') keep(h, h.status) } } catch {}
     const fresh = next.filter(e => e.city && e.state)
     const added = this.builtAt ? fresh.filter(e => !this.known.has(e.id)).map(e => e.path) : []
     // A failed read (nichedb down or rate-limited) never replaces a good index with an empty one.
-    this.incomplete = !complete
-    // An interrupted read never replaces a good index; a first build keeps what it got and retries soon.
-    if (this.entries.length && (!complete || fresh.length < this.entries.length * 0.5)) { console.error('seo index: keeping the previous index', this.entries.length, 'over', fresh.length); this.builtAt = Date.now(); return }
+    this.incomplete = false
+    // A full read that comes back far smaller than the last one is suspect: keep the previous index.
+    if (this.entries.length && fresh.length < this.entries.length * 0.5) { console.error('seo index: keeping the previous index', this.entries.length, 'over', fresh.length); this.builtAt = Date.now(); return }
     this.entries = fresh; this.known = new Set(fresh.map(e => e.id)); this.builtAt = Date.now()
-    this.homes = homes
+    this.homes = homes; this.complete = true
     this.byOffer = {'for-sale': [...homes.values()].filter(h => h.status === 'for-sale' || h.status === 'pending'), 'for-rent': [...homes.values()].filter(h => h.status === 'for-rent')}
     if (added.length) this.onNew(added)
   }
@@ -85,10 +93,10 @@ export class SeoIndex {
   }
   /** Build now if never built; otherwise refresh in the background when older than maxAge. */
   /** The active homes for an offer, or null before the first build. */
-  list(status: string) { return this.builtAt && (status === 'for-sale' || status === 'for-rent') ? this.byOffer[status as Offer] : null }
+  list(status: string) { return this.complete && (status === 'for-sale' || status === 'for-rent') ? this.byOffer[status as Offer] : null }
   async ready(maxAge = 2 * 36e5) {
     if (!this.builtAt) { this.building ??= this.build().finally(() => { this.building = null }); await this.building; return }
-    if ((Date.now() - this.builtAt > maxAge || (this.incomplete && Date.now() - this.builtAt > 15 * 6e4)) && !this.building) this.building = this.build().catch(() => {}).finally(() => { this.building = null })
+    if ((Date.now() - this.builtAt > maxAge || (this.incomplete && Date.now() - (this.pausedAt ?? 0) > 10 * 6e4)) && !this.building) this.building = this.build().catch(() => {}).finally(() => { this.building = null })
   }
 
   stats(offer: Offer, state: string, citySlug: string): CityStats | null {
