@@ -66,6 +66,17 @@ describe('daily games', () => {
       expect(moved.headers.get('location')).toBe('/games')
     }
     expect((await app.request('/games.js')).status).toBe(200)
+    // Every arcade game has its page, its script and the opt-in; there are at least a dozen games.
+    expect(GAME_SITES.length).toBeGreaterThanOrEqual(12)
+    for (const g of GAME_SITES.filter((x) => x.slug)) {
+      const res = await app.request(`/games/${g.slug}`)
+      expect(res.status).toBe(200)
+      const body = await res.text()
+      expect(body).toContain(`data-game="${g.slug}"`)
+      expect(body).toContain('value="games.pit.world"')
+      expect((await app.request(`/game-${g.slug}.js`)).status).toBe(200)
+    }
+    expect((await app.request('/game-kit.js')).status).toBe(200)
     const home = await (await app.request('/')).text()
     expect(home).toContain('href="/games"')
 

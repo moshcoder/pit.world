@@ -575,3 +575,28 @@ table.facts th { font: 700 12px/1.9 var(--mono); color: var(--muted); text-trans
 .games-content .field-group { display: flex; gap: 8px; flex-wrap: wrap; }
 .games-content input { font: inherit; padding: 8px 10px; }
 .games-subscribe { margin-top: 28px; }
+/* The arcade games (public/game-*.js). */
+.arcade .games-content { min-height: 120px; }
+.game-grid { display: grid; gap: 8px; max-width: 340px; margin: 12px 0; }
+.game-grid.g3 { grid-template-columns: repeat(3, 1fr); }
+.game-grid.g4 { grid-template-columns: repeat(4, 1fr); }
+.game-grid.g5 { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.game-grid button { aspect-ratio: 1; font: inherit; font-family: var(--mono); border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; touch-action: manipulation; }
+.game-grid .on, .bit.on { background: var(--accent, #e4572e); color: #050505; border-color: transparent; }
+.game-grid.route button { font-size: 1.8rem; line-height: 1; border-radius: 4px; opacity: .55; }
+.game-grid.route button.on { background: transparent; color: var(--accent, #e4572e); opacity: 1; }
+.game-grid.route .hub { outline: 2px solid currentColor; }
+.bit-row { display: flex; gap: 6px; margin: 6px 0 12px; }
+.bit { display: inline-grid; place-items: center; width: 34px; height: 34px; font-family: var(--mono); border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+button.bit { cursor: pointer; font: inherit; font-family: var(--mono); }
+.swatches { display: flex; gap: 12px; align-items: end; margin: 12px 0; }
+.swatch { width: 120px; height: 120px; border-radius: 12px; border: 1px solid var(--line); }
+.swatch.small { width: 60px; height: 60px; }
+.slider { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+.tiles { font-family: var(--mono); font-size: 1.6rem; letter-spacing: .15em; }
+.typist { font-family: var(--mono); font-size: 1.1rem; }
+.mono { font-family: var(--mono); }
+.games-content input.wrong { outline: 2px solid #e4572e; }
+canvas.dodge { width: 100%; max-width: 320px; border: 1px solid var(--line); border-radius: 8px; touch-action: none; display: block; }
+.games-more { list-style: none; padding: 0; }
+.games-more li { margin: 4px 0; }

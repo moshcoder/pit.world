@@ -1823,6 +1823,30 @@ ${gamesSubscribeForm()}
   })
 }
 
+/** pit.world/games/<slug>: one arcade game (public/game-<slug>.js on public/game-kit.js), its best score and the opt-in. */
+export function gamePlayPage(game: GameSite, others: GameSite[]): string {
+  const more = others.filter((g) => g.url !== game.url).slice(0, 6)
+  return docPage({
+    title: `${game.name}: a free daily game · pit.world games`,
+    description: `${game.about} Free, no account. Get the daily game by email.`,
+    path: `/games/${game.slug}`,
+    head: `<script type="module" src="/game-${esc(game.slug)}.js"></script><script type="module" src="/games.js"></script>`,
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; ${esc(game.name)}</p>
+<h1>${esc(game.name)}</h1>
+<p class="lede">${esc(game.about)}</p>
+<section class="games-play arcade" data-game="${esc(game.slug)}">
+  <p class="muted">${esc(game.kind)} · today's puzzle is the same for everyone. ${esc(game.howTo ?? '')}</p>
+  <p data-game-status role="status" aria-live="polite">Loading…</p>
+  <div class="games-content" data-game-area><noscript><p>Turn on JavaScript to play. You can still get the daily game by email below.</p></noscript></div>
+  <p class="muted" data-game-best></p>
+</section>
+${gamesSubscribeForm()}
+<h2>More games</h2>
+<ul class="games-more">${more.map((g) => `<li><a href="${esc(g.url)}">${esc(g.name)}</a> <span class="muted">${esc(g.kind)}</span></li>`).join('')}</ul>
+<p><a href="/games">All games on pit.world →</a></p>`,
+  })
+}
+
 /** pit.world/games/daily: today's round, its leaderboard and the opt-in. public/games.js plays it against /api/games. */
 export function dailyRoundPage(topic?: string): string {
   return docPage({

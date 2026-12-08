@@ -6,14 +6,14 @@
  */
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
-import { gameSites } from './game-sites.js'
+import { GAME_SITES, gameSites } from './game-sites.js'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
 import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
-import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
+import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
 import { lookupSearchTerms, parseLookup, runLookup } from './lookups.js'
 import { adminAuthorized, brandFor, Newsletter, normalizeSource, resendMailer } from './newsletter.js'
 import { createFormGuard } from '@profullstack/form-guard'
@@ -388,6 +388,11 @@ export function createApp(deps: Deps) {
   app.get('/games', (c) => c.html(gamesPage(currentGameSites())))
   app.get('/games/', (c) => c.redirect('/games', 301))
   app.get('/games/daily', (c) => c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic)))
+  app.get('/games/:slug', (c) => {
+    const sites = currentGameSites()
+    const game = sites.find((g) => g.slug === c.req.param('slug'))
+    return game ? c.html(gamePlayPage(game, sites)) : c.redirect('/games', 301)
+  })
   app.get('/games/*', (c) => c.redirect('/games', 301))
   const gameCors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }
   app.get('/api/games/round', (c) => {
@@ -936,7 +941,7 @@ export function createApp(deps: Deps) {
   // /sitemap.xml is an index; the listings get as many child sitemaps as they need (src/sitemap.ts).
   const sitemaps = new SitemapCache()
   const xmlBody = (c: Context<Env>, body: string) => c.body(body, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' })
-  const sitePagePaths = () => ['/', '/games', '/games/daily', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
+  const sitePagePaths = () => ['/', '/games', '/games/daily', ...GAME_SITES.flatMap((g) => (g.slug ? [`/games/${g.slug}`] : [])), '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
   const listingMaps = () => (deps.listings ? Number(sitemaps.get('count', () => String(listingSitemapCount(deps.listings!.sitemapCount())))) : 0)
   app.get('/sitemap.xml', (c) =>
     xmlBody(c, sitemaps.get('index', () => {
