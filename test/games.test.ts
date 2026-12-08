@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { Games, pacificGameDate, shuffleOptions, validateTriviaRound } from '../src/games.js'
 import { createApp } from '../src/server.ts'
+import { GAME_SITES, gameSites, searchGames } from '../src/game-sites.js'
 
 const questions = Array.from({ length: 10 }, (_, index) => ({
   id: `q${index + 1}`,
@@ -47,16 +48,26 @@ describe('daily games', () => {
     expect(games.start('other.pit.world', 'player_123456789abc', '2026-12-04')?.alreadyPlayed).toBeUndefined()
   })
 
-  it('sends every games page to pwamart.com/games and protects round publication with the admin bearer token', async () => {
+  it('serves pit.world/games with every game and the daily-game opt-in, and protects round publication', async () => {
     games = new Games(':memory:')
     const app = createApp({ keys: {}, games, adminToken: 'test-admin-token', network: { has: () => false } })
-    for (const path of ['/games', '/games/', '/games/assets/games.js', '/games/anything?x=1']) {
+    const page = await app.request('/games')
+    expect(page.status).toBe(200)
+    const html = await page.text()
+    for (const g of GAME_SITES) expect(html).toContain(`href="${g.url}"`)
+    expect(html).toContain('name="site" value="games.pit.world"')
+    expect(html).toContain('action="/subscribe"')
+    const daily = await (await app.request('/games/daily')).text()
+    expect(daily).toContain('data-pf-games')
+    expect(daily).toContain('data-games-subscribe')
+    for (const path of ['/games/', '/games/assets/games.js', '/games/anything?x=1']) {
       const moved = await app.request(path)
       expect(moved.status).toBe(301)
-      expect(moved.headers.get('location')).toBe('https://pwamart.com/games')
+      expect(moved.headers.get('location')).toBe('/games')
     }
+    expect((await app.request('/games.js')).status).toBe(200)
     const home = await (await app.request('/')).text()
-    expect(home).not.toContain('href="/games/"')
+    expect(home).toContain('href="/games"')
 
     const body = round(pacificGameDate())
     const denied = await app.request('/api/admin/games/round', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -73,5 +84,25 @@ describe('daily games', () => {
     expect((await started.json()).round.questions).toHaveLength(10)
     const repeat = await app.request('/api/games/play', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site: 'games.pit.world', playerId: id }) })
     expect(await repeat.json()).toMatchObject({ alreadyPlayed: true })
+  })
+})
+
+describe('game sites', () => {
+  it('adds *.pit.world sites the directory files under Games, once, and skips other hosts', () => {
+    const filed = [
+      { host: 'chess.pit.world', url: 'https://chess.pit.world/', name: 'Chess', about: 'Play chess', paths: ['entertainment/games'] },
+      { host: 'aiornot.pwa.pit.world', url: 'https://aiornot.pwa.pit.world/', name: 'dup', about: '', paths: ['entertainment/games'] },
+      { host: 'example.com', url: 'https://example.com/', name: 'Elsewhere', about: '', paths: ['entertainment/games'], source: 'staff' },
+      { host: 'radio.pit.world', url: 'https://radio.pit.world/', name: 'Radio', about: '', paths: ['entertainment/radio'] },
+    ]
+    const hosts = gameSites(filed).map((g) => g.host)
+    expect(hosts).toEqual([...GAME_SITES.map((g) => g.host), 'chess.pit.world'])
+  })
+
+  it('lists every game on the Games tab, matches first', () => {
+    const hits = searchGames(GAME_SITES, 'ai or not')
+    expect(hits).toHaveLength(GAME_SITES.length)
+    expect(hits[0]!.host).toBe('aiornot.pwa.pit.world')
+    expect(searchGames(GAME_SITES, 'zzzz')).toHaveLength(GAME_SITES.length)
   })
 })

@@ -561,6 +561,7 @@ export function directorySubcategory(v: View, slug: string, subSlug: string, pag
     body: `<p class="dir-crumbs"><a href="/directory">Top</a> &gt; <a href="${href(c.slug)}">${esc(c.name)}</a> &gt; ${esc(s.name)}</p>
 <h1>${esc(s.name)}</h1>
 ${searchBox()}
+${path === 'entertainment/games' ? '<p class="dir-related"><b>Our games:</b> <a href="/games">every game on pit.world</a>, the <a href="/games/daily">Daily Round</a>, and the daily game by email.</p>' : ''}
 <h2>Site Listings</h2>
 ${siteList(v, list.slice((page - 1) * PER_PAGE, page * PER_PAGE), path)}
 ${pager(href(path), page, pages)}

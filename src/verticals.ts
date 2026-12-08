@@ -18,12 +18,14 @@ import { bookReader, embedFor, peertubeEmbed, previewPlayer, readableScans, show
 type Fetch = typeof fetch
 
 import { ALL_LANGUAGES, inLanguage, languageOf } from './language.js'
+import { GAME_SITES, searchGames, type GameSite } from './game-sites.js'
 
-export type Vertical = 'web' | 'images' | 'videos' | 'music' | 'live' | 'shopping' | 'news' | 'books' | 'podcasts' | 'blogs' | 'places' | 'scholar' | 'mcps' | 'social' | 'groups'
+export type Vertical = 'web' | 'images' | 'videos' | 'music' | 'live' | 'shopping' | 'news' | 'books' | 'podcasts' | 'blogs' | 'places' | 'scholar' | 'mcps' | 'social' | 'groups' | 'games'
 
 export const VERTICALS: Array<{ id: Vertical; label: string }> = [
   { id: 'web', label: 'All' },
   { id: 'groups', label: 'Groups' },
+  { id: 'games', label: 'Games' },
   { id: 'images', label: 'Images' },
   { id: 'videos', label: 'Videos' },
   { id: 'music', label: 'Music' },
@@ -43,7 +45,7 @@ export const VERTICALS: Array<{ id: Vertical; label: string }> = [
  * The tabs only Google answers (through Serper); without a Serper key they say so instead of guessing.
  * Images, Videos and Live are not here: they fall back to open indexes (Wikimedia Commons, PeerTube, the Internet Archive).
  */
-type SerperVertical = Exclude<Vertical, 'web' | 'books' | 'podcasts' | 'blogs' | 'mcps' | 'social' | 'groups'>
+type SerperVertical = Exclude<Vertical, 'web' | 'books' | 'podcasts' | 'blogs' | 'mcps' | 'social' | 'groups' | 'games'>
 
 export function parseVertical(value: string | undefined | null): Vertical {
   return VERTICALS.some((v) => v.id === value) ? (value as Vertical) : 'web'
@@ -680,6 +682,7 @@ const LIMITS: Partial<Record<Vertical, { max: number; default: number }>> = {
   mcps: { max: 50, default: 20 },
   social: { max: 50, default: 24 },
   groups: { max: 50, default: 20 },
+  games: { max: 50, default: 50 },
   books: { max: 40, default: 20 },
   podcasts: { max: 40, default: 20 },
   blogs: { max: 30, default: 20 },
@@ -893,7 +896,7 @@ export async function searchMedia(
   vertical: Exclude<Vertical, 'web'>,
   query: string,
   keys: Keys,
-  options: { limit?: number; cache?: Cache; fetch?: Fetch; spacers?: { gdelt?: Spacer; nominatim?: Spacer }; lang?: string; groups?: string | null } = {},
+  options: { limit?: number; cache?: Cache; fetch?: Fetch; spacers?: { gdelt?: Spacer; nominatim?: Spacer }; lang?: string; groups?: string | null; games?: GameSite[] } = {},
 ): Promise<MediaResult> {
   const q = normalizeQuery(query)
   const bounds = LIMITS[vertical] ?? { max: 20, default: 10 }
@@ -949,6 +952,10 @@ export async function searchMedia(
         result = make('usenet', [...groups, ...threads])
         break
       }
+      case 'games':
+        // Our own games on pit.world (game-sites.ts): all of them, the ones the query matches first.
+        result = make('pit', searchGames(options.games ?? GAME_SITES, q))
+        break
       case 'mcps':
         if (!keys.pit) throw new Error('our own index is not configured')
         result = make('pit', await askOwnMcps(fetchImpl, keys.pit, q, limit))
