@@ -21,6 +21,10 @@ export type GameSite = {
   kind: string
   /** Phrases people search for it by, beyond its name and about line. */
   keywords?: string[]
+  /** Set for a game played on pit.world itself at /games/<slug>: its script is public/game-<slug>.js. */
+  slug?: string
+  /** How to play, one line, shown above the board. */
+  howTo?: string
 }
 
 /** The newsletter source every daily-game opt-in uses (newsletter.ts treats it as the games list). */
@@ -42,6 +46,112 @@ export const GAME_SITES: GameSite[] = [
     about: 'Can you tell AI from real? Vote on images, videos and posts, see the crowd’s verdict, and climb the leaderboard.',
     kind: 'Guessing game',
     keywords: ['ai or not', 'ai detection', 'real or ai', 'guess', 'image game', 'deepfake'],
+  },
+  {
+    url: 'https://pit.world/games/signal-sweep',
+    host: 'pit.world',
+    slug: 'signal-sweep',
+    name: 'Signal Sweep',
+    about: 'Nodes on a grid light up and fade. Hit them before they go dark: thirty seconds, faster as it goes.',
+    howTo: 'Tap or click each lit node before it fades. Wrong taps cost a point.',
+    kind: 'Reflex',
+    keywords: ['reaction game', 'reflex', 'tap game', 'arcade'],
+  },
+  {
+    url: 'https://pit.world/games/bit-flip',
+    host: 'pit.world',
+    slug: 'bit-flip',
+    name: 'Bit Flip',
+    about: 'Five daily puzzles: turn the register into the target byte, where every flip also flips its neighbours.',
+    howTo: 'Click a bit to flip it and the two beside it. Match the target in as few moves as you can.',
+    kind: 'Logic puzzle',
+    keywords: ['logic puzzle', 'binary', 'bits', 'puzzle'],
+  },
+  {
+    url: 'https://pit.world/games/hex-hunch',
+    host: 'pit.world',
+    slug: 'hex-hunch',
+    name: 'Hex Hunch',
+    about: 'A colour appears; guess its short hex code with three sliders. Five colours a day, 100 points each.',
+    howTo: 'Set red, green and blue (0 to f) to match the swatch, then lock it in.',
+    kind: 'Colour guessing',
+    keywords: ['color game', 'colour', 'hex color', 'guess the color'],
+  },
+  {
+    url: 'https://pit.world/games/port-knock',
+    host: 'pit.world',
+    slug: 'port-knock',
+    name: 'Port Knock',
+    about: 'The server knocks a sequence on its ports. Knock it back; one more each round.',
+    howTo: 'Watch the ports light up, then click them in the same order.',
+    kind: 'Memory',
+    keywords: ['memory game', 'sequence', 'simon', 'ports'],
+  },
+  {
+    url: 'https://pit.world/games/scramble',
+    host: 'pit.world',
+    slug: 'scramble',
+    name: 'Scramble',
+    about: 'Five scrambled words from the web and the terminal, ninety seconds, skips are free.',
+    howTo: 'Type each unscrambled word and press Enter. Solve fast for bonus points.',
+    kind: 'Word puzzle',
+    keywords: ['word game', 'anagram', 'word puzzle', 'unscramble'],
+  },
+  {
+    url: 'https://pit.world/games/terminal-typist',
+    host: 'pit.world',
+    slug: 'terminal-typist',
+    name: 'Terminal Typist',
+    about: 'Type real shell commands exactly, as fast as you can. Forty-five seconds; scored in characters per minute.',
+    howTo: 'Type the command shown and press Enter. It must match exactly.',
+    kind: 'Typing',
+    keywords: ['typing game', 'typing test', 'shell', 'terminal', 'wpm'],
+  },
+  {
+    url: 'https://pit.world/games/byte-math',
+    host: 'pit.world',
+    slug: 'byte-math',
+    name: 'Byte Math',
+    about: 'Ten quick questions in hex, binary and decimal. Four choices; faster answers score more.',
+    howTo: 'Pick the right answer. Up to 10 points each, fewer the longer you take.',
+    kind: 'Quick maths',
+    keywords: ['math game', 'hex', 'binary', 'quiz'],
+  },
+  {
+    url: 'https://pit.world/games/packet-dodge',
+    host: 'pit.world',
+    slug: 'packet-dodge',
+    name: 'Packet Dodge',
+    about: 'Steer a packet past falling firewalls. It speeds up; survive as long as you can.',
+    howTo: 'Arrow keys or A and D. On a phone, hold the left or right side of the board.',
+    kind: 'Arcade',
+    keywords: ['arcade', 'dodge', 'action game', 'canvas'],
+  },
+  {
+    url: 'https://pit.world/games/route-fix',
+    host: 'pit.world',
+    slug: 'route-fix',
+    name: 'Route Fix',
+    about: 'Today\u2019s network is scrambled. Rotate tiles until every node links back to the hub.',
+    howTo: 'Click a tile to turn it. Lit tiles are linked to the hub; light them all.',
+    kind: 'Logic puzzle',
+    keywords: ['pipe puzzle', 'network puzzle', 'rotate tiles', 'logic'],
+  },
+  {
+    url: 'https://nightcell7.com/',
+    host: 'nightcell7.com',
+    name: 'NIGHTCELL 7: FALSE DAWN',
+    about: 'Episodic FPS: two operatives, two countries, one manufactured war. Play both sides before the truth disappears.',
+    kind: 'Shooter',
+    keywords: ['fps', 'shooter', 'first person shooter', 'multiplayer', 'babylon.js'],
+  },
+  {
+    url: 'https://bbs.profullstack.com/',
+    host: 'bbs.profullstack.com',
+    name: 'AgentBBS Arcade',
+    about: 'A 1980s-style bulletin board over SSH with an arcade, including DOOM, and game ladders for humans and AI agents.',
+    kind: 'Retro arcade',
+    keywords: ['bbs', 'ssh', 'doom', 'retro', 'arcade', 'door games', 'ai agents'],
   },
 ]
 
