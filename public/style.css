@@ -565,3 +565,13 @@ table.facts th { font: 700 12px/1.9 var(--mono); color: var(--muted); text-trans
 .prose details { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 16px 0; }
 .prose details > summary { cursor: pointer; font-weight: 700; }
 .prose details[open] > summary { margin-bottom: 8px; }
+
+/* pit.world/games and the Daily Round (src/html.ts gamesPage, dailyRoundPage; public/games.js). */
+.games-list li p.muted:first-child { margin: 12px 0 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+.games-play { border: 1px solid var(--line); border-radius: 10px; padding: 8px 18px 16px; background: var(--panel); }
+.games-content .games-options { display: grid; gap: 8px; margin: 12px 0; }
+.games-content button { font: inherit; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; text-align: left; }
+.games-content button:hover, .games-content button:focus-visible { border-color: currentColor; }
+.games-content .field-group { display: flex; gap: 8px; flex-wrap: wrap; }
+.games-content input { font: inherit; padding: 8px 10px; }
+.games-subscribe { margin-top: 28px; }

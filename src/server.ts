@@ -6,13 +6,14 @@
  */
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
+import { gameSites } from './game-sites.js'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
 import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
-import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
+import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
 import { lookupSearchTerms, parseLookup, runLookup } from './lookups.js'
 import { adminAuthorized, brandFor, Newsletter, normalizeSource, resendMailer } from './newsletter.js'
 import { createFormGuard } from '@profullstack/form-guard'
@@ -365,7 +366,7 @@ export function createApp(deps: Deps) {
 
   async function runMedia(vertical: Exclude<Vertical, 'web'>, query: string, limit?: number, lang = ALL_LANGUAGES): Promise<{ result: MediaResult | null; error: string | null }> {
     try {
-      const found = await searchMedia(vertical, query, deps.keys, { cache, lang, groups: deps.groupsUrl ?? null, ...(limit ? { limit } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+      const found = await searchMedia(vertical, query, deps.keys, { cache, lang, groups: deps.groupsUrl ?? null, ...(vertical === 'games' ? { games: currentGameSites() } : {}), ...(limit ? { limit } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}) })
       const result = { ...found, hits: found.hits.filter((h) => !adultSite(h.url) && !adultSite(h.host)) }
       // Every tab's rows can be summarized and read aloud, so each is a "recent result" (on a cached search too).
       deps.summarizer?.remember(result.hits.map((h) => ({ url: h.url, title: h.title, host: h.host, description: h.description ?? '' })))
@@ -380,11 +381,14 @@ export function createApp(deps: Deps) {
 
   const newsletter = deps.newsletter
   const games = deps.games
-  // Games live on ONE domain: pwamart.com/games (Anthony 2026-12-06). pit.world keeps only the round,
-  // play, score and leaderboard API that the pwamart page and the daily email call.
-  const GAMES_HOME = 'https://pwamart.com/games'
-  app.get('/games', (c) => c.redirect(GAMES_HOME, 301))
-  app.get('/games/*', (c) => c.redirect(GAMES_HOME, 301))
+  /** Our games: the written list plus every *.pit.world site the directory files under Games. */
+  const currentGameSites = () => gameSites(deps.directory ? directoryView(deps.directory).entries : [])
+  // pit.world/games: every game we run on pit.world (game-sites.ts), each with the daily-game email
+  // opt-in (Anthony 2026-12-08). The round's API below also serves pwamart.com/games and the daily email.
+  app.get('/games', (c) => c.html(gamesPage(currentGameSites())))
+  app.get('/games/', (c) => c.redirect('/games', 301))
+  app.get('/games/daily', (c) => c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic)))
+  app.get('/games/*', (c) => c.redirect('/games', 301))
   const gameCors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }
   app.get('/api/games/round', (c) => {
     if (!games) return c.json({ error: 'Games are unavailable.' }, 503, gameCors)
@@ -932,7 +936,7 @@ export function createApp(deps: Deps) {
   // /sitemap.xml is an index; the listings get as many child sitemaps as they need (src/sitemap.ts).
   const sitemaps = new SitemapCache()
   const xmlBody = (c: Context<Env>, body: string) => c.body(body, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' })
-  const sitePagePaths = () => ['/', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
+  const sitePagePaths = () => ['/', '/games', '/games/daily', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
   const listingMaps = () => (deps.listings ? Number(sitemaps.get('count', () => String(listingSitemapCount(deps.listings!.sitemapCount())))) : 0)
   app.get('/sitemap.xml', (c) =>
     xmlBody(c, sitemaps.get('index', () => {

@@ -20,6 +20,7 @@ import { MEDIA_SOURCES, thumbSrc, VERTICALS, type Media, type MediaResult, type 
 import { voteBox, type VoteView } from './vote-html.js'
 import { nichedbRecord, resultPath, type SharedResult } from './shares.js'
 import { embedFor, type Player } from './players.js'
+import { GAMES_SOURCE, type GameSite } from './game-sites.js'
 
 export const SITE = 'https://pit.world'
 
@@ -246,6 +247,7 @@ export function homePage(stats: NetworkStats | null, options: { newsletter?: boo
     <p class="tag">Search like nobody's watching. Because nobody is.</p>
     ${searchForm('', true)}
     <p class="under-search"><a href="/directory">Browse the pit.world Directory →</a> <span>every *.pit.world site, by category</span></p>
+    <p class="under-search"><a href="/games">Play our games →</a> <span>a daily trivia round and every game on pit.world</span></p>
     <ol class="howto" aria-label="How pit.world works">
       <li><span>1</span> <b>Search the web</b>: Google, Bing, Brave and more, at once</li>
       <li><span>2</span> <b>Vote ▲ ▼</b> to move results for everyone</li>
@@ -472,6 +474,22 @@ function mediaList(vertical: Exclude<Vertical, 'web'>, hits: Media[], view?: Vot
     </li>`
       })
       .join('')}</ol>`
+  }
+  if (vertical === 'games') {
+    return `<p class="muted">Our games on pit.world, the ones your search matches first. <a href="/games">All games</a></p>
+<ol class="hits">${hits
+      .map(
+        (m) => `<li>
+      <a class="title" href="${esc(m.url)}">${esc(m.title)}</a>
+      <div class="url">${esc(m.host)}${m.extra ? `<span class="src">${esc(m.extra)}</span>` : ''}</div>
+      ${m.description ? `<p>${esc(m.description)}</p>` : ''}
+      <div class="url"><a href="${esc(m.url)}">Play</a></div>
+      ${mediaActions(m, tools)}
+      ${vote(m)}
+    </li>`,
+      )
+      .join('')}</ol>
+${gamesSubscribeForm()}`
   }
   if (vertical === 'mcps') {
     return `<p class="muted">Each answered MCP's handshake when pitbot asked. Not reviewed: the words below are the operators' own, so read a server before you connect an agent to it. <a href="/mcps">All servers</a></p>
@@ -1281,9 +1299,9 @@ export function newsletterPage(kind: NewsletterKind, origin: NewsletterOrigin = 
     expired: ['That link has expired', 'Confirmation links work once, for 48 hours. Sign up again and use the new link.'],
   }[kind]
   const retry = kind === 'form' || kind === 'invalid' || kind === 'undeliverable' || kind === 'failed' || kind === 'expired'
-  const gamesOptIn = origin.source === 'games.pit.world'
-  const backHref = gamesOptIn ? 'https://pwamart.com/games' : origin.source && origin.source !== 'pit.world' ? `https://${origin.source}/` : pit ? '/' : 'https://profullstack.com/'
-  const backLabel = gamesOptIn ? 'Back to pwamart.com/games' : origin.source && origin.source !== 'pit.world' ? `Back to ${origin.source}` : pit ? 'Back to search' : 'Back to Profullstack'
+  const gamesOptIn = origin.source === GAMES_SOURCE
+  const backHref = gamesOptIn ? 'https://pit.world/games' : origin.source && origin.source !== 'pit.world' ? `https://${origin.source}/` : pit ? '/' : 'https://profullstack.com/'
+  const backLabel = gamesOptIn ? 'Back to pit.world games' : origin.source && origin.source !== 'pit.world' ? `Back to ${origin.source}` : pit ? 'Back to search' : 'Back to Profullstack'
   const form = retry ? newsletterForm(origin).replace(/<p class="kicker">[\s\S]*?<\/p>\s*<h2>[\s\S]*?<\/h2>\s*<p class="lede">[\s\S]*?<\/p>/, '') : ''
   const status = kind === 'check' || kind === 'confirmed' ? ' role="status"' : ''
   const main = `<main class="prose">
@@ -1763,6 +1781,66 @@ export function ringPage(options: { mirror?: { ok: boolean; at: number; missing:
 <li>Or paste links, no code at all: <code>https://pit.world/ring/prev?from=&lt;your site&gt;</code>, <code>/ring/next?from=…</code> and <code>/ring/random?from=…</code>. Add <code>&amp;direct=1</code> when your visitors are on Moshpit DNS.</li>
 <li>Every member's feed in one file: <a href="/ring/opml">/ring/opml</a>. From the terminal: <code>pit ring</code>.</li>
 </ul>`,
+  })
+}
+
+/**
+ * The daily-game opt-in: one short game a day by email, confirmed first (newsletter source games.pit.world).
+ * Plain HTML that posts to /subscribe, so it works with JavaScript off; public/games.js upgrades it in place.
+ */
+export function gamesSubscribeForm(id = 'daily-game-email'): string {
+  return `<section class="newsletter games-subscribe" id="${esc(id)}">
+  <p class="kicker">The daily game by email</p>
+  <h2>One short game a day, in your inbox.</h2>
+  <p class="lede">We send a confirmation link first; nothing else arrives until you click it. Every game email has a one-click unsubscribe.</p>
+  <form class="subscribe" action="/subscribe" method="post" data-games-subscribe>
+    <input name="email" type="email" placeholder="you@example.com" aria-label="Email address" autocomplete="email" maxlength="254" required>
+    <input type="hidden" name="site" value="${GAMES_SOURCE}">
+    <input class="hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <button type="submit">Send me the daily game</button>
+  </form>
+  <p class="muted" data-games-subscribe-status role="status" aria-live="polite"></p>
+</section>`
+}
+
+/** pit.world/games: every game we run on pit.world (game-sites.ts), each with the daily-game opt-in. */
+export function gamesPage(sites: GameSite[]): string {
+  const cards = sites
+    .map(
+      (g) => `<li><p class="muted">${esc(g.kind)}</p><h3><a href="${esc(g.url)}">${esc(g.name)}</a></h3><p>${esc(g.about)}</p><p class="row"><a class="btn" href="${esc(g.url)}">Play</a> <span class="muted">${esc(g.host)}</span></p></li>`,
+    )
+    .join('')
+  return docPage({
+    title: 'Games on pit.world: a daily trivia round and every game on the network',
+    description: `${sites.length} games on pit.world: the Daily Round of trivia and every game site on a pit.world name. Get the daily game by email.`,
+    path: '/games',
+    head: '<script type="module" src="/games.js"></script>',
+    body: `<h1>Games on pit.world</h1>
+<p class="lede">Every game we run on pit.world, in one place. Free, no account, and each one offers the daily game by email.</p>
+<ul class="ring-list games-list">${cards}</ul>
+${gamesSubscribeForm()}
+<p class="muted">Search for a game from any results page with the <a href="/search?q=games&amp;t=games">Games tab</a>. More browser games from other makers: <a href="https://pwamart.com/games" rel="noreferrer noopener">pwamart.com/games</a>.</p>`,
+  })
+}
+
+/** pit.world/games/daily: today's round, its leaderboard and the opt-in. public/games.js plays it against /api/games. */
+export function dailyRoundPage(topic?: string): string {
+  return docPage({
+    title: 'The Daily Round: ten trivia questions a day · pit.world games',
+    description: 'Ten original trivia questions, one fresh round a day, and a daily leaderboard. Get the daily round by email.',
+    path: '/games/daily',
+    head: '<script type="module" src="/games.js"></script>',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; The Daily Round</p>
+<h1>The Daily Round</h1>
+<section class="games-play" data-pf-games data-site="pit.world">
+  <p class="lede" data-game-topic>${topic ? `Today's theme: ${esc(topic)}` : 'Ten questions, a few minutes, a fresh round every day.'}</p>
+  <p data-game-status role="status" aria-live="polite">Loading today's round…</p>
+  <div class="games-content" data-game-content><noscript><p>Turn on JavaScript to play the daily round. You can still get it by email below.</p></noscript></div>
+</section>
+<h2>Today's leaderboard</h2>
+<ol class="games-board" data-game-leaderboard><li>Loading the board…</li></ol>
+${gamesSubscribeForm()}
+<p><a href="/games">All games on pit.world →</a></p>`,
   })
 }
 
