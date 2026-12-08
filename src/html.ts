@@ -282,11 +282,25 @@ export function lookupCard(card: LookupCard, imageSrc?: string): string {
 }
 
 /** On the All tab: our newsgroups that answer the search, with a link to the Groups tab for the rest. */
+/** Where to take part from a newsgroup row: a group opens its Start a thread form, a thread its reply box. Sign-in comes back to the same place. */
+export function groupAction(m: Media): { href: string; label: string } | null {
+  try {
+    const u = new URL(m.url)
+    if (!u.hostname.startsWith('social.') || !u.hostname.endsWith('.pit.world')) return null
+    if (u.pathname.startsWith('/g/')) return { href: `${u.origin}${u.pathname}?compose=1#compose`, label: 'Start a thread' }
+    if (u.pathname.startsWith('/t/')) return { href: `${u.origin}${u.pathname}#reply`, label: 'Reply' }
+  } catch {}
+  return null
+}
+
 export function groupsCard(groups: Media[], query: string): string {
   if (!groups.length) return ''
   const rows = groups
     .slice(0, 3)
-    .map((g) => `<li><a href="${esc(g.url)}">${esc(g.title)}</a>${g.description ? ` <span class="muted">${esc(g.description)}</span>` : ''}${g.extra ? ` <small class="muted">${esc(g.extra)}</small>` : ''}</li>`)
+    .map((g) => {
+      const act = groupAction(g)
+      return `<li><a href="${esc(g.url)}">${esc(g.title)}</a>${g.description ? ` <span class="muted">${esc(g.description)}</span>` : ''}${g.extra ? ` <small class="muted">${esc(g.extra)}</small>` : ''}${act ? ` <a href="${esc(act.href)}"><small>${esc(act.label)}</small></a>` : ''}</li>`
+    })
     .join('')
   return `<aside class="card groups">
   <p class="kicker">Newsgroups</p>
@@ -444,8 +458,20 @@ function mediaList(vertical: Exclude<Vertical, 'web'>, hits: Media[], view?: Vot
   }
   if (vertical === 'groups') {
     // Same rows as the other word tabs (blogs, podcasts): name, what it is about, how busy, a link to read.
-    const intro = '<p class="muted">Our own newsgroups, one hierarchy per Moshpit name: plain text, real threads, newest activity first. Reading needs no account.</p>'
-    return intro + mediaList('blogs', hits, view, tools)
+    return `<p class="muted">Our own newsgroups, one hierarchy per Moshpit name: plain text, real threads, newest activity first. Reading needs no account; posting and replying take one CoinPay sign-in that works in every group.</p>
+<ol class="hits">${hits
+      .map((m) => {
+        const act = groupAction(m)
+        return `<li>
+      <a class="title" href="${esc(m.url)}">${esc(m.title)}</a>
+      <div class="url">${metaLine(m)}</div>
+      ${m.description ? `<p>${esc(m.description)}</p>` : ''}
+      <div class="url"><a href="${esc(m.url)}">Read</a>${act ? ` · <a href="${esc(act.href)}">${esc(act.label)}</a>` : ''}</div>
+      ${mediaActions(m, tools)}
+      ${vote(m)}
+    </li>`
+      })
+      .join('')}</ol>`
   }
   if (vertical === 'mcps') {
     return `<p class="muted">Each answered MCP's handshake when pitbot asked. Not reviewed: the words below are the operators' own, so read a server before you connect an agent to it. <a href="/mcps">All servers</a></p>

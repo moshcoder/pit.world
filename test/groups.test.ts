@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseGroups, searchMedia, VERTICALS } from '../src/verticals.ts'
-import { groupsCard } from '../src/html.ts'
+import { groupAction, groupsCard } from '../src/html.ts'
 
 const BODY = {
   groups: [
@@ -42,5 +42,12 @@ describe('the Groups tab', () => {
     expect(html).toContain('t=groups')
     expect(html).not.toContain('<b>')
     expect(groupsCard([], 'x')).toBe('')
+  })
+  test('each row says how to take part: groups start a thread, threads reply', () => {
+    const { groups, threads } = parseGroups(BODY)
+    expect(groupAction(groups[0]!)).toEqual({ href: 'https://social.sci.astro.pit.world/g/sci.astro.astronomy?compose=1#compose', label: 'Start a thread' })
+    expect(groupAction(threads[0]!)).toEqual({ href: 'https://social.sci.astro.pit.world/t/4#reply', label: 'Reply' })
+    expect(groupAction({ url: 'https://evil.example/g/x', title: 'x', host: 'evil.example' })).toBeNull()
+    expect(groupsCard(groups, 'astronomy')).toContain('compose=1#compose')
   })
 })
