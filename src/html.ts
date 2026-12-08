@@ -281,6 +281,20 @@ export function lookupCard(card: LookupCard, imageSrc?: string): string {
 </aside>`
 }
 
+/** On the All tab: our newsgroups that answer the search, with a link to the Groups tab for the rest. */
+export function groupsCard(groups: Media[], query: string): string {
+  if (!groups.length) return ''
+  const rows = groups
+    .slice(0, 3)
+    .map((g) => `<li><a href="${esc(g.url)}">${esc(g.title)}</a>${g.description ? ` <span class="muted">${esc(g.description)}</span>` : ''}${g.extra ? ` <small class="muted">${esc(g.extra)}</small>` : ''}</li>`)
+    .join('')
+  return `<aside class="card groups">
+  <p class="kicker">Newsgroups</p>
+  <ul>${rows}</ul>
+  <p class="row"><a href="/search?q=${esc(encodeURIComponent(query))}&amp;t=groups">More groups and threads</a></p>
+</aside>`
+}
+
 function moshpitCard(resolution: Resolution): string {
   const live = resolution.nameRegistered
   // A name with a server opens for everyone through our relay (<name>.pit.world): that is the link we lead with,
@@ -427,6 +441,11 @@ function mediaList(vertical: Exclude<Vertical, 'web'>, hits: Media[], view?: Vot
     </li>`,
       )
       .join('')}</ol>`
+  }
+  if (vertical === 'groups') {
+    // Same rows as the other word tabs (blogs, podcasts): name, what it is about, how busy, a link to read.
+    const intro = '<p class="muted">Our own newsgroups, one hierarchy per Moshpit name: plain text, real threads, newest activity first. Reading needs no account.</p>'
+    return intro + mediaList('blogs', hits, view, tools)
   }
   if (vertical === 'mcps') {
     return `<p class="muted">Each answered MCP's handshake when pitbot asked. Not reviewed: the words below are the operators' own, so read a server before you connect an agent to it. <a href="/mcps">All servers</a></p>
