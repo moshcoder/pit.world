@@ -19,10 +19,11 @@ type Fetch = typeof fetch
 
 import { ALL_LANGUAGES, inLanguage, languageOf } from './language.js'
 
-export type Vertical = 'web' | 'images' | 'videos' | 'music' | 'live' | 'shopping' | 'news' | 'books' | 'podcasts' | 'blogs' | 'places' | 'scholar' | 'mcps' | 'social'
+export type Vertical = 'web' | 'images' | 'videos' | 'music' | 'live' | 'shopping' | 'news' | 'books' | 'podcasts' | 'blogs' | 'places' | 'scholar' | 'mcps' | 'social' | 'groups'
 
 export const VERTICALS: Array<{ id: Vertical; label: string }> = [
   { id: 'web', label: 'All' },
+  { id: 'groups', label: 'Groups' },
   { id: 'images', label: 'Images' },
   { id: 'videos', label: 'Videos' },
   { id: 'music', label: 'Music' },
@@ -42,7 +43,7 @@ export const VERTICALS: Array<{ id: Vertical; label: string }> = [
  * The tabs only Google answers (through Serper); without a Serper key they say so instead of guessing.
  * Images, Videos and Live are not here: they fall back to open indexes (Wikimedia Commons, PeerTube, the Internet Archive).
  */
-type SerperVertical = Exclude<Vertical, 'web' | 'books' | 'podcasts' | 'blogs' | 'mcps' | 'social'>
+type SerperVertical = Exclude<Vertical, 'web' | 'books' | 'podcasts' | 'blogs' | 'mcps' | 'social' | 'groups'>
 
 export function parseVertical(value: string | undefined | null): Vertical {
   return VERTICALS.some((v) => v.id === value) ? (value as Vertical) : 'web'
@@ -82,7 +83,7 @@ const playable = (url: string): { player?: Player } => {
   return player ? { player } : {}
 }
 
-export type MediaProvider = 'pit' | 'nichedb' | 'serper' | 'rssamplifier' | 'p0dcasters' | 'openlibrary' | 'openalex' | 'commons' | 'peertube' | 'archive' | 'gdelt' | 'itunes' | 'osm'
+export type MediaProvider = 'pit' | 'nichedb' | 'serper' | 'rssamplifier' | 'p0dcasters' | 'openlibrary' | 'openalex' | 'commons' | 'peertube' | 'archive' | 'gdelt' | 'itunes' | 'osm' | 'usenet'
 
 export type MediaResult = {
   query: string
@@ -116,6 +117,7 @@ export const MEDIA_SOURCES: Record<MediaProvider, string> = {
   gdelt: 'the GDELT Project',
   itunes: 'the iTunes Search API',
   osm: 'OpenStreetMap (Nominatim; © OpenStreetMap contributors, ODbL)',
+  usenet: 'our own newsgroups (social.<name>.pit.world)',
 }
 
 export const MUSIC_SITES = ['bandcamp.com', 'soundcloud.com', 'open.spotify.com', 'music.apple.com', 'music.youtube.com', 'audiomack.com', 'mixcloud.com']
@@ -677,6 +679,7 @@ const LIMITS: Partial<Record<Vertical, { max: number; default: number }>> = {
   shopping: { max: 40, default: 20 },
   mcps: { max: 50, default: 20 },
   social: { max: 50, default: 24 },
+  groups: { max: 50, default: 20 },
   books: { max: 40, default: 20 },
   podcasts: { max: 40, default: 20 },
   blogs: { max: 30, default: 20 },
@@ -713,6 +716,30 @@ async function askSocial(fetchImpl: Fetch, pit: string, q: string, limit: number
     if (!url || !title) return []
     return [{ url, title, host: str(r?.host) || host(url), description: str(r?.description) || undefined, author: str(r?.author) || undefined, date: str(r?.date) || undefined, extra: str(r?.extra) || undefined }]
   })
+}
+
+/**
+ * Our own newsgroups (pit-usenet, social.<name>.pit.world): the groups a query is about, then
+ * threads that mention it. One request to its every-name search, GET /api/v1/network/search.
+ */
+export function parseGroups(body: any): { groups: Media[]; threads: Media[] } {
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+  const groups = (Array.isArray(body?.groups) ? body.groups : []).flatMap((g: any): Media[] => {
+    const url = httpsUrl(g?.url)
+    if (!url || !str(g?.name)) return []
+    const threads = num(g?.threads) ?? 0
+    return [{ url, title: str(g.name), host: host(url), description: str(g?.description) || undefined, channel: str(g?.topic) || undefined, extra: threads ? `${plural(threads, 'thread')} · ${plural(num(g?.posts) ?? 0, 'post')}` : 'No threads yet: start one', ...(day(g?.last) ? { date: day(g.last) } : {}) }]
+  })
+  const threads = (Array.isArray(body?.threads) ? body.threads : []).flatMap((t: any): Media[] => {
+    const url = httpsUrl(t?.url)
+    if (!url || !str(t?.subject)) return []
+    return [{ url, title: str(t.subject), host: host(url), description: str(t?.snippet) || undefined, channel: str(t?.group) || undefined, author: str(t?.from) || undefined, date: day(t?.date) }]
+  })
+  return { groups, threads }
+}
+
+export async function askGroups(fetchImpl: Fetch, base: string, q: string, limit: number, timeoutMs = 4_000): Promise<{ groups: Media[]; threads: Media[] }> {
+  return parseGroups(await fetchJson(fetchImpl, `${base.replace(/\/+$/, '')}/api/v1/network/search?${new URLSearchParams({ q, limit: String(limit) })}`, { headers: OURS }, timeoutMs))
 }
 
 async function askOwnMcps(fetchImpl: Fetch, pit: string, q: string, limit: number): Promise<Media[]> {
@@ -866,7 +893,7 @@ export async function searchMedia(
   vertical: Exclude<Vertical, 'web'>,
   query: string,
   keys: Keys,
-  options: { limit?: number; cache?: Cache; fetch?: Fetch; spacers?: { gdelt?: Spacer; nominatim?: Spacer }; lang?: string } = {},
+  options: { limit?: number; cache?: Cache; fetch?: Fetch; spacers?: { gdelt?: Spacer; nominatim?: Spacer }; lang?: string; groups?: string | null } = {},
 ): Promise<MediaResult> {
   const q = normalizeQuery(query)
   const bounds = LIMITS[vertical] ?? { max: 20, default: 10 }
@@ -916,6 +943,12 @@ export async function searchMedia(
         if (!keys.pit) throw new Error('our own index is not configured')
         result = make('pit', await askSocial(fetchImpl, keys.pit, q, limit))
         break
+      case 'groups': {
+        if (!options.groups) throw new Error('our newsgroups are not configured')
+        const { groups, threads } = await askGroups(fetchImpl, options.groups, q, limit)
+        result = make('usenet', [...groups, ...threads])
+        break
+      }
       case 'mcps':
         if (!keys.pit) throw new Error('our own index is not configured')
         result = make('pit', await askOwnMcps(fetchImpl, keys.pit, q, limit))

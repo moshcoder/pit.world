@@ -12,7 +12,7 @@ import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
 import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
-import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
+import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
 import { lookupSearchTerms, parseLookup, runLookup } from './lookups.js'
 import { adminAuthorized, brandFor, Newsletter, normalizeSource, resendMailer } from './newsletter.js'
 import { createFormGuard } from '@profullstack/form-guard'
@@ -75,7 +75,7 @@ import { Boards, forgeApi, serviceRequest } from './services.js'
 import { createDailyStitcher, DAILY_STITCHER_HOST } from './daily-stitcher.js'
 import { createWebFetch, gatewayScreenshotter, WEB_FETCH_HOST } from './web-fetch.js'
 import { Cache, normalizeQuery, search, SearchUnavailable, type Keys, type SearchResult } from './search.js'
-import { parseVertical, searchMedia, thumbAllowed, type MediaResult, type Vertical } from './verticals.js'
+import { askGroups, parseVertical, searchMedia, thumbAllowed, type Media, type MediaResult, type Vertical } from './verticals.js'
 import { AudioRegistry, embedHosts, FIXED_FRAME_HOSTS, proxyAudio, showEpisodes, showPage } from './players.js'
 import { readableText, Speech, SpeechClient } from './speech.js'
 import { summaryKey, isPublicPageUrl } from './summarize.js'
@@ -104,6 +104,8 @@ import { AD_SLOT, esc, featuredTarget, TOP_ADS, votePage } from './html.js'
 
 export type Deps = {
   keys: Keys
+  /** pit-usenet's base address (the social.<name>.pit.world app): the Groups tab and the All tab's newsgroups card. */
+  groupsUrl?: string | null
   registry?: Registry
   cache?: Cache
   limiter?: RateLimiter
@@ -363,7 +365,7 @@ export function createApp(deps: Deps) {
 
   async function runMedia(vertical: Exclude<Vertical, 'web'>, query: string, limit?: number, lang = ALL_LANGUAGES): Promise<{ result: MediaResult | null; error: string | null }> {
     try {
-      const found = await searchMedia(vertical, query, deps.keys, { cache, lang, ...(limit ? { limit } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+      const found = await searchMedia(vertical, query, deps.keys, { cache, lang, groups: deps.groupsUrl ?? null, ...(limit ? { limit } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}) })
       const result = { ...found, hits: found.hits.filter((h) => !adultSite(h.url) && !adultSite(h.host)) }
       // Every tab's rows can be summarized and read aloud, so each is a "recent result" (on a cached search too).
       deps.summarizer?.remember(result.hits.map((h) => ({ url: h.url, title: h.title, host: h.host, description: h.description ?? '' })))
@@ -1033,6 +1035,8 @@ export function createApp(deps: Deps) {
     }
     const lookup = parseLookup(query)
     const lookupDone = lookup ? runLookup(lookup, { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(process.env.NICHEDB_API_KEY ? { key: process.env.NICHEDB_API_KEY } : {}) }) : null
+    // Our own newsgroups answer alongside the web: a short card above the results when any match (never an error).
+    const groupsDone = deps.groupsUrl ? askGroups(deps.fetch ?? fetch, deps.groupsUrl, query, 3, 2_500).then((r) => r.groups).catch(() => [] as Media[]) : Promise.resolve([] as Media[])
     const [{ result, error }, resolution] = await Promise.all([runSearch(lookup ? lookupSearchTerms(lookup) : query, 20, lang), looksLikeName(query) ? registry.resolve(query) : Promise.resolve(null)])
     // Votes nudge the order a bounded number of places; the featured network site leading the results keeps its place.
     if (result) result.hits = votes.rerank(result.hits, query, (h) => Boolean(h.featured))
@@ -1052,8 +1056,9 @@ export function createApp(deps: Deps) {
       query,
     )
     const answered = lookupDone ? await lookupDone : null
+    const groupsHtml = groupsCard(await groupsDone, query)
     const lookupHtml = answered ? lookupCard(answered, answered.image ? (thumbAllowed(answered.image) ? `/img?u=${encodeURIComponent(answered.image)}` : signedThumb(answered.image)) : undefined) : ''
-    return c.html(resultsPage({ query, lang, ...(pinned ? { pinned } : {}), result, resolution, error, featured, votes: view, share: (h) => shares.href(h), summaries: !!deps.summarizer?.enabled, listen: !!deps.speech?.enabled, pageImage, ...(backfill ? { backfill } : {}), ...(claimed || lookupHtml ? { card: `${lookupHtml}${claimed ? listingCard(claimed, view) : ''}` } : {}) }), result || resolution || claimed || answered || featured.length ? 200 : 503)
+    return c.html(resultsPage({ query, lang, ...(pinned ? { pinned } : {}), result, resolution, error, featured, votes: view, share: (h) => shares.href(h), summaries: !!deps.summarizer?.enabled, listen: !!deps.speech?.enabled, pageImage, ...(backfill ? { backfill } : {}), ...(claimed || lookupHtml || groupsHtml ? { card: `${lookupHtml}${groupsHtml}${claimed ? listingCard(claimed, view) : ''}` } : {}) }), result || resolution || claimed || answered || featured.length || groupsHtml ? 200 : 503)
   })
 
   // --- votes -------------------------------------------------------------------
@@ -1861,7 +1866,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     setTimeout(run, 30_000).unref()
     setInterval(run, 15 * 60_000).unref()
   }
-  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
+  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
   // Every hour: start measurement windows that are ready, mark ended ones due and write their reports and drafts. Sends nothing.
   const hourly = () => {
     try {
