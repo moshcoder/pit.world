@@ -962,17 +962,22 @@ export class Listings {
           this.db.run("INSERT OR REPLACE INTO listings_fts_state (k, v) VALUES ('bound', (SELECT COALESCE(MAX(rowid), 0) FROM listings)), ('cursor', 0)")
         })()
       }
-      const cols = 'domain, name, description, research_topics'
-      const vals = (row: 'new' | 'old') => cols.split(', ').map((c) => `${row}.${c}`).join(', ')
-      const inRange = (row: 'new' | 'old') =>
-        `${row}.rowid > (SELECT v FROM listings_fts_state WHERE k = 'bound') OR ${row}.rowid <= (SELECT v FROM listings_fts_state WHERE k = 'cursor')`
-      this.db.run(`CREATE TRIGGER IF NOT EXISTS listings_fts_ai AFTER INSERT ON listings WHEN ${inRange('new')} BEGIN
-        INSERT INTO listings_fts(rowid, ${cols}) VALUES (new.rowid, ${vals('new')}); END`)
-      this.db.run(`CREATE TRIGGER IF NOT EXISTS listings_fts_ad AFTER DELETE ON listings WHEN ${inRange('old')} BEGIN
-        INSERT INTO listings_fts(listings_fts, rowid, ${cols}) VALUES ('delete', old.rowid, ${vals('old')}); END`)
-      this.db.run(`CREATE TRIGGER IF NOT EXISTS listings_fts_au AFTER UPDATE OF ${cols} ON listings WHEN ${inRange('old')} BEGIN
-        INSERT INTO listings_fts(listings_fts, rowid, ${cols}) VALUES ('delete', old.rowid, ${vals('old')});
-        INSERT INTO listings_fts(rowid, ${cols}) VALUES (new.rowid, ${vals('new')}); END`)
+      // A row is in the index's range once the backfill passed it (<= cursor) or if it came after (> bound).
+      const BOUND = "(SELECT v FROM listings_fts_state WHERE k = 'bound')"
+      const CURSOR = "(SELECT v FROM listings_fts_state WHERE k = 'cursor')"
+      this.db.run(
+        'CREATE TRIGGER IF NOT EXISTS listings_fts_ai AFTER INSERT ON listings WHEN new.rowid > ' + BOUND + ' OR new.rowid <= ' + CURSOR + ' BEGIN ' +
+          'INSERT INTO listings_fts(rowid, domain, name, description, research_topics) VALUES (new.rowid, new.domain, new.name, new.description, new.research_topics); END',
+      )
+      this.db.run(
+        'CREATE TRIGGER IF NOT EXISTS listings_fts_ad AFTER DELETE ON listings WHEN old.rowid > ' + BOUND + ' OR old.rowid <= ' + CURSOR + ' BEGIN ' +
+          "INSERT INTO listings_fts(listings_fts, rowid, domain, name, description, research_topics) VALUES ('delete', old.rowid, old.domain, old.name, old.description, old.research_topics); END",
+      )
+      this.db.run(
+        'CREATE TRIGGER IF NOT EXISTS listings_fts_au AFTER UPDATE OF domain, name, description, research_topics ON listings WHEN old.rowid > ' + BOUND + ' OR old.rowid <= ' + CURSOR + ' BEGIN ' +
+          "INSERT INTO listings_fts(listings_fts, rowid, domain, name, description, research_topics) VALUES ('delete', old.rowid, old.domain, old.name, old.description, old.research_topics); " +
+          'INSERT INTO listings_fts(rowid, domain, name, description, research_topics) VALUES (new.rowid, new.domain, new.name, new.description, new.research_topics); END',
+      )
       const bound = (this.db.query("SELECT v FROM listings_fts_state WHERE k = 'bound'").get() as { v: number } | null)?.v ?? 0
       if (bound <= this.ftsSyncRows) return this.backfillFts(bound)
       this.scheduleFtsBackfill()
