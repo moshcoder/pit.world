@@ -385,11 +385,18 @@ const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"
 const escHtml = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (c) => ESC[c]!)
 /** A word for LIKE: % and _ are literal. */
 const likeEscape = (w: string) => w.replace(/[\\%_]/g, (c) => `\\${c}`)
+/** Full-text backfill: a small table is indexed at once; a big one in rowid ranges between requests. */
+const FTS_SYNC_ROWS = 20_000
+const FTS_CHUNK_ROWS = 1_000
+const FTS_CHUNK_MS = 250
 const words = (value: unknown) => clean(value, 120).toLowerCase().split(/\s+/).filter(Boolean)
 
 export class Listings {
   /** Shared with the promotion store (src/promotion.ts), whose membership the directory orders by. */
   readonly db: Database
+  /** listings_fts (trigram) is in place: search() narrows by it before its LIKE checks. */
+  private fts = false
+  private ftsSyncRows: number
   private mailer: Mailer | null
   private mx: MxLookup
   private site: string
@@ -398,8 +405,9 @@ export class Listings {
     path: string,
     private verifier: Verifier = liveVerifier(),
     private now = () => Date.now(),
-    options: { mailer?: Mailer | null; mx?: MxLookup; site?: string } = {},
+    options: { mailer?: Mailer | null; mx?: MxLookup; site?: string; ftsSyncRows?: number } = {},
   ) {
+    this.ftsSyncRows = options.ftsSyncRows ?? FTS_SYNC_ROWS
     this.mailer = options.mailer ?? null
     this.mx = options.mx ?? dnsMx
     this.site = options.site ?? 'https://pit.world'
@@ -416,6 +424,7 @@ export class Listings {
     // reboot re-ran the ADD COLUMN and crash-looped on "duplicate column name" (2026-11-02).
     const have = new Set((this.db.query('PRAGMA table_xinfo(listings)').all() as Array<{ name: string }>).map((c) => c.name))
     for (const [column, statement] of MIGRATIONS) if (!have.has(column)) this.db.run(statement)
+    this.fts = this.ensureFts()
     // Listings claimed before the ring existed join it in the order they were claimed.
     this.db.run('UPDATE listings SET ring_joined_at = claimed_at WHERE claimed_at IS NOT NULL AND ring_joined_at IS NULL')
     // Quote requests are counted, never kept: a domain and a time, so the per-listing limit survives a restart.
@@ -897,6 +906,13 @@ export class Listings {
       where.push("lower(area || ' ' || city || ' ' || region || ' ' || country || ' ' || address) LIKE ? ESCAPE '\\'")
       args.push(`%${likeEscape(w)}%`)
     }
+    // Trigram index first (words of 3+ characters; shorter ones cannot use it): it picks the few
+    // candidate rows, and the LIKE checks below keep the exact meaning on just those.
+    const indexed = this.fts ? terms.filter((w) => [...w].length >= 3) : []
+    if (indexed.length) {
+      where.push('rowid IN (SELECT rowid FROM listings_fts WHERE listings_fts MATCH ?)')
+      args.push(indexed.map((w) => `"${w.replace(/"/g, '""')}"`).join(' AND '))
+    }
     for (const w of terms) {
       where.push("lower(domain || ' ' || name || ' ' || description || ' ' || research_topics) LIKE ? ESCAPE '\\'")
       args.push(`%${likeEscape(w)}%`)
@@ -917,6 +933,89 @@ export class Listings {
       page.push(...tail.map((row) => this.toListing(row, row.domain)))
     }
     return { total: matched.length + importedTotal, listings: page }
+  }
+
+  /**
+   * A trigram full-text index over the text directory() matches words in. Without it every search
+   * with words ran LIKE '%word%' over every imported listing (440k rows): a full table scan on
+   * the server's only thread, 13 s when the file was out of the page cache, and every relayed
+   * Moshpit name stalled behind it (2026-12-12). External content: the index holds no copy of
+   * the text; triggers keep it in step with every insert, update and delete of the table.
+   *
+   * Built in the background: on the live table one 'rebuild' blocked for minutes under I/O
+   * pressure, long enough for the liveness watchdog to restart the server mid-build, forever.
+   * Rows up to `bound` (the highest rowid when the index was made) are copied in small rowid
+   * ranges; `cursor` is how far that got. Triggers maintain only rows already in the index's
+   * range (rowid <= cursor, or > bound: inserted after the index was made), so a row is never
+   * indexed twice or deleted from the index before it was added. Search uses the index once
+   * cursor reaches bound.
+   */
+  private ensureFts(): boolean {
+    try {
+      const exists = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'listings_fts'").get()
+      if (!exists) {
+        this.db.transaction(() => {
+          this.db.run(
+            "CREATE VIRTUAL TABLE listings_fts USING fts5(domain, name, description, research_topics, content='listings', content_rowid='rowid', tokenize='trigram')",
+          )
+          this.db.run('CREATE TABLE IF NOT EXISTS listings_fts_state (k TEXT PRIMARY KEY, v INTEGER NOT NULL)')
+          this.db.run("INSERT OR REPLACE INTO listings_fts_state (k, v) VALUES ('bound', (SELECT COALESCE(MAX(rowid), 0) FROM listings)), ('cursor', 0)")
+        })()
+      }
+      const cols = 'domain, name, description, research_topics'
+      const vals = (row: 'new' | 'old') => cols.split(', ').map((c) => `${row}.${c}`).join(', ')
+      const inRange = (row: 'new' | 'old') =>
+        `${row}.rowid > (SELECT v FROM listings_fts_state WHERE k = 'bound') OR ${row}.rowid <= (SELECT v FROM listings_fts_state WHERE k = 'cursor')`
+      this.db.run(`CREATE TRIGGER IF NOT EXISTS listings_fts_ai AFTER INSERT ON listings WHEN ${inRange('new')} BEGIN
+        INSERT INTO listings_fts(rowid, ${cols}) VALUES (new.rowid, ${vals('new')}); END`)
+      this.db.run(`CREATE TRIGGER IF NOT EXISTS listings_fts_ad AFTER DELETE ON listings WHEN ${inRange('old')} BEGIN
+        INSERT INTO listings_fts(listings_fts, rowid, ${cols}) VALUES ('delete', old.rowid, ${vals('old')}); END`)
+      this.db.run(`CREATE TRIGGER IF NOT EXISTS listings_fts_au AFTER UPDATE OF ${cols} ON listings WHEN ${inRange('old')} BEGIN
+        INSERT INTO listings_fts(listings_fts, rowid, ${cols}) VALUES ('delete', old.rowid, ${vals('old')});
+        INSERT INTO listings_fts(rowid, ${cols}) VALUES (new.rowid, ${vals('new')}); END`)
+      const bound = (this.db.query("SELECT v FROM listings_fts_state WHERE k = 'bound'").get() as { v: number } | null)?.v ?? 0
+      if (bound <= this.ftsSyncRows) return this.backfillFts(bound)
+      this.scheduleFtsBackfill()
+      return false
+    } catch (err) {
+      // An SQLite without FTS5 trigram (older than 3.34) still searches, by the slow LIKE scan.
+      console.error(`listings: no full-text index, searching by scan: ${(err as Error).message}`)
+      return false
+    }
+  }
+
+  /** Index up to `rows` more rowids of the backlog in one transaction; true once nothing is left. */
+  private backfillFts(rows: number): boolean {
+    const state = this.db.query('SELECT k, v FROM listings_fts_state').all() as Array<{ k: string; v: number }>
+    const get = (k: string) => state.find((r) => r.k === k)?.v ?? 0
+    const bound = get('bound')
+    const cursor = get('cursor')
+    if (cursor >= bound) return true
+    const next = Math.min(bound, cursor + rows)
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO listings_fts(rowid, domain, name, description, research_topics) SELECT rowid, domain, name, description, research_topics FROM listings WHERE rowid > ? AND rowid <= ?',
+        [cursor, next],
+      )
+      this.db.run("UPDATE listings_fts_state SET v = ? WHERE k = 'cursor'", [next])
+    })()
+    return next >= bound
+  }
+
+  private scheduleFtsBackfill(): void {
+    const started = this.now()
+    const timer = setInterval(() => {
+      try {
+        if (!this.backfillFts(FTS_CHUNK_ROWS)) return
+        clearInterval(timer)
+        this.fts = true
+        console.log(`listings: full-text index ready in ${Math.round((this.now() - started) / 1000)} s`)
+      } catch (err) {
+        clearInterval(timer)
+        console.error(`listings: full-text index backfill stopped, searching by scan: ${(err as Error).message}`)
+      }
+    }, FTS_CHUNK_MS)
+    ;(timer as { unref?: () => void }).unref?.()
   }
 
   /** How many directory listings (claimed or listed by pit.world) each category has. */

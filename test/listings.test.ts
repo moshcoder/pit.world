@@ -208,6 +208,61 @@ describe('listings: listed by pit.world (seeded)', () => {
     expect(directory).toContain('Trial Stack AI')
   })
 
+  it('searches imported listings through the trigram index, kept in step on insert, update and delete', () => {
+    const h = harness()
+    const src = (n: number) => `https://nichedb.dev/i/${n}`
+    expect(
+      h.listings.importListings([
+        { domain: 'starparty.org', name: 'San Jose Astronomy Club', topics: ['Astronomy', 'Telescopes'], sourceUrl: src(1) },
+        { domain: 'bakery.example', name: 'Hoagie Park Bakery', topics: ['Bread'], sourceUrl: src(2) },
+        { domain: 'ai.example', name: 'AI Tools Co', topics: ['Software'], sourceUrl: src(3) },
+      ]),
+    ).toBe(3)
+    const count = (q: string) => h.listings.directory({ q }).total
+    const index = (q: string) => (h.listings.db.query('SELECT count(*) AS n FROM listings_fts WHERE listings_fts MATCH ?').get(q) as { n: number }).n
+    expect(index('"astronomy"')).toBe(1)
+    expect(count('astronomy club')).toBe(1)
+    expect(count('ASTRONOMY')).toBe(1)
+    expect(count('stronom')).toBe(1) // any part of a word, like the LIKE scan it replaces
+    expect(count('astronomy bread')).toBe(0)
+    expect(count('ai')).toBe(1) // under 3 characters: the scan still answers
+    expect(count('it\'s "quoted"')).toBe(0) // quotes in a word never break the MATCH query
+    h.listings.db.run("UPDATE listings SET name = 'Hoagie Park Telescope Bakery' WHERE domain = 'bakery.example'")
+    expect(count('telescope')).toBe(2)
+    expect(count('hoagie park')).toBe(1)
+    h.listings.db.run("DELETE FROM listings WHERE domain = 'starparty.org'")
+    expect(count('astronomy')).toBe(0)
+    expect(index('"astronomy"')).toBe(0)
+    expect(h.listings.db.query("INSERT INTO listings_fts(listings_fts) VALUES('integrity-check')").run().changes).toBeGreaterThanOrEqual(0)
+  })
+
+  it('backfills the full-text index in the background without losing edits made meanwhile', async () => {
+    const { mkdtempSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const file = `${mkdtempSync(`${tmpdir()}/pit-fts-`)}/listings.db`
+    const rows = Array.from({ length: 60 }, (_, i) => ({ domain: `site${i}.example`, name: `Site ${i} plumbing`, sourceUrl: `https://nichedb.dev/i/${i + 1}` }))
+    const first = new Listings(file, fakeVerifier())
+    first.importListings(rows)
+    // An existing database from before the index: no index yet, so the next start backfills it.
+    for (const sql of ['DROP TRIGGER listings_fts_ai', 'DROP TRIGGER listings_fts_ad', 'DROP TRIGGER listings_fts_au', 'DROP TABLE listings_fts', 'DROP TABLE listings_fts_state']) first.db.run(sql)
+    first.db.close()
+    const l = new Listings(file, fakeVerifier(), Date.now, { ftsSyncRows: 0 })
+    // Before the first chunk: an edit, a delete and an insert, inside and past the backlog.
+    l.db.run("UPDATE listings SET name = 'Site 3 roofing' WHERE domain = 'site3.example'")
+    l.db.run("DELETE FROM listings WHERE domain = 'site5.example'")
+    l.importListings([{ domain: 'late.example', name: 'Late plumbing', sourceUrl: 'https://nichedb.dev/i/999' }])
+    expect(l.directory({ q: 'plumbing' }).total).toBe(59) // still answered, by scan
+    await new Promise((r) => setTimeout(r, 600))
+    expect((l.db.query("SELECT v FROM listings_fts_state WHERE k = 'cursor'").get() as { v: number }).v).toBe(60)
+    const index = (q: string) => (l.db.query('SELECT count(*) AS n FROM listings_fts WHERE listings_fts MATCH ?').get(q) as { n: number }).n
+    expect(index('"plumbing"')).toBe(59)
+    expect(index('"roofing"')).toBe(1)
+    expect(l.directory({ q: 'plumbing' }).total).toBe(59)
+    expect(l.directory({ q: 'roofing' }).total).toBe(1)
+    l.db.run("INSERT INTO listings_fts(listings_fts) VALUES('integrity-check')")
+    l.db.close()
+  })
+
   it('stores only attributed web research for an existing listed domain', async () => {
     const h = harness()
     seedAcme(h)
