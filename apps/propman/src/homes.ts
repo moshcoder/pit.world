@@ -42,6 +42,19 @@ function typeOf(raw: string | undefined, use?: string) {
 }
 
 /**
+ * Ruuster's summary cards (most Bay Area listings, 2026-12-14) say only "Residential", so nichedb has no
+ * property type and a House or Condo filter dropped ~86% of homes for sale. Infer it from the record:
+ * a unit number in the address is a condo; a lot with no unit is a house; anything else stays untyped.
+ */
+export function guessType(d: any): string | undefined {
+  if (n(d.bedrooms) == null && n(d.squareFeet) == null) return undefined
+  const street = String(s(d.address) ?? '').split(',')[0]
+  if (/(#\s*\w|\b(unit|apt|apartment|ste|suite)\s*\w)/i.test(street)) return 'condo'
+  if (n(d.lotSizeAcres) || n(d.lotSizeSquareFeet)) return 'house'
+  return undefined
+}
+
+/**
  * Some MLS feeds (SFAR via Ruuster, 2026-12-07) publish commercial LEASES with no isRental flag and a
  * monthly rate as the price: 209 Ocean Ave showed as a $1,700 house for sale. A listing is a lease when
  * its own text says so, or when a "sale" price is too low to buy any building.
@@ -83,7 +96,7 @@ export function fromNiche(i: any): Home | null {
     return {
       id: 'n' + i.id, status, price: n(d.price), currency: s(d.currency) ?? 'USD', per: rental ? 'month' : undefined,
       beds: n(d.bedrooms), baths: n(d.bathrooms), sqft: area && (!n(d.squareFeet) || area < n(d.squareFeet)!) ? area : n(d.squareFeet), lotSqft: n(d.lotSizeSquareFeet) ?? (n(d.lotSizeAcres) ? Math.round(n(d.lotSizeAcres)! * 43560) : undefined),
-      yearBuilt: n(d.yearBuilt), type: commercial ? 'commercial' : typeOf(s(d.propertyType)), use: commercial ? 'commercial' : 'residential',
+      yearBuilt: n(d.yearBuilt), type: commercial ? 'commercial' : typeOf(s(d.propertyType)) ?? guessType(d), use: commercial ? 'commercial' : 'residential',
       address: s(d.address)?.split(',')[0], city: s(d.city), region: s(d.state), zip: s(d.postalCode), lat: n(d.latitude), lon: n(d.longitude), precise: true,
       photos: (Array.isArray(d.photos) ? d.photos : [i.image_url]).filter((p: unknown) => typeof p === 'string' && p.startsWith('https://')),
       description: s(i.summary), daysOnMarket: n(d.daysOnMarket), listedAt: s(i.published_at), hoa: n(d.associationFee), previousPrice: n(d.previousPrice),
