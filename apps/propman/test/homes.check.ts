@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {place, fromNiche, fromOwn, parseQuery, payment} from '../src/homes.ts'
+import {place, fromNiche, fromOwn, parseQuery, payment, guessType} from '../src/homes.ts'
 import {METROS, bbox, inBox} from '../src/metros.ts'
 
 test('place strings become filters', () => {
@@ -93,4 +93,14 @@ test('a real sale stays a sale; a sale price too low to buy a building is read a
 
 test('commercial search filters on use', () => {
   assert.equal(parseQuery({type: 'commercial', status: 'for-rent'}).type, 'commercial')
+})
+
+test('untyped Ruuster listings get a type from the address and lot', () => {
+  const row = (address: string, extra: any = {}) => fromNiche({id: 11, kind: 'property-listing', updated_at: new Date().toISOString(), data: {mlsStatus: 'Active', provider: 'ruuster', bedrooms: 3, price: 900000, address, ...extra}})!
+  assert.equal(row('5298 Wisteria, Livermore, CA 94551', {lotSizeAcres: 0.3385}).type, 'house')
+  assert.equal(row('1738 Stanley Dollar Dr #1A, Walnut Creek, CA 94595', {lotSizeAcres: 2.1}).type, 'condo', 'a unit number beats the shared parcel lot')
+  assert.equal(row('2500 Ptarmigan Dr Unit 4, Walnut Creek, CA').type, 'condo')
+  assert.equal(row('4013 Ralston Common, Fremont, CA 94538').type, undefined, 'no unit and no lot: unknown')
+  assert.equal(row('1 Main St', {propertyType: 'Townhouse', lotSizeAcres: 0.1}).type, 'townhouse', 'a stated type wins')
+  assert.equal(guessType({address: '9 Elm St', lotSizeAcres: 0.2}), undefined, 'not a home record without beds or size')
 })
