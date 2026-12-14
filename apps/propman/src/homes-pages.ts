@@ -1,5 +1,5 @@
 import {esc} from './core.ts'
-import {payment, type Home, type Query} from './homes.ts'
+import {payment, FEATURES, FEATURE_KEYS, type Feature, type Home, type Query} from './homes.ts'
 import {METROS, type Metro} from './metros.ts'
 import {CATEGORIES, walkMinutes, type Area} from './neighborhood.ts'
 import {homePath, cityPath, statePath, OFFERS, STATE_NAMES, ld, breadcrumbs, type Offer} from './seo.ts'
@@ -64,7 +64,7 @@ ${m ? `<input type="hidden" name="metro" value="${m.slug}"><a class="chip on" hr
 <label><span class="sr">Bathrooms</span><select name="baths">${opt(undefined, q.baths, 'Baths')}${[1, 2, 3, 4].map(b => opt(b, q.baths, b + '+ ba')).join('')}</select></label>
 <label><span class="sr">Home type</span><select name="type">${opt(undefined, q.type, 'All types')}${['house', 'condo', 'townhouse', 'multi-family', 'land', 'commercial', 'industrial'].map(t => opt(t, q.type, t[0].toUpperCase() + t.slice(1))).join('')}</select></label>
 <label><span class="sr">Sort</span><select name="sort">${opt('newest', q.sort, 'Newest')}${opt('price-low', q.sort, 'Price: low to high')}${opt('price-high', q.sort, 'Price: high to low')}${opt('sqft', q.sort, 'Largest')}</select></label>
-<button>Search</button></form>`
+${q.has?.length ? `<input type="hidden" name="has" value="${esc(q.has.join(','))}">` : ''}<button>Search</button></form>`
 }
 
 const metroPath = (m: Metro, status: string) => `/metros/${m.slug}${status === 'for-rent' ? '/rent' : status === 'sold' ? '/sold' : ''}`
@@ -73,7 +73,29 @@ const metroStrip = (status: string, current?: string) => `<nav class="metros-str
 export type Seo = {title?: string; h1?: string; description?: string; canonical?: string; intro?: string; after?: string; ld?: object[]; noindex?: boolean; base?: string; active?: string}
 const pager = (base: string, page: number, pages: number) => pages < 2 ? '' : `<nav class="pager" aria-label="Pages">${page > 1 ? `<a rel="prev" href="${base}${page > 2 ? (base.includes('?') ? '&' : '?') + 'page=' + (page - 1) : ''}">← Previous</a>` : ''}${Array.from({length: pages}, (_, i) => i + 1).map(n => n === page ? `<span aria-current="page">${n}</span>` : `<a href="${base}${n > 1 ? (base.includes('?') ? '&' : '?') + 'page=' + n : ''}">${n}</a>`).join('')}${page < pages ? `<a rel="next" href="${base}${base.includes('?') ? '&' : '?'}page=${page + 1}">Next →</a>` : ''}</nav>`
 
-export function searchPage(r: {query: any; metro?: Metro; where: any; count: number; page?: number; pages?: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string, seo: Seo = {}) {
+/** The amenity chips: each toggles one facet and says how many homes that leaves. */
+function facetBar(q: any, metro: Metro | undefined, f?: {known: number; counts: Record<Feature, number>}) {
+  if (!f || q.status === 'sold' || f.known === 0) return ''
+  const href = (has: string[]) => {
+    const p = new URLSearchParams()
+    if (!metro) { if (q.status !== 'for-sale') p.set('status', q.status); if (q.q) p.set('q', q.q) }
+    for (const k of ['min', 'max', 'beds', 'baths', 'type'] as const) if (q[k] !== undefined) p.set(k, String(q[k]))
+    if (q.sort && q.sort !== 'newest') p.set('sort', q.sort)
+    if (has.length) p.set('has', has.join(','))
+    const qs = p.toString().replace(/%2C/g, ',')
+    return (metro ? metroPath(metro, q.status) : '/listings') + (qs ? '?' + qs : '')
+  }
+  const on: string[] = q.has ?? []
+  const chips = FEATURE_KEYS.map(k => {
+    const sel = on.includes(k), n = f.counts[k]
+    if (!sel && n === 0) return ''
+    const next = sel ? on.filter(x => x !== k) : [...on, k]
+    return `<a class="chip${sel ? ' on' : ''}" href="${esc(href(next))}" rel="nofollow"${sel ? ' aria-pressed="true"' : ''}>${esc(FEATURES[k].label)}${sel ? ' ✕' : ` <span class="n">${n.toLocaleString('en-US')}</span>`}</a>`
+  }).join('')
+  return `<nav class="facets chips" aria-label="Property features">${chips}${on.length ? `<a class="chip clear" href="${esc(href([]))}">Clear</a>` : ''}<span class="muted small">Features known for ${f.known.toLocaleString('en-US')} ${f.known === 1 ? 'home' : 'homes'}</span></nav>`
+}
+
+export function searchPage(r: {query: any; metro?: Metro; where: any; count: number; facets?: {known: number; counts: Record<Feature, number>}; page?: number; pages?: number; more?: boolean; homes: Home[]; center: {lat: number; lon: number} | null}, footer: string, origin: string, seo: Seo = {}) {
   const q = r.query, place = r.metro ? ` in the ${r.metro.short} metro` : q.q ? ` in ${q.q}` : ''
   const label = q.status === 'sold' ? 'Recently sold' : q.status === 'for-rent' ? 'Rentals' : 'Homes for sale'
   const pins = r.homes.filter(h => h.precise && h.lat != null && h.lon != null).map(h => ({id: h.id, lat: h.lat, lon: h.lon, label: h.per ? short(h.price) + '/mo' : short(h.price), title: homeTitle(h), status: h.status}))
@@ -86,6 +108,7 @@ export function searchPage(r: {query: any; metro?: Metro; where: any; count: num
 ${q.status === 'for-rent' ? '<p><a class="button" href="/">List your rental free</a></p>' : ''}</div>`
   const body = `<main class="search-main">${filters(q)}
 <div class="split"><section class="results" aria-label="Results">${seo.intro ? '' : metroStrip(q.status, r.metro?.slug)}<h1>${esc(seo.h1 ?? label + place)}</h1>${seo.intro ?? ''}
+${facetBar(q, r.metro, r.facets)}
 <p class="muted count">${r.more ? `The ${r.homes.length} most recent of ${r.count.toLocaleString('en-US')}+ ${q.status === 'sold' ? 'sales' : 'homes'}; narrow the search to see the rest` : `${r.count.toLocaleString('en-US')} ${r.count === 1 ? 'result' : 'results'}${r.count > r.homes.length ? `, showing ${r.homes.length}` : ''}`}${q.status === 'sold' ? ' · from public sale records' : ''}</p>
 ${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>${pager(seo.base ?? '/listings?' + new URLSearchParams(Object.entries({status: q.status, q: q.q, metro: q.metro}).filter(([, v]) => v) as [string, string][]), r.page ?? 1, r.pages ?? 1)}` : empty}${seo.after ?? ''}</section>
 <aside class="mapcol" aria-label="Map">${pins.length ? `<div id="map" class="map" data-center="${r.center ? `${r.center.lat},${r.center.lon}` : ''}"></div>` : `<div class="map nomap"><p class="muted">Homes with a known location show on the map.</p></div>`}</aside></div>
@@ -93,9 +116,17 @@ ${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>${page
   const items = {'@context': 'https://schema.org', '@type': 'ItemList', name: seo.h1 ?? label + place, numberOfItems: r.count, itemListElement: r.homes.slice(0, 30).map((h, i) => ({'@type': 'ListItem', position: i + 1, url: origin + homePath(h), name: homeTitle(h)}))}
   const page = (r.page ?? 1) > 1 ? ` · page ${r.page}` : ''
   return shell({title: (seo.title ?? `${label}${place} · Property Manager`) + page, description: seo.description ?? `${r.count} ${label.toLowerCase()}${place}: photos, prices, beds, baths and square feet, on a map. Recently sold prices from public records.`,
-    body, footer, active: seo.active ?? q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], noindex: seo.noindex ?? !r.homes.length, image: r.homes.find(h => h.photos[0])?.photos[0],
+    body, footer, active: seo.active ?? q.status, scripts: ['/vendor/leaflet.js', '/homes.js'], noindex: seo.noindex ?? (!r.homes.length || !!q.has?.length), image: r.homes.find(h => h.photos[0])?.photos[0],
     head: [items, ...(seo.ld ?? [])].map(ld).join(''),
     canonical: (seo.canonical ?? (r.metro ? origin + metroPath(r.metro, q.status) : `${origin}/listings${q.status !== 'for-sale' ? '?status=' + q.status : ''}`)) + ((r.page ?? 1) > 1 ? ((seo.canonical ?? '').includes('?') ? '&' : '?') + 'page=' + r.page : '')})
+}
+
+const SKIP_KEYS = new Set(['mlsStatus', 'numberOfBedrooms', 'numberOfBathrooms', 'livingArea', 'yearBuilt', 'priceBySqft', 'daysOnMarket'])
+/** The broker's Property Details block: what the listing says about heating, cooling, parking, water, schools... */
+function details(h: Home) {
+  const sections = (h.details ?? []).map(s => ({title: s.title, items: s.items.filter(i => !SKIP_KEYS.has(i.key) && i.value)})).filter(s => s.items.length)
+  if (!sections.length) return ''
+  return `<section class="details"><h2>Property details</h2>${sections.map(s => `<h3>${esc(s.title)}</h3><dl class="facts">${s.items.map(i => `<div><dt>${esc(i.label)}</dt><dd>${esc(i.value.replace(/,(?=\S)/g, ', '))}</dd></div>`).join('')}</dl>`).join('')}</section>`
 }
 
 export function homePage(h: Home, x: {rate: any; rent: any; sold: Home[]; similar: Home[]; area?: Area | null}, footer: string, origin: string) {
@@ -138,6 +169,7 @@ ${pay ? `<p><a href="#payment">Est. ${usd(pay.total)}/mo</a></p>` : ''}</header>
 ${h.openHouses.length ? `<section class="open"><h2>Open house</h2><ul>${h.openHouses.map(o => `<li>${esc(when(o))}</li>`).join('')}</ul></section>` : ''}
 ${h.description ? `<section><h2>About this home</h2><p class="description">${esc(h.description)}</p></section>` : h.note ? `<section><p class="muted">${esc(h.note)}</p></section>` : ''}
 <section><h2>Facts</h2><dl class="facts">${rows.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section>
+${details(h)}
 ${calc}${rent}
 ${h.precise && h.lat != null ? `<section><h2>Location</h2><div id="map" class="map one" data-center="${h.lat},${h.lon}"></div></section>` : h.precise ? '' : `<section><p class="muted">The landlord shares the exact address with people who enquire.</p></section>`}
 ${x.area ? areaHtml(x.area, h) : ''}${nearSold}${x.area?.nearby.length ? '' : similar}

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {place, fromNiche, fromOwn, parseQuery, payment, guessType} from '../src/homes.ts'
+import {place, fromNiche, fromOwn, parseQuery, payment, guessType, search} from '../src/homes.ts'
 import {METROS, bbox, inBox} from '../src/metros.ts'
 
 test('place strings become filters', () => {
@@ -103,4 +103,22 @@ test('untyped Ruuster listings: a unit number is a condo, a lot is not a house',
   assert.equal(row('4013 Ralston Common, Fremont, CA 94538').type, undefined, 'no unit and no lot: unknown')
   assert.equal(row('1 Main St', {propertyType: 'Townhouse', lotSizeAcres: 0.1}).type, 'townhouse', 'a stated type wins')
   assert.equal(guessType({address: '9 Elm St #2'}), undefined, 'not a home record without beds or size')
+})
+
+test('property details and amenity facets', async () => {
+  const row = (id: number, features: any) => ({id, kind: 'property-listing', updated_at: new Date().toISOString(), data: {mlsStatus: 'Active', provider: 'ruuster', bedrooms: 3, price: 900000, address: `${id} Elm St, Novato, CA`, lotSizeAcres: 0.2, latitude: 38.1, longitude: -122.5,
+    propertyDetails: [{title: 'Interior Features', items: [{key: 'cooling', label: 'Cooling', value: 'Central Air'}]}], features}})
+  const h = fromNiche(row(1, {cooling: ['Central Air'], garageCount: 2, storiesCount: 1}))!
+  assert.equal(h.details![0].items[0].value, 'Central Air')
+  const homes = [h, fromNiche(row(2, {coolingNone: true, pool: ['In Ground']}))!, fromNiche({...row(3, undefined), data: {...row(3, undefined).data, propertyDetails: undefined, features: undefined}})!]
+  const r = await search({status: 'for-sale', has: 'ac'}, async () => [], () => homes)
+  assert.deepEqual(r.homes.map(x => x.id), ['n1'])
+  assert.equal(r.facets.known, 2)
+  assert.equal(r.facets.counts.ac, 1)
+  assert.equal(r.facets.counts.pool, 0, 'counts combine with what is already checked')
+  const all = await search({status: 'for-sale'}, async () => [], () => homes)
+  assert.equal(all.count, 3)
+  assert.deepEqual([all.facets.counts.ac, all.facets.counts.pool, all.facets.counts.garage, all.facets.counts['single-story']], [1, 1, 1, 1])
+  assert.equal((await search({status: 'for-sale', has: 'ac,pool'}, async () => [], () => homes)).count, 0)
+  assert.throws(() => parseQuery({has: 'jacuzzi'}), /has must be/)
 })
