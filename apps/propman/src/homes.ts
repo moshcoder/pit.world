@@ -44,13 +44,14 @@ function typeOf(raw: string | undefined, use?: string) {
 /**
  * Ruuster's summary cards (most Bay Area listings, 2026-12-14) say only "Residential", so nichedb has no
  * property type and a House or Condo filter dropped ~86% of homes for sale. Infer it from the record:
- * a unit number in the address is a condo; a lot with no unit is a house; anything else stays untyped.
+ * a unit number in the address is a condo; anything else stays untyped until nichedb has its real type
+ * (it fetches each untyped listing's detail once). A lot size says nothing: MLS townhouses and many
+ * condos carry one, and guessing "house" from it filed townhouses under House.
  */
 export function guessType(d: any): string | undefined {
   if (n(d.bedrooms) == null && n(d.squareFeet) == null) return undefined
   const street = String(s(d.address) ?? '').split(',')[0]
   if (/(#\s*\w|\b(unit|apt|apartment|ste|suite)\s*\w)/i.test(street)) return 'condo'
-  if (n(d.lotSizeAcres) || n(d.lotSizeSquareFeet)) return 'house'
   return undefined
 }
 
