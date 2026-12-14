@@ -13,6 +13,20 @@ const API = 'https://nichedb.dev/api/v1'
 export const STATUSES = ['for-sale', 'for-rent', 'sold'] as const
 export type Status = typeof STATUSES[number]
 export const TYPES = ['house', 'condo', 'townhouse', 'multi-family', 'apartment', 'land', 'commercial', 'industrial'] as const
+/** Amenity facets, read from a listing's Property Details. A home whose details are unknown matches none. */
+type F = Record<string, any>
+const any = (l: unknown, re?: RegExp) => Array.isArray(l) && l.some(v => typeof v === 'string' && (!re || re.test(v)))
+export const FEATURES = {
+  ac: {label: 'Air conditioning', test: (f: F) => any(f.cooling)},
+  pool: {label: 'Pool', test: (f: F) => any(f.pool, /^(?!.*(association|community)).*$/i)},
+  garage: {label: 'Garage', test: (f: F) => (f.garageCount ?? 0) > 0 || any(f.parking, /garage/i)},
+  fireplace: {label: 'Fireplace', test: (f: F) => (f.fireplacesCount ?? 0) > 0 || any(f.fireplace)},
+  laundry: {label: 'In-home laundry', test: (f: F) => any(f.laundry, /inside|in unit|individual|laundry room|in garage|in kitchen|level|closet|washer|dryer/i)},
+  view: {label: 'View', test: (f: F) => any(f.view, /^(?!neighborhood$).+/i)},
+  'single-story': {label: 'Single story', test: (f: F) => f.storiesCount === 1},
+} as const
+export type Feature = keyof typeof FEATURES
+export const FEATURE_KEYS = Object.keys(FEATURES) as Feature[]
 export const SORTS = ['newest', 'price-low', 'price-high', 'sqft'] as const
 
 export type Home = {
@@ -22,6 +36,10 @@ export type Home = {
   photos: string[]; description?: string; daysOnMarket?: number; listedAt?: string; soldOn?: string; hoa?: number
   openHouses: {start: string; end: string}[]; attribution?: string; source: string; sourceUrl?: string; record?: string
   note?: string; units?: number; previousPrice?: number; seller?: string; contact?: string
+  /** The listing's Property Details block, as the broker's feed gives it. */
+  details?: {title: string; items: {key: string; label: string; value: string}[]}[]
+  /** Normalised amenities for filters (cooling, pool, garageCount, storiesCount...). */
+  features?: Record<string, any>
 }
 
 const n = (v: unknown) => { const x = typeof v === 'string' && v.trim() !== '' ? Number(v) : v; return typeof x === 'number' && Number.isFinite(x) ? x : undefined }
@@ -102,6 +120,8 @@ export function fromNiche(i: any): Home | null {
       photos: (Array.isArray(d.photos) ? d.photos : [i.image_url]).filter((p: unknown) => typeof p === 'string' && p.startsWith('https://')),
       description: s(i.summary), daysOnMarket: n(d.daysOnMarket), listedAt: s(i.published_at), hoa: n(d.associationFee), previousPrice: n(d.previousPrice),
       openHouses: (Array.isArray(open) ? open : []).filter(o => o?.startsAt && Date.parse(o.endsAt ?? o.startsAt) > Date.now()).map(o => ({start: o.startsAt, end: o.endsAt ?? o.startsAt})),
+      details: Array.isArray(d.propertyDetails) ? d.propertyDetails.filter((x: any) => x && typeof x.title === 'string' && Array.isArray(x.items)) : undefined,
+      features: d.features && typeof d.features === 'object' && !Array.isArray(d.features) ? d.features : undefined,
       attribution: credit, source: i.source, sourceUrl: s(i.url), record: `https://nichedb.dev/c/housing/${i.id}`,
     }
   }
@@ -131,7 +151,15 @@ export function fromOwn(r: any): Home {
   }
 }
 
-export type Query = {page?: number; metro?: string; q?: string; status?: string; min?: number; max?: number; beds?: number; baths?: number; type?: string; sort?: string; limit?: number}
+export type Query = {page?: number; metro?: string; q?: string; status?: string; min?: number; max?: number; beds?: number; baths?: number; type?: string; sort?: string; limit?: number; has?: Feature[]}
+
+/** "ac,pool", ["ac", "pool"] or one key -> checked amenity keys. */
+function features(v: unknown): Feature[] | undefined {
+  if (v === undefined || v === null || v === '') return undefined
+  const list = (Array.isArray(v) ? v : String(v).split(',')).map(x => String(x).trim()).filter(Boolean)
+  for (const k of list) if (!(FEATURE_KEYS as string[]).includes(k)) throw new Fault(400, `has must be a list of: ${FEATURE_KEYS.join(', ')}.`)
+  return list.length ? [...new Set(list)] as Feature[] : undefined
+}
 
 /** Read loose input (a form, a query string, tool arguments) into a checked Query. */
 export function parseQuery(raw: Record<string, unknown>): Required<Pick<Query, 'status' | 'sort'>> & Query {
@@ -140,7 +168,7 @@ export function parseQuery(raw: Record<string, unknown>): Required<Pick<Query, '
   const q = typeof raw.q === 'string' ? raw.q.trim().slice(0, 120) : undefined
   const m = raw.metro === undefined || raw.metro === '' ? undefined : findMetro(raw.metro)
   if (raw.metro !== undefined && raw.metro !== '' && !m) throw new Fault(404, 'No such metro area. See /metros for the list.')
-  return {metro: m?.slug, q: m ? undefined : q || undefined, status: pick('status', STATUSES, 'for-sale')!, sort: pick('sort', SORTS, 'newest')!, type: pick('type', TYPES), min: num('min', 1e10), max: num('max', 1e10), beds: num('beds', 20), baths: num('baths', 20), limit: num('limit', 200), page: num('page', 100)}
+  return {metro: m?.slug, q: m ? undefined : q || undefined, status: pick('status', STATUSES, 'for-sale')!, sort: pick('sort', SORTS, 'newest')!, type: pick('type', TYPES), has: features(raw.has), min: num('min', 1e10), max: num('max', 1e10), beds: num('beds', 20), baths: num('baths', 20), limit: num('limit', 200), page: num('page', 100)}
 }
 
 const STATES: Record<string, string> = {alabama: 'al', alaska: 'ak', arizona: 'az', arkansas: 'ar', california: 'ca', colorado: 'co', connecticut: 'ct', delaware: 'de', florida: 'fl', georgia: 'ga', hawaii: 'hi', idaho: 'id', illinois: 'il', indiana: 'in', iowa: 'ia', kansas: 'ks', kentucky: 'ky', louisiana: 'la', maine: 'me', maryland: 'md', massachusetts: 'ma', michigan: 'mi', minnesota: 'mn', mississippi: 'ms', missouri: 'mo', montana: 'mt', nebraska: 'ne', nevada: 'nv', 'new hampshire': 'nh', 'new jersey': 'nj', 'new mexico': 'nm', 'new york': 'ny', 'north carolina': 'nc', 'north dakota': 'nd', ohio: 'oh', oklahoma: 'ok', oregon: 'or', pennsylvania: 'pa', 'rhode island': 'ri', 'south carolina': 'sc', 'south dakota': 'sd', tennessee: 'tn', texas: 'tx', utah: 'ut', vermont: 'vt', virginia: 'va', washington: 'wa', 'west virginia': 'wv', wisconsin: 'wi', wyoming: 'wy', 'district of columbia': 'dc'}
@@ -222,6 +250,10 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
     if (q.type && h.type !== q.type && !(q.type === 'commercial' && h.use === 'commercial')) return false
     return true
   })
+  // Facet counts over everything the other filters kept, so each chip says what checking it leaves.
+  const known = homes.filter(h => h.features)
+  const facets = {known: known.length, counts: Object.fromEntries(FEATURE_KEYS.map(k => [k, known.filter(h => FEATURES[k].test(h.features!) && (q.has ?? []).every(o => FEATURES[o].test(h.features!))).length])) as Record<Feature, number>}
+  if (q.has?.length) homes = homes.filter(h => h.features && q.has!.every(k => FEATURES[k].test(h.features!)))
   const by: Record<string, (a: Home, b: Home) => number> = {
     'newest': (a, b) => Date.parse(b.soldOn ?? b.listedAt ?? '0') - Date.parse(a.soldOn ?? a.listedAt ?? '0'),
     'price-low': (a, b) => (a.price ?? Infinity) - (b.price ?? Infinity),
@@ -232,7 +264,7 @@ export async function search(raw: Record<string, unknown>, own: () => Promise<an
   const per = q.limit ?? 60, pg = Math.max(1, Math.floor(q.page ?? 1)), pages = Math.max(1, Math.ceil(homes.length / per))
   const shown = homes.slice((pg - 1) * per, pg * per)
   const pinned = shown.filter(h => h.precise && h.lat != null && h.lon != null)
-  return {query: q, metro: m, where, page: pg, pages, count: homes.length, more, scanned: total, homes: shown, center: pinned.length ? {lat: pinned.reduce((s, h) => s + h.lat!, 0) / pinned.length, lon: pinned.reduce((s, h) => s + h.lon!, 0) / pinned.length} : null}
+  return {query: q, metro: m, where, page: pg, pages, count: homes.length, more, scanned: total, facets, homes: shown, center: pinned.length ? {lat: pinned.reduce((s, h) => s + h.lat!, 0) / pinned.length, lon: pinned.reduce((s, h) => s + h.lon!, 0) / pinned.length} : null}
 }
 
 /** One home by id: nN for a nichedb record, pUUID for a unit published here. */
