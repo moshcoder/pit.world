@@ -728,3 +728,9 @@ body.games-hub { background: radial-gradient(ellipse 70% 40% at 80% 0%, var(--hu
 .game-cover .game-logo { position: absolute; left: 10px; bottom: 10px; width: 36px; height: 36px; border-radius: 9px; object-fit: contain; background: #fff; padding: 3px; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
 .game-cover.xl .game-logo { width: 64px; height: 64px; left: 18px; bottom: 18px; border-radius: 14px; padding: 5px; }
 .game-cover.lg .game-logo { width: 44px; height: 44px; }
+
+/* /games/shot/<slug>: the game alone, framed for a 1280x800 screenshot. */
+body.game-shot-page { --bg: #0c0917; --panel: #151029; --line: #2a2347; --text: #f1eefb; --muted: #a29bbd; --accent: #a6ff1a; --accent-ink: #050505; color-scheme: dark; background: radial-gradient(ellipse 70% 50% at 80% 0%, color-mix(in srgb, #8b5cf6 26%, transparent), transparent 70%), var(--bg); color: var(--text); }
+body.game-shot-page main { max-width: 880px; margin: 0 auto; padding: 40px 24px; }
+body.game-shot-page h1 { font-size: 54px; letter-spacing: -0.03em; margin: 0 0 20px; }
+body.game-shot-page .games-play { padding: 20px 24px; font-size: 18px; }

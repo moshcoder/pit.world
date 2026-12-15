@@ -1957,6 +1957,36 @@ export function gameSubmitDonePage(state: 'sent' | 'confirmed' | 'expired', name
   })
 }
 
+/**
+ * pit.world/games/shot/<slug>: what the screenshot worker loads for a cover. The game alone, already
+ * started (game-kit.js autostarts on data-autostart), no site chrome, noindex.
+ */
+export function gameShotPage(game: GameSite): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>${esc(game.name)} · pit.world games</title>
+<link rel="stylesheet" href="${STYLE_URL}">
+<script type="module" src="/game-${esc(game.slug)}.js"></script>
+</head>
+<body class="game-shot-page" data-autostart>
+<main>
+<p class="kicker">${esc(game.kind)} · pit.world</p>
+<h1>${esc(game.name)}</h1>
+<section class="games-play arcade" data-game="${esc(game.slug)}">
+  <p data-game-status role="status">Loading…</p>
+  <div class="games-content" data-game-area></div>
+  <p class="muted" data-game-best hidden></p>
+</section>
+</main>
+</body>
+</html>`
+}
+
 /** pit.world/games/<slug>: one arcade game (public/game-<slug>.js on public/game-kit.js), its best score and the opt-in. */
 export function gamePlayPage(game: GameSite, others: GameSite[]): string {
   const more = others.filter((g) => g.url !== game.url).slice(0, 6)

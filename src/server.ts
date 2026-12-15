@@ -8,7 +8,7 @@ import { AGENTIC_CRM_HOST, agenticCrmRequest } from './agentic-crm.js'
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
 import { GAME_SITES, gameSites } from './game-sites.js'
-import { GameArt } from './game-art.js'
+import { GameArt, tronbrowserShooter } from './game-art.js'
 import { GameSubmissions, prefillGame, SUBMIT_KINDS, type GamePrefill, type SubmitResult } from './game-submissions.js'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
@@ -16,7 +16,7 @@ import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
 import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
-import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, gameSubmitPage, gameSubmitDonePage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
+import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, gameShotPage, gameSubmitPage, gameSubmitDonePage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
 import { lookupSearchTerms, parseLookup, runLookup } from './lookups.js'
 import { adminAuthorized, brandFor, Newsletter, normalizeSource, resendMailer } from './newsletter.js'
 import { createFormGuard } from '@profullstack/form-guard'
@@ -30,7 +30,7 @@ import { RingSync } from './ring-sync.js'
 import { Directory, directoryAdult, directoryAdultJson, directoryCategory, directoryHome, directoryJson, directoryNew, directoryPaths, directorySubcategory, seedDirectory, view as directoryView } from './directory.js'
 import { ADULT_SIGN_IN, DirectorySites } from './directory-sites.js'
 import { directoryGuidedPage, directorySite, directorySubmitPage } from './directory.js'
-import { createDefaultAi, createPageFetcher } from '@profullstack/bulk-submit'
+import { createDefaultAi, createPageFetcher, tronbrowserScreenshots } from '@profullstack/bulk-submit'
 import { BULK_C0MPUTE_MODELS, BULK_CAPS, createDirectoryBulk, iconFetcher, cspSafeGuided, cspSafeWidget, GUIDED_THEME, guidedScript, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
 import * as guidedUi from '@profullstack/bulk-submit/guided'
 import { SHARE_SCRIPT, SHARE_STYLES } from '@profullstack/bulk-submit/share'
@@ -493,11 +493,8 @@ export function createApp(deps: Deps) {
   // What the screenshot worker loads for a game played here: the game page, noindex, open past the crawl gate.
   app.get('/games/shot/:slug', (c) => {
     c.header('x-robots-tag', 'noindex')
-    const slug = c.req.param('slug')
-    if (slug === 'daily') return c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic))
-    const sites = currentGameSites()
-    const game = sites.find((g) => g.slug === slug)
-    return game ? c.html(gamePlayPage(game, sites)) : c.notFound()
+    const game = currentGameSites().find((g) => g.slug === c.req.param('slug'))
+    return game ? c.html(gameShotPage(game)) : c.notFound()
   })
   app.post('/api/admin/games/art', async (c) => {
     if (!gameArt || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
@@ -1853,7 +1850,8 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   const artShotUrl = env.C0MPUTE_SCREENSHOT_URL ?? env.C0MPUTE_SPEECH_URL
   const artShotToken = env.C0MPUTE_SCREENSHOT_TOKEN ?? env.C0MPUTE_SPEECH_TOKEN
   const gameArt = new GameArt(env.PIT_GAME_ART_DIR ?? `${dataDir}/game-art`, {
-    screenshot: artShotUrl && artShotToken ? gatewayScreenshotter(artShotUrl, artShotToken) : null,
+    // c0mpute's worker first (one 30 s try), then TronBrowser, which answers in seconds.
+    screenshot: [...(artShotUrl && artShotToken ? [gatewayScreenshotter(artShotUrl, artShotToken, fetch, { attempts: 1, timeoutMs: 30_000 })] : []), tronbrowserShooter(tronbrowserScreenshots())],
     fetcher: prefillFetcher,
     image: (url, maxBytes) => iconFetcher(fetch, maxBytes)(url),
     site: env.PIT_SITE ?? 'https://pit.world',

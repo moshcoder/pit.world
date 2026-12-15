@@ -90,17 +90,19 @@ const esc = (s: string) =>
  * a worker that fails its navigation (seen: net::ERR_NETWORK_CHANGED) is
  * usually followed by one that does not.
  */
-export function gatewayScreenshotter(base: string, token: string, fetchImpl: typeof fetch = fetch): Screenshotter {
+export function gatewayScreenshotter(base: string, token: string, fetchImpl: typeof fetch = fetch, options: { attempts?: number; timeoutMs?: number } = {}): Screenshotter {
   const endpoint = `${base.replace(/\/+$/, '')}/v1/screenshot`
+  const attempts = options.attempts ?? 2
+  const timeoutMs = options.timeoutMs ?? 75_000
   return async (url, { fullPage }) => {
     let last = 'the screenshot worker did not answer'
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         const res = await fetchImpl(endpoint, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
           body: JSON.stringify({ url, format: 'jpeg', quality: 72, width: 1280, height: 800, full_page: fullPage, wait_ms: 800 }),
-          signal: AbortSignal.timeout(75_000),
+          signal: AbortSignal.timeout(timeoutMs),
         })
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; image_base64?: string; mime?: string; title?: string; error?: string }
         if (data.ok && typeof data.image_base64 === 'string') {

@@ -71,4 +71,10 @@ export function startButton(f, label, onStart) {
   const b = h('button', { class: 'btn', type: 'button', onclick: () => onStart() }, label);
   f.area.replaceChildren(b);
   b.focus({ preventScroll: true });
+  // The screenshot page (/games/shot/<slug>) starts the game once by itself, so the cover shows play.
+  if (document.body.hasAttribute('data-autostart') && !autostarted) {
+    autostarted = true;
+    setTimeout(() => onStart(), 0);
+  }
 }
+let autostarted = false;
