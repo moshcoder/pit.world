@@ -7,16 +7,18 @@ import { AGENTIC_CRM_HOST, agenticCrmRequest } from './agentic-crm.js'
  */
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
-import { GAME_SITES, gameSites } from './game-sites.js'
+import { GAME_SITES, gamePath, gameSites, gameSlug, RESERVED_SLUGS, type GameSite } from './game-sites.js'
+import { displayName, GAME_BADGES, GameCommunity, levelFor, type Comment, type GameStats, type Member } from './game-community.js'
+import { FeatureError, FeaturedGames } from './game-featured.js'
 import { GameArt, tronbrowserShooter } from './game-art.js'
-import { GameSubmissions, prefillGame, SUBMIT_KINDS, type GamePrefill, type SubmitResult } from './game-submissions.js'
+import { FEATURED_USD, GameSubmissions, prefillGame, SUBMIT_KINDS, type GamePrefill, type SubmissionStatus, type SubmitResult } from './game-submissions.js'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
 import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
-import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, gameShotPage, gameSubmitPage, gameSubmitDonePage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
+import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, gameShotPage, gameSubmitPage, gameSubmitDonePage, gameLandingPage, gameCommunitySection, gameLeaderboardPage, gamePlayerPage, gameKarmaPage, myGamesPage, gameBadgeSvg, type CommunityMember, type CommunityView, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
 import { lookupSearchTerms, parseLookup, runLookup } from './lookups.js'
 import { adminAuthorized, brandFor, Newsletter, normalizeSource, resendMailer } from './newsletter.js'
 import { createFormGuard } from '@profullstack/form-guard'
@@ -124,8 +126,12 @@ export type Deps = {
   gamePrefill?: (url: string) => Promise<GamePrefill>
   /** Screenshots and logos for the games (src/game-art.ts). */
   gameArt?: GameArt
-  /** Run the game-art backfill a minute after start and daily (production only). */
+  /** Run the game-art backfill and the badge recheck a minute after start and daily (production only). */
   gameArtSchedule?: boolean
+  /** Ratings, upvotes, comments, karma, badges and leaderboards on pit.world/games. */
+  gameCommunity?: GameCommunity
+  /** The $9 lifetime featured listing (pay.agent invoice). */
+  featuredGames?: FeaturedGames
   /** Bearer token for /api/admin/*; unset means the admin API is off. */
   adminToken?: string
   /** The W3BS network's sites, featured in results; defaults to the live list from w3bs.org. */
@@ -393,53 +399,175 @@ export function createApp(deps: Deps) {
 
   const newsletter = deps.newsletter
   const games = deps.games
-  /** Our games: the written list plus every *.pit.world site the directory files under Games. */
+  /** Our games: the written list, every *.pit.world site the directory files under Games, and makers' approved games. */
   const gameSubmissions = deps.gameSubmissions
   const gameArt = deps.gameArt
+  const community = deps.gameCommunity
+  const featuredGames = deps.featuredGames
   const currentGameSites = () => {
     const ours = gameSites(deps.directory ? directoryView(deps.directory).entries : [])
     const seen = new Set(ours.map((g) => g.host))
     const all = [...ours, ...(gameSubmissions?.approved() ?? []).filter((g) => !seen.has(g.host) && (seen.add(g.host), true))]
     return gameArt ? gameArt.decorate(all) : all
   }
-  // Backfill every game's screenshot and logo a minute after start, then daily (new and stale ones only).
-  if (gameArt && deps.gameArtSchedule) {
-    const run = () => void gameArt.backfill(currentGameSites()).then((r) => (r.captured || r.failed) && console.log(`game art: ${r.captured} captured, ${r.failed} failed, ${r.skipped} current`)).catch((e) => console.error('game art backfill failed', e))
+  const gameBySlug = (slug: string) => currentGameSites().find((g) => gameSlug(g) === slug)
+  // Backfill every game's screenshot and logo a minute after start, then daily; the same daily run
+  // checks that every free listing still carries its badge.
+  if (deps.gameArtSchedule) {
+    const run = () => {
+      if (gameArt) void gameArt.backfill(currentGameSites()).then((r) => (r.captured || r.failed) && console.log(`game art: ${r.captured} captured, ${r.failed} failed, ${r.skipped} current`)).catch((e) => console.error('game art backfill failed', e))
+      if (gameSubmissions) void gameSubmissions.recheckBadges().then((r) => r.missing && console.log(`game badges: ${r.missing} missing, ${r.unlisted} unlisted of ${r.checked}`)).catch((e) => console.error('game badge check failed', e))
+    }
     setTimeout(run, 60_000).unref?.()
     setInterval(run, 24 * 3600 * 1000).unref?.()
   }
+
+  // Who is signed in: a pit.world session (CoinPay OAuth 2.1 in the browser) or a `pit login` bearer token.
+  // A player's public id is their pit.world account id, never their CoinPay sub or email.
+  const gameMember = (c: Context<Env>): { account: Account; member: Member } | null => {
+    if (!deps.accounts) return null
+    const a = accountOf(deps.accounts.accounts, c)
+    return a ? { account: a, member: { sub: a.id, name: a.name } } : null
+  }
+  const gameSite = deps.accounts?.site ?? 'https://pit.world'
+  /** A form signed in by cookie must come from our own pages; a bearer-token call needs no such check. */
+  const gameWriteAllowed = (c: Context<Env>) => {
+    if (/^Bearer\s/i.test(c.req.header('authorization') ?? '')) return true
+    // No session cookie, no ambient credentials to forge: the request is anonymous and gets "sign in".
+    if (!parseCookies(c.req.header('cookie'))[SESSION_COOKIE]) return true
+    const fetchSite = c.req.header('sec-fetch-site')
+    if (fetchSite) return fetchSite === 'same-origin'
+    try {
+      return new URL(c.req.header('origin') ?? c.req.header('referer') ?? '').origin === new URL(gameSite).origin
+    } catch {
+      return false
+    }
+  }
+  const signinTo = (next: string) => `/signin?next=${encodeURIComponent(next)}`
+  const meOf = (who: { member: Member } | null): CommunityMember | null => {
+    if (!who || !community) return null
+    const karma = community.karmaOf(who.member.sub)
+    return { sub: who.member.sub, name: displayName(who.member), karma, level: levelFor(karma).name }
+  }
+  const NOTICES: Record<string, string> = {
+    rated: 'Rating saved.',
+    upvoted: 'Upvoted.',
+    unvoted: 'Upvote taken back.',
+    commented: 'Posted.',
+    voted: 'Vote counted.',
+    removed: 'Comment removed.',
+    'badge-ok': 'Badge found. Your game is on its way to review.',
+    'badge-listed': 'Badge found. Your game is listed again.',
+    sent: 'Submitted. Check your email for the confirmation link.',
+  }
+  /** The notice and toast after a redirect: fixed messages chosen by code, never text from the URL. */
+  const noticeOf = (c: Context<Env>): { notice?: string; earned?: Array<{ emoji: string; label: string }> } => {
+    const n = NOTICES[c.req.query('n') ?? '']
+    const k = Number(c.req.query('k'))
+    const earned = (c.req.query('b') ?? '').split(',').map((id) => GAME_BADGES.find((b) => b.id === id)).filter((b): b is (typeof GAME_BADGES)[number] => Boolean(b)).map((b) => ({ emoji: b.emoji ?? '🏅', label: b.label ?? b.id }))
+    return { ...(n ? { notice: Number.isInteger(k) && k > 0 && k < 100 ? `${n} +${k} karma.` : n } : {}), ...(earned.length ? { earned } : {}) }
+  }
+  const communityHtml = (c: Context<Env>, game: GameSite, extra: Partial<CommunityView> = {}) => {
+    if (!community) return ''
+    const slug = gameSlug(game)
+    const who = gameMember(c)
+    return gameCommunitySection(game, gamePath(game), {
+      stats: community.stats(slug),
+      mine: community.mine(slug, who?.member.sub),
+      thread: community.thread(slug, who?.member.sub),
+      me: meOf(who),
+      reviewers: community.topReviewers(slug),
+      ...noticeOf(c),
+      ...extra,
+    })
+  }
+  const renderGame = (c: Context<Env>, game: GameSite, extra: Partial<CommunityView> = {}) => {
+    const sites = currentGameSites()
+    const html = communityHtml(c, game, extra)
+    if (game.slug) return gamePlayPage(game, sites, html)
+    if (gameSlug(game) === 'daily') return dailyRoundPage(games?.round(pacificGameDate())?.topic, html)
+    return gameLandingPage(game, sites, html)
+  }
+  /** After a form action: back to the game's page (PRG), with a notice code, karma and any new badges. */
+  const backTo = (path: string, notice: string, r: { awarded?: number; badges?: Array<{ id: string }> }, anchor = 'community') => {
+    const q = new URLSearchParams({ n: notice })
+    if (r.awarded) q.set('k', String(r.awarded))
+    if (r.badges?.length) q.set('b', r.badges.map((b) => b.id).join(','))
+    return `${path}?${q}#${anchor}`
+  }
+  const slugTaken = (slug: string) => RESERVED_SLUGS.has(slug) || currentGameSites().some((g) => gameSlug(g) === slug)
+  const takenHost = (host: string) => currentGameSites().some((g) => g.host === host && g.host !== 'pit.world')
   const submitError: Record<Exclude<SubmitResult, { ok: true }>['reason'], string> = {
     invalid: 'Some fields need another look.',
     duplicate: 'That game is already listed or waiting for review.',
-    'too-many': 'That address already has three games waiting. Confirm or wait for those first.',
+    'too-many': 'Your account already has three games waiting. Confirm, finish or wait for those first.',
     undeliverable: 'That email domain cannot receive mail. Use an address that can.',
     failed: 'We could not send the confirmation email just now. Try again in a minute.',
   }
-  const takenHost = (host: string) => currentGameSites().some((g) => g.host === host && g.host !== 'pit.world')
-  // Submit a game: email required and confirmed; "Fill in from the page" asks c0mpute AI (paid fallback).
-  app.get('/games/submit', (c) => c.html(gameSubmitPage(SUBMIT_KINDS, gameSubmissions?.enabled === false ? { notice: 'Submissions are paused right now. Try again later.' } : {})))
+
+  // Submit a game: signed in, email required and confirmed, free with our badge or featured for $9.
+  // "Fill in from the page" asks c0mpute AI first (paid fallback).
+  app.get('/games/submit', (c) => {
+    const who = gameMember(c)
+    return c.html(gameSubmitPage(SUBMIT_KINDS, { me: who ? { name: displayName(who.member) } : null, ...(gameSubmissions?.enabled === false ? { notice: 'Submissions are paused right now. Try again later.' } : {}), ...(c.req.query('tier') === 'featured' ? { values: { tier: 'featured' } } : {}) }))
+  })
   app.post('/games/submit', async (c) => {
     const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
-    const values = Object.fromEntries(['url', 'name', 'about', 'kind', 'email'].map((k) => [k, typeof body[k] === 'string' ? (body[k] as string) : ''])) as Record<string, string>
+    const values = Object.fromEntries(['url', 'name', 'about', 'kind', 'email', 'tier'].map((k) => [k, typeof body[k] === 'string' ? (body[k] as string) : ''])) as Record<string, string>
     if (body.website) return c.html(gameSubmitDonePage('sent'))
-    if (await writeLimited(c, 'submit', body)) return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: 'Too many submissions from here. Try again shortly.' }), 429)
+    if (!gameWriteAllowed(c)) return c.text('Forbidden', 403)
+    const who = gameMember(c)
+    if (!who) return c.redirect(signinTo('/games/submit'), 303)
+    const me = { name: displayName(who.member) }
+    if (await writeLimited(c, 'submit', body)) return c.html(gameSubmitPage(SUBMIT_KINDS, { me, values, notice: 'Too many submissions from here. Try again shortly.' }), 429)
     if (body.intent === 'prefill') {
-      if (!deps.gamePrefill) return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: 'Filling in from the page is off right now. Type the details in.' }))
+      if (!deps.gamePrefill) return c.html(gameSubmitPage(SUBMIT_KINDS, { me, values, notice: 'Filling in from the page is off right now. Type the details in.' }))
       try {
         const p = await deps.gamePrefill(values.url!)
-        return c.html(gameSubmitPage(SUBMIT_KINDS, { values: { ...values, url: p.url, name: p.name || values.name, about: p.about || values.about, kind: p.kind || values.kind }, prefilled: p.via }))
+        return c.html(gameSubmitPage(SUBMIT_KINDS, { me, values: { ...values, url: p.url, name: p.name || values.name, about: p.about || values.about, kind: p.kind || values.kind }, prefilled: p.via }))
       } catch (error) {
-        return c.html(gameSubmitPage(SUBMIT_KINDS, { values, errors: { url: error instanceof Error ? error.message : 'We could not read that page.' } }), 400)
+        return c.html(gameSubmitPage(SUBMIT_KINDS, { me, values, errors: { url: error instanceof Error ? error.message : 'We could not read that page.' } }), 400)
       }
     }
-    if (!gameSubmissions) return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: 'Submissions are paused right now. Try again later.' }), 503)
-    const result = await gameSubmissions.submit(values, takenHost)
+    if (!gameSubmissions) return c.html(gameSubmitPage(SUBMIT_KINDS, { me, values, notice: 'Submissions are paused right now. Try again later.' }), 503)
+    const result = await gameSubmissions.submit(values, who.member, { host: takenHost, slug: slugTaken })
     if (result.ok) return c.html(gameSubmitDonePage('sent', values.name))
-    return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: submitError[result.reason], ...(result.reason === 'invalid' ? { errors: result.errors } : {}) }), result.reason === 'failed' ? 503 : 400)
+    return c.html(gameSubmitPage(SUBMIT_KINDS, { me, values, notice: submitError[result.reason], ...(result.reason === 'invalid' ? { errors: result.errors } : {}) }), result.reason === 'failed' ? 503 : 400)
   })
   app.get('/games/submit/confirm', async (c) => {
     const row = await gameSubmissions?.confirm(c.req.query('t'))
     return c.html(row ? gameSubmitDonePage('confirmed', row.name) : gameSubmitDonePage('expired'), row ? 200 : 404)
+  })
+  // My games: status, the badge to paste and check, and the $9 featured upgrade.
+  const mineView = (c: Context<Env>, who: { member: Member }, extra: { notice?: string; error?: string } = {}) =>
+    myGamesPage(gameSubmissions?.mine(who.member.sub) ?? [], { checkout: featuredGames?.enabled ?? false, site: gameSite, ...(NOTICES[c.req.query('n') ?? ''] ? { notice: NOTICES[c.req.query('n')!]! } : {}), ...extra })
+  app.get('/games/mine', (c) => {
+    const who = gameMember(c)
+    if (!who) return c.redirect(signinTo('/games/mine'), 302)
+    c.header('cache-control', 'no-store')
+    return c.html(mineView(c, who))
+  })
+  app.post('/games/mine/:id/badge', async (c) => {
+    if (!gameWriteAllowed(c)) return c.text('Forbidden', 403)
+    const who = gameMember(c)
+    if (!who) return c.redirect(signinTo('/games/mine'), 303)
+    if (!gameSubmissions) return c.html(mineView(c, who, { error: 'Submissions are paused right now.' }), 503)
+    if (await writeLimited(c, 'submit')) return c.html(mineView(c, who, { error: 'Too many checks from here. Try again shortly.' }), 429)
+    const before = gameSubmissions.get(c.req.param('id'))
+    const r = await gameSubmissions.verifyBadge(c.req.param('id'), who.member.sub)
+    if (!r.ok) return c.html(mineView(c, who, { error: r.reason }), 400)
+    return c.redirect(`/games/mine?n=${before?.status === 'unlisted' ? 'badge-listed' : 'badge-ok'}`, 303)
+  })
+  app.post('/games/mine/:id/feature', async (c) => {
+    if (!gameWriteAllowed(c)) return c.text('Forbidden', 403)
+    const who = gameMember(c)
+    if (!who) return c.redirect(signinTo('/games/mine'), 303)
+    if (!featuredGames) return c.html(mineView(c, who, { error: 'Checkout is unavailable right now. Try again later.' }), 503)
+    try {
+      return c.redirect(await featuredGames.buy(c.req.param('id'), who.member.sub), 303)
+    } catch (error) {
+      return c.html(mineView(c, who, { error: error instanceof FeatureError ? error.message : 'Checkout is unavailable right now.' }), 400)
+    }
   })
   app.get('/api/games/prefill', async (c) => {
     c.header('cache-control', 'no-store')
@@ -454,43 +582,81 @@ export function createApp(deps: Deps) {
   app.post('/api/games/submit', async (c) => {
     c.header('cache-control', 'no-store')
     if (!gameSubmissions) return c.json({ error: 'Submissions are paused.' }, 503)
+    if (!gameWriteAllowed(c)) return c.json({ error: 'forbidden' }, 403)
+    const who = gameMember(c)
+    if (!who) return c.json({ error: 'Sign in first: `pit login`, then send the token as a Bearer header.' }, 401)
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
     if (await writeLimited(c, 'submit', body)) return c.json({ error: 'Too many submissions. Try again shortly.' }, 429)
-    const result = await gameSubmissions.submit(body, takenHost)
-    if (result.ok) return c.json({ ok: true, id: result.id, next: 'Click the confirmation link we emailed; a person reviews the game after that.' }, 202)
+    const result = await gameSubmissions.submit(body, who.member, { host: takenHost, slug: slugTaken })
+    if (result.ok) return c.json({ ok: true, id: result.id, slug: result.slug, page: `${gameSite}/games/${result.slug}`, next: 'Click the confirmation link we emailed, then add the badge (free) or pay the featured listing at /games/mine; a person reviews it after that.' }, 202)
     return c.json({ ok: false, reason: result.reason, error: submitError[result.reason], ...(result.reason === 'invalid' ? { errors: result.errors } : {}) }, result.reason === 'failed' ? 503 : 400)
   })
   app.get('/api/admin/game-submissions', (c) => {
     if (!gameSubmissions || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
     const status = c.req.query('status')
-    const ok = status === 'unconfirmed' || status === 'pending' || status === 'approved' || status === 'rejected'
-    return c.json({ submissions: gameSubmissions.list(ok ? status : undefined) }, 200, { 'cache-control': 'no-store' })
+    const ok = ['unconfirmed', 'waiting', 'pending', 'approved', 'rejected', 'unlisted'].includes(status ?? '')
+    return c.json({ submissions: gameSubmissions.list(ok ? (status as SubmissionStatus) : undefined) }, 200, { 'cache-control': 'no-store' })
   })
   app.post('/api/admin/game-submissions/:id', async (c) => {
     if (!gameSubmissions || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
     const row = await gameSubmissions.decide(c.req.param('id'), body.decision)
     // A newly listed game gets its screenshot and logo straight away, in the background.
-    if (row?.status === 'approved' && gameArt) void gameArt.capture({ url: row.url, host: row.host, name: row.name, about: row.about, kind: row.kind }).catch(() => {})
+    if (row?.status === 'approved' && gameArt) void gameArt.capture({ url: row.url, host: row.host, name: row.name, about: row.about, kind: row.kind, id: row.slug }).catch(() => {})
     return row ? c.json(row, 200, { 'cache-control': 'no-store' }) : c.json({ error: 'no such confirmed submission, or decision is not approved/rejected' }, 404)
   })
-  // pit.world/games: every game we run on pit.world (game-sites.ts), each with the daily-game email
-  // opt-in (Anthony 2026-12-08). The round's API below also serves pwamart.com/games and the daily email.
-  app.get('/games', (c) => c.html(gamesPage(currentGameSites())))
+
+  // pit.world/games: every game, today's pick, featured, trending, top rated and the karma board.
+  app.get('/games', async (c) => {
+    const sites = currentGameSites()
+    if (!community) return c.html(gamesPage(sites))
+    const stats = community.allStats(sites.map(gameSlug))
+    const trending = [...community.trending(Date.now() - 7 * 86_400_000)].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([s]) => s)
+    // A Bayesian average (prior 3.5 over 3 ratings), so one five-star rating does not top the chart.
+    const topRated = [...stats.values()].filter((s) => s.ratings > 0 && s.rating !== null).sort((a, b) => (b.rating! * b.ratings + 10.5) / (b.ratings + 3) - (a.rating! * a.ratings + 10.5) / (a.ratings + 3)).map((s) => s.slug)
+    const top = await community.lb.top({ board: 'karma', period: 'week', limit: 5 })
+    const topPlayers = top.rows.map((r) => ({ name: r.name, url: `/games/players/${encodeURIComponent(r.id)}`, value: r.value, badges: r.badges }))
+    return c.html(gamesPage(sites, undefined, { stats, trending, topRated, topPlayers }))
+  })
   app.get('/games/', (c) => c.redirect('/games', 301))
   app.get('/games/random', (c) => {
     const sites = currentGameSites()
     c.header('Cache-Control', 'no-store')
-    return c.redirect(sites[Math.floor(Math.random() * sites.length)]?.url ?? '/games', 302)
+    const pick = sites[Math.floor(Math.random() * sites.length)]
+    return c.redirect(pick ? gamePath(pick) : '/games', 302)
   })
-  app.get('/games/daily',(c) => c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic)))
+  app.get('/games/karma', (c) => c.html(gameKarmaPage()))
+  app.get('/games/leaderboard', async (c) => {
+    if (!community) return c.redirect('/games', 302)
+    const board = community.lb.boards.some((b) => b.id === c.req.query('board')) ? c.req.query('board')! : 'karma'
+    const period = (['week', 'month', 'all'] as const).find((p) => p === c.req.query('period')) ?? 'week'
+    const top = await community.lb.top({ board, period, limit: 50 })
+    const who = gameMember(c)
+    const mine = who ? await community.lb.standing({ player: who.member.sub, board, period }) : null
+    return c.html(gameLeaderboardPage(top, { board, period, me: who ? { name: displayName(who.member), rank: mine?.rank ?? null, display: mine?.display ?? '0' } : null }))
+  })
+  app.get('/games/players/:id', async (c) => {
+    if (!community) return c.redirect('/games', 302)
+    const p = await community.player(c.req.param('id'))
+    if (!p) return c.html(errorPage(), 404)
+    const names = new Map(currentGameSites().map((g) => [gameSlug(g), g.name]))
+    return c.html(gamePlayerPage(p, (slug) => names.get(slug) ?? slug, gameMember(c)?.member.sub === p.sub))
+  })
+  // The badge makers put on their pages: our own static SVG (no script), for any game listed or on its way.
+  app.get('/games/badge/:file', (c) => {
+    const slug = c.req.param('file').replace(/\.svg$/, '')
+    if (!/^[a-z0-9-]{1,80}$/.test(slug) || !c.req.param('file').endsWith('.svg')) return c.notFound()
+    const name = gameBySlug(slug)?.name ?? (gameSubmissions?.db.query("SELECT name FROM game_submissions WHERE slug = ? AND status != 'rejected'").get(slug) as { name: string } | null)?.name
+    if (!name) return c.notFound()
+    return c.body(gameBadgeSvg(name), 200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*' })
+  })
   // Game art (src/game-art.ts): screenshots and logos served from pit.world, so img-src 'self' allows them.
   app.get('/games/art/:file', (c) => {
     const path = gameArt?.path(c.req.param('file'))
     if (!path) return c.notFound()
     return c.body(readFileBytes(path), 200, { 'content-type': gameArt!.type(c.req.param('file')), 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' })
   })
-  // What the screenshot worker loads for a game played here: the game page, noindex, open past the crawl gate.
+  // What the screenshot worker loads for a game played here: the game alone, noindex, open past the crawl gate.
   app.get('/games/shot/:slug', (c) => {
     c.header('x-robots-tag', 'noindex')
     const game = currentGameSites().find((g) => g.slug === c.req.param('slug'))
@@ -503,11 +669,67 @@ export function createApp(deps: Deps) {
     const result = await gameArt.backfill(sites, { force: body.force === true })
     return c.json({ ...result, games: sites.map((g) => ({ url: g.url, ...gameArt.get(g.url) })) }, 200, { 'cache-control': 'no-store' })
   })
-  app.get('/games/:slug', (c) => {
-    const sites = currentGameSites()
-    const game = sites.find((g) => g.slug === c.req.param('slug'))
-    return game ? c.html(gamePlayPage(game, sites)) : c.redirect('/games', 301)
+
+  // Voting on comments and taking them down (forms on every game's page).
+  const backPath = (v: unknown) => (typeof v === 'string' && /^\/games\/[a-z0-9-]{1,80}$/.test(v) ? v : '/games')
+  app.post('/games/comments/:id/vote', async (c) => {
+    const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
+    const back = backPath(body.back)
+    if (!community) return c.redirect(back, 303)
+    if (!gameWriteAllowed(c)) return c.text('Forbidden', 403)
+    const who = gameMember(c)
+    if (!who) return c.redirect(signinTo(`${back}#c-${c.req.param('id')}`), 303)
+    const game = gameBySlug(back.slice('/games/'.length))
+    if (await writeLimited(c, 'game', body)) return game ? c.html(renderGame(c, game, { error: 'Too many votes from here. Try again shortly.' }), 429) : c.redirect(back, 303)
+    const r = await community.voteComment(c.req.param('id'), who.member, body.value)
+    if (!r.ok) return game ? c.html(renderGame(c, game, { error: r.error }), (r.status ?? 400) as 400) : c.redirect(back, 303)
+    return c.redirect(`${back}?n=voted#c-${c.req.param('id')}`, 303)
   })
+  app.post('/games/comments/:id/remove', async (c) => {
+    const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
+    const back = backPath(body.back)
+    if (!community) return c.redirect(back, 303)
+    if (!gameWriteAllowed(c)) return c.text('Forbidden', 403)
+    const who = gameMember(c)
+    if (!who) return c.redirect(signinTo(back), 303)
+    const r = community.removeComment(c.req.param('id'), who.member)
+    const game = gameBySlug(back.slice('/games/'.length))
+    if (!r.ok) return game ? c.html(renderGame(c, game, { error: r.error }), (r.status ?? 400) as 400) : c.redirect(back, 303)
+    return c.redirect(`${back}?n=removed#comments`, 303)
+  })
+
+  // Every game's own page: the arcade games play here, the Daily Round plays here, the rest link out.
+  app.get('/games/:slug', (c) => {
+    const game = gameBySlug(c.req.param('slug'))
+    return game ? c.html(renderGame(c, game)) : c.redirect('/games', 301)
+  })
+  // Rating, upvoting and commenting from the game's page.
+  const gameAction = (name: 'rate' | 'upvote' | 'comments') =>
+    app.post(`/games/:slug/${name}`, async (c) => {
+      const game = gameBySlug(c.req.param('slug'))
+      if (!game || !community) return c.redirect('/games', 303)
+      if (!gameWriteAllowed(c)) return c.text('Forbidden', 403)
+      const path = gamePath(game)
+      const who = gameMember(c)
+      if (!who) return c.redirect(signinTo(`${path}#community`), 303)
+      const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
+      if (await writeLimited(c, 'game', body)) return c.html(renderGame(c, game, { error: 'Too many actions from here. Try again shortly.' }), 429)
+      const slug = gameSlug(game)
+      if (name === 'rate') {
+        const r = await community.rate(slug, who.member, body.stars)
+        return r.ok ? c.redirect(backTo(path, 'rated', { awarded: r.awarded, badges: r.badges }), 303) : c.html(renderGame(c, game, { error: r.error }), 400)
+      }
+      if (name === 'upvote') {
+        const on = body.on !== '0'
+        const r = await community.upvote(slug, who.member, on)
+        return r.ok ? c.redirect(backTo(path, on ? 'upvoted' : 'unvoted', { awarded: r.awarded, badges: r.badges }), 303) : c.html(renderGame(c, game, { error: r.error }), 400)
+      }
+      const r = await community.comment(slug, who.member, { body: body.body, parentId: body.parentId })
+      return r.ok ? c.redirect(backTo(path, 'commented', { awarded: r.awarded, badges: r.badges }, `c-${r.comment.id}`), 303) : c.html(renderGame(c, game, { error: r.error }), (r.status ?? 400) as 400)
+    })
+  gameAction('rate')
+  gameAction('upvote')
+  gameAction('comments')
   app.get('/games/*', (c) => c.redirect('/games', 301))
   const gameCors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }
   app.get('/api/games/round', (c) => {
@@ -553,6 +775,112 @@ export function createApp(deps: Deps) {
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'invalid round' }, 400)
     }
+  })
+  // The games community over JSON, for the CLI (`pit games …`, signed in with `pit login`) and agents.
+  // Reads are open; writes need a signed-in account (Bearer pw_… token, or a same-origin session).
+  const gameJson = (g: GameSite, stats?: GameStats) => ({
+    slug: gameSlug(g), name: g.name, kind: g.kind, about: g.about, host: g.host, play: g.url, page: `${gameSite}${gamePath(g)}`,
+    featured: Boolean(g.featured), ...(g.shot ? { screenshot: `${gameSite}${g.shot}` } : {}), ...(stats ? { rating: stats.rating, ratings: stats.ratings, upvotes: stats.upvotes, comments: stats.comments } : {}),
+  })
+  const apiWriter = async (c: Context<Env>) => {
+    if (!community) return { error: c.json({ error: 'The games community is unavailable.' }, 503) }
+    if (!gameWriteAllowed(c)) return { error: c.json({ error: 'forbidden' }, 403) }
+    const who = gameMember(c)
+    if (!who) return { error: c.json({ error: 'Sign in first: run `pit login`, then send the token as a Bearer header.' }, 401) }
+    if (await writeLimited(c, 'game')) return { error: c.json({ error: 'Too many actions. Try again shortly.' }, 429) }
+    return { who }
+  }
+  app.get('/api/games', (c) => {
+    const sites = currentGameSites()
+    const stats = community?.allStats(sites.map(gameSlug))
+    return c.json({ games: sites.map((g) => gameJson(g, stats?.get(gameSlug(g)))) }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' })
+  })
+  app.get('/api/games/me', async (c) => {
+    c.header('cache-control', 'no-store')
+    const who = gameMember(c)
+    if (!who || !community) return c.json({ error: 'Sign in first: run `pit login`.' }, 401)
+    const p = await community.player(who.member.sub)
+    const karma = community.karmaOf(who.member.sub)
+    return c.json({ id: who.member.sub, name: displayName(who.member), karma, level: levelFor(karma), badges: p?.profile?.badges ?? [], streak: p?.profile?.streak ?? 0, history: community.karmaHistory(who.member.sub, 20), games: gameSubmissions?.mine(who.member.sub).map((s) => ({ id: s.id, slug: s.slug, name: s.name, status: s.status, tier: s.tier, featured: Boolean(s.featured) })) ?? [] })
+  })
+  app.get('/api/games/karma/leaderboard', async (c) => {
+    if (!community) return c.json({ error: 'The games community is unavailable.' }, 503)
+    const board = community.lb.boards.some((b) => b.id === c.req.query('board')) ? c.req.query('board')! : 'karma'
+    const period = (['week', 'month', 'all'] as const).find((p) => p === c.req.query('period')) ?? 'week'
+    const top = await community.lb.top({ board, period, limit: Math.min(100, Number(c.req.query('limit')) || 25) })
+    return c.json({ board: top.board, period: top.period, rows: top.rows.map((r) => ({ rank: r.rank, id: r.id, name: r.name, value: r.value, streak: r.streak, badges: r.badges, profile: `${gameSite}/games/players/${encodeURIComponent(r.id)}` })) }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=30' })
+  })
+  app.get('/api/games/players/:id', async (c) => {
+    const p = await community?.player(c.req.param('id'))
+    if (!p) return c.json({ error: 'No such player.' }, 404)
+    return c.json({ id: p.sub, name: p.name, karma: p.karma, level: p.level, badges: p.profile?.badges ?? [], streak: p.profile?.streak ?? 0, bestStreak: p.profile?.bestStreak ?? 0, ranks: p.profile?.ranks ?? {}, recent: p.recent }, 200, { 'access-control-allow-origin': '*' })
+  })
+  app.post('/api/games/comments/:id/vote', async (c) => {
+    const w = await apiWriter(c)
+    if (w.error) return w.error
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const r = await community!.voteComment(c.req.param('id'), w.who!.member, body.value)
+    return r.ok ? c.json(r) : c.json(r, (r.status ?? 400) as 400)
+  })
+  app.post('/api/games/comments/:id/remove', async (c) => {
+    const w = await apiWriter(c)
+    if (w.error) return w.error
+    const r = community!.removeComment(c.req.param('id'), w.who!.member)
+    return r.ok ? c.json(r) : c.json(r, (r.status ?? 400) as 400)
+  })
+  app.post('/api/games/mine/:id/badge', async (c) => {
+    if (!gameSubmissions) return c.json({ error: 'Submissions are paused.' }, 503)
+    if (!gameWriteAllowed(c)) return c.json({ error: 'forbidden' }, 403)
+    const who = gameMember(c)
+    if (!who) return c.json({ error: 'Sign in first: run `pit login`.' }, 401)
+    const r = await gameSubmissions.verifyBadge(c.req.param('id'), who.member.sub)
+    return c.json({ ok: r.ok, reason: r.reason, status: r.submission?.status ?? null }, r.ok ? 200 : 400)
+  })
+  app.post('/api/games/mine/:id/feature', async (c) => {
+    if (!featuredGames) return c.json({ error: 'Checkout is unavailable right now.' }, 503)
+    if (!gameWriteAllowed(c)) return c.json({ error: 'forbidden' }, 403)
+    const who = gameMember(c)
+    if (!who) return c.json({ error: 'Sign in first: run `pit login`.' }, 401)
+    try {
+      return c.json({ ok: true, pay: await featuredGames.buy(c.req.param('id'), who.member.sub), usd: FEATURED_USD })
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof FeatureError ? error.message : 'Checkout is unavailable right now.' }, 400)
+    }
+  })
+  app.get('/api/games/:slug', (c) => {
+    const game = gameBySlug(c.req.param('slug'))
+    if (!game) return c.json({ error: 'No such game.' }, 404)
+    const slug = gameSlug(game)
+    const who = gameMember(c)
+    const strip = (list: Comment[]): unknown[] => list.map((x) => ({ id: x.id, parentId: x.parentId, author: { id: x.sub, name: x.name, karma: x.authorKarma, level: x.authorLevel }, body: x.body, removed: x.removed, score: x.score, up: x.up, down: x.down, mine: x.mine, createdAt: new Date(x.createdAt).toISOString(), folded: x.folded, replies: strip(x.replies) }))
+    return c.json({ game: gameJson(game, community?.stats(slug)), mine: community?.mine(slug, who?.member.sub) ?? null, comments: community ? strip(community.thread(slug, who?.member.sub)) : [] }, 200, { 'cache-control': 'no-store' })
+  })
+  app.post('/api/games/:slug/rate', async (c) => {
+    const game = gameBySlug(c.req.param('slug'))
+    if (!game) return c.json({ error: 'No such game.' }, 404)
+    const w = await apiWriter(c)
+    if (w.error) return w.error
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const r = await community!.rate(gameSlug(game), w.who!.member, body.stars)
+    return r.ok ? c.json(r) : c.json(r, 400)
+  })
+  app.post('/api/games/:slug/upvote', async (c) => {
+    const game = gameBySlug(c.req.param('slug'))
+    if (!game) return c.json({ error: 'No such game.' }, 404)
+    const w = await apiWriter(c)
+    if (w.error) return w.error
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const r = await community!.upvote(gameSlug(game), w.who!.member, body.on !== false)
+    return r.ok ? c.json(r) : c.json(r, 400)
+  })
+  app.post('/api/games/:slug/comments', async (c) => {
+    const game = gameBySlug(c.req.param('slug'))
+    if (!game) return c.json({ error: 'No such game.' }, 404)
+    const w = await apiWriter(c)
+    if (w.error) return w.error
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const r = await community!.comment(gameSlug(game), w.who!.member, { body: body.body, parentId: body.parentId })
+    return r.ok ? c.json({ ...r, url: `${gameSite}${gamePath(game)}#c-${r.comment.id}` }, 201) : c.json(r, (r.status ?? 400) as 400)
   })
   app.get('/', async (c) => {
     const businesses = deps.listings?.directory({ limit: 6 }).listings ?? []
@@ -1056,7 +1384,7 @@ export function createApp(deps: Deps) {
   // /sitemap.xml is an index; the listings get as many child sitemaps as they need (src/sitemap.ts).
   const sitemaps = new SitemapCache()
   const xmlBody = (c: Context<Env>, body: string) => c.body(body, 200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=900' })
-  const sitePagePaths = () => ['/', '/games', '/games/daily', ...GAME_SITES.flatMap((g) => (g.slug ? [`/games/${g.slug}`] : [])), '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
+  const sitePagePaths = () => ['/', '/games', ...currentGameSites().map(gamePath), '/games/leaderboard', '/games/karma', '/games/submit', '/connect', '/start', '/build', '/api', '/mcps', ...(deps.promoters ? ['/promote'] : []), '/ring', ...(deps.directory ? directoryPaths(directoryView(deps.directory)) : []), '/b', '/featured', '/why', '/about', '/privacy', '/submit', '/status', '/bot']
   const listingMaps = () => (deps.listings ? Number(sitemaps.get('count', () => String(listingSitemapCount(deps.listings!.sitemapCount())))) : 0)
   app.get('/sitemap.xml', (c) =>
     xmlBody(c, sitemaps.get('index', () => {
@@ -1838,12 +2166,18 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   const registry = new Registry()
   const rootPem = readFileSync(new URL('../public/moshpit-root-ca.crt', import.meta.url), 'utf8')
   const mailer = env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY) : null
-  const gameSubmissions = new GameSubmissions(env.PIT_GAME_SUBMISSIONS_DB ?? `${dataDir}/game-submissions.db`, mailer, {
-    notifyTo: env.PIT_GAMES_NOTIFY ?? env.PIT_BUILD_NOTIFY ?? 'ettinger@gmail.com',
-  })
   // A person is waiting on "Fill in from the page": c0mpute gets 12 s, then the paid fallback (house rule);
   // past 25 s the page's own title and description fill the form instead.
   const prefillFetcher = createPageFetcher({ robots: false, timeoutMs: 10_000, maxBytes: 2_000_000 })
+  // The games community: ratings, comments, karma, badges and leaderboards, per pit.world account.
+  const gameCommunity = new GameCommunity(env.PIT_GAME_COMMUNITY_DB ?? `${dataDir}/game-community.db`, { siteUrl: env.PIT_SITE ?? 'https://pit.world' })
+  const ownerOf = (id: string) => ({ sub: id, name: accounts.accounts.account(id)?.name ?? null })
+  const gameSubmissions = new GameSubmissions(env.PIT_GAME_SUBMISSIONS_DB ?? `${dataDir}/game-submissions.db`, mailer, {
+    notifyTo: env.PIT_GAMES_NOTIFY ?? env.PIT_BUILD_NOTIFY ?? 'ettinger@gmail.com',
+    fetcher: prefillFetcher,
+    // A listed game earns its maker karma and the Maker badge, once.
+    onApproved: async (s) => void (await gameCommunity.award(ownerOf(s.sub), 25, 'game-approved', s.slug, { once: true, metrics: { games: 1 } })),
+  })
   const prefillAi = env.PIT_GAME_PREFILL_AI === 'off' ? null : createDefaultAi({ env, c0mpute: { models: BULK_C0MPUTE_MODELS, timeoutMs: 12_000, stallMs: 12_000 } })
   const gamePrefill = (url: string) => prefillGame(url, { fetcher: prefillFetcher, ai: prefillAi, aiTimeoutMs: 25_000 })
   // Game screenshots go to the same c0mpute screenshot gateway web.fetch uses (C0MPUTE_SCREENSHOT_* or the speech gateway).
@@ -1888,6 +2222,11 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     ? { payAgentUrl: env.PIT_PAYAGENT_URL ?? 'https://pay.agent.pit.world', key: env.PIT_PAYAGENT_KEY, mailer, notifyTo: env.PIT_BUILD_NOTIFY ?? 'ettinger@gmail.com' }
     : undefined
   const featuredBusinesses = buildInvoicing ? new FeaturedBusinesses(listings, buildInvoicing) : undefined
+  // $9 lifetime featured games: the same pay.agent invoices, verified by the server every minute.
+  const featuredGames = new FeaturedGames(gameSubmissions, buildInvoicing ?? null, {
+    onFeatured: async (s) => void (await gameCommunity.award(ownerOf(s.sub), 50, 'featured', s.slug, { once: true, metrics: { featured: 1 } })),
+  })
+  if (buildInvoicing) setInterval(() => void featuredGames.tick().catch((e) => console.error('featured games tick failed', e)), 60_000).unref?.()
   // The shop takes CoinPay checkout on its own business (auctions.pit.world) and falls back to pay.agent invoices.
   const shopCoinPay = env.SHOP_COINPAY_API_URL && env.SHOP_COINPAY_API_KEY
     ? { apiUrl: env.SHOP_COINPAY_API_URL, apiKey: env.SHOP_COINPAY_API_KEY, ...(env.SHOP_COINPAY_WEBHOOK_SECRET ? { webhookSecret: env.SHOP_COINPAY_WEBHOOK_SECRET } : {}) }
@@ -2008,7 +2347,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     setTimeout(run, 30_000).unref()
     setInterval(run, 15 * 60_000).unref()
   }
-  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', '/games/shot/', '/games/art/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, gameSubmissions, gamePrefill, gameArt, gameArtSchedule: env.PIT_GAME_ART !== 'off', listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
+  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', '/games/shot/', '/games/art/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, gameSubmissions, gamePrefill, gameArt, gameArtSchedule: env.PIT_GAME_ART !== 'off', gameCommunity, featuredGames, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
   // Every hour: start measurement windows that are ready, mark ended ones due and write their reports and drafts. Sends nothing.
   const hourly = () => {
     try {

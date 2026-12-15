@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { Games, pacificGameDate, shuffleOptions, validateTriviaRound } from '../src/games.js'
 import { createApp } from '../src/server.ts'
-import { GAME_SHELVES, GAME_SITES, featuredGame, gameShelf, gameSites, searchGames } from '../src/game-sites.js'
+import { GAME_SHELVES, GAME_SITES, featuredGame, gamePath, gameShelf, gameSites, searchGames } from "../src/game-sites.js"
 import { gamesPage } from '../src/html.js'
 
 const questions = Array.from({ length: 10 }, (_, index) => ({
@@ -55,7 +55,7 @@ describe('daily games', () => {
     const page = await app.request('/games')
     expect(page.status).toBe(200)
     const html = await page.text()
-    for (const g of GAME_SITES) expect(html).toContain(`href="${g.url}"`)
+    for (const g of GAME_SITES) expect(html).toContain(`href="${gamePath(g)}"`)
     expect(html).toContain('name="site" value="games.pit.world"')
     expect(html).toContain('action="/subscribe"')
     const daily = await (await app.request('/games/daily')).text()
@@ -142,7 +142,7 @@ describe('pit.world/games portal layout', () => {
     const app = createApp({ keys: {}, network: { has: () => false } })
     const res = await app.request('/games/random')
     expect(res.status).toBe(302)
-    expect(GAME_SITES.map((g) => g.url)).toContain(res.headers.get('location')!)
+    expect(GAME_SITES.map(gamePath)).toContain(res.headers.get("location")!)
     expect(res.headers.get('cache-control')).toBe('no-store')
   })
 })

@@ -56,7 +56,20 @@ const HELP = `pit: private search, and the Moshpit network (https://pit.world)
                                slot (web:top-1); --q scopes a result to one search. Read-only: votes are cast
                                in the browser, one per device
   pit votes top KIND [--worst] best- (or worst-) voted items of a kind
-  pit ring                     the pit.world web ring
+  pit games                    every game on pit.world/games with its rating, upvotes and comments
+  pit games show SLUG          one game: details and its review thread
+  pit games rate SLUG 1-5 | upvote SLUG [--off] | comment SLUG "TEXT" [--reply ID]
+                               rate, upvote and review (pit login first): each earns karma
+  pit games vote COMMENT_ID up|down|none
+                               vote on a comment (downvotes open at 10 karma)
+  pit games submit URL --email E [--featured] [--name N --about A --kind K]
+                               submit your game; name, about and kind are read off the page (AI) if left out.
+                               Free listings need our badge on the page; --featured is $9 once, for life
+  pit games mine | badge ID | feature ID
+                               your games, check a game's badge, or get the $9 featured invoice link
+  pit karma [me] [--board karma|reviews|ratings|liked|streaks] [--period week|month|all]
+                               the games leaderboard, or your karma, level and badges
+  pit ring                    the pit.world web ring
   pit fetch URL [--text]       a public page as readable text (web.fetch.pit.world); --json for {url,title,text,state}
   pit shot URL [--full] [-o FILE]
                                a screenshot from a c0mpute worker's headless Chromium (JPEG; default FILE: <host>.jpg)
@@ -229,6 +242,112 @@ export async function main(argv: string[], out: Out = { log: (t) => console.log(
         const r = await client.votes([{ kind, target }], q)
         if (json) out.log(JSON.stringify(r, null, 2))
         else for (const t of r.items) out.log(`${t.item}\n▲ ${t.up}  ▼ ${t.down}  score ${t.score.toFixed(3)} (prior ${r.prior.up} up, ${r.prior.down} down)${r.query ? `  on "${r.query}"` : ''}`)
+        return 0
+      }
+      case 'games': {
+        const { authed } = await import('./login.js')
+        const get = async (path: string) => {
+          const res = await fetch(`${client.base}${path}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
+          const body = (await res.json().catch(() => ({}))) as any
+          if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`)
+          return body
+        }
+        const flag = (name: string) => {
+          const at = words.indexOf(`--${name}`)
+          return at === -1 ? undefined : words[at + 1]
+        }
+        const show = (r: unknown, text: string) => out.log(json ? JSON.stringify(r, null, 2) : text)
+        const karmaLine = (r: any) => (r.awarded ? `  +${r.awarded} karma` : '') + (r.badges?.length ? `  new badge: ${r.badges.map((b: any) => `${b.emoji} ${b.label}`).join(', ')}` : '')
+        const [sub, a, b] = words
+        switch (sub) {
+          case undefined:
+          case 'list': {
+            const r = await get('/api/games')
+            show(r, r.games.map((g: any) => `${g.featured ? '★F ' : ''}${g.name}  (${g.slug})  ${g.rating != null ? `★ ${g.rating.toFixed(1)} (${g.ratings})` : 'unrated'}  ▲ ${g.upvotes ?? 0}  💬 ${g.comments ?? 0}\n    ${g.kind} · ${g.page}`).join('\n'))
+            return 0
+          }
+          case 'show': {
+            if (!a) return usage(out, 'pit games show SLUG')
+            const r = await get(`/api/games/${encodeURIComponent(a)}`)
+            const tree = (list: any[], depth = 0): string[] => list.flatMap((c) => [`${'  '.repeat(depth)}[${c.score >= 0 ? '+' : ''}${c.score}] ${c.author.name} (${c.author.level}, ${c.author.karma} karma) ${c.id}`, ...(c.removed ? [`${'  '.repeat(depth)}  [removed]`] : c.body.split('\n').map((l: string) => `${'  '.repeat(depth)}  ${l}`)), ...tree(c.replies, depth + 1)])
+            const g = r.game
+            show(r, [`${g.name} · ${g.kind} · ${g.host}`, g.about, `Play: ${g.play}`, `Page: ${g.page}`, `${g.rating != null ? `★ ${g.rating.toFixed(1)} from ${g.ratings}` : 'No ratings yet'} · ▲ ${g.upvotes} · ${g.comments} comments`, '', ...tree(r.comments)].join('\n'))
+            return 0
+          }
+          case 'rate': {
+            if (!a || !b) return usage(out, 'pit games rate SLUG 1-5')
+            const r = await authed(client.base, `/api/games/${encodeURIComponent(a)}/rate`, { method: 'POST', body: { stars: Number(b) } })
+            show(r, `Rated ${a} ${b}/5. Now ★ ${r.stats.rating?.toFixed(1)} from ${r.stats.ratings}.${karmaLine(r)}`)
+            return 0
+          }
+          case 'upvote': {
+            if (!a) return usage(out, 'pit games upvote SLUG [--off]')
+            const r = await authed(client.base, `/api/games/${encodeURIComponent(a)}/upvote`, { method: 'POST', body: { on: !words.includes('--off') } })
+            show(r, `${words.includes('--off') ? 'Upvote taken back' : 'Upvoted'} ${a}: ▲ ${r.stats.upvotes}.${karmaLine(r)}`)
+            return 0
+          }
+          case 'comment': {
+            if (!a || !b) return usage(out, 'pit games comment SLUG "TEXT" [--reply COMMENT_ID]')
+            const r = await authed(client.base, `/api/games/${encodeURIComponent(a)}/comments`, { method: 'POST', body: { body: b, parentId: flag('reply') } })
+            show(r, `Posted: ${r.url}${karmaLine(r)}`)
+            return 0
+          }
+          case 'vote': {
+            const value = { up: 1, down: -1, none: 0 }[b as 'up' | 'down' | 'none']
+            if (!a || value === undefined) return usage(out, 'pit games vote COMMENT_ID up|down|none')
+            const r = await authed(client.base, `/api/games/comments/${encodeURIComponent(a)}/vote`, { method: 'POST', body: { value } })
+            show(r, `Vote counted. Score now ${r.score}.`)
+            return 0
+          }
+          case 'submit': {
+            const email = flag('email')
+            if (!a || !email) return usage(out, 'pit games submit URL --email E [--featured] [--name N --about A --kind K]')
+            let fields = { name: flag('name'), about: flag('about'), kind: flag('kind') }
+            if (!fields.name || !fields.about || !fields.kind) {
+              const p = await get(`/api/games/prefill?url=${encodeURIComponent(a)}`)
+              fields = { name: fields.name ?? p.name, about: fields.about ?? p.about, kind: fields.kind ?? p.kind }
+              if (!json) out.log(`Read from the page${p.via === 'ai' ? ' (AI)' : ''}: ${fields.name} · ${fields.kind}\n  ${fields.about}`)
+            }
+            const r = await authed(client.base, '/api/games/submit', { method: 'POST', body: { url: a, email, tier: words.includes('--featured') ? 'featured' : 'free', ...fields } })
+            show(r, `Submitted ${fields.name}: ${r.page}\n${r.next}`)
+            return 0
+          }
+          case 'mine': {
+            const r = await authed(client.base, '/api/games/me')
+            show(r, r.games.length ? r.games.map((g: any) => `${g.name} (${g.id})  ${g.status}  ${g.featured ? 'featured' : g.tier}`).join('\n') : 'No games yet: pit games submit URL --email E')
+            return 0
+          }
+          case 'badge': {
+            if (!a) return usage(out, 'pit games badge ID')
+            const r = await authed(client.base, `/api/games/mine/${encodeURIComponent(a)}/badge`, { method: 'POST' })
+            show(r, `${r.reason}${r.status ? ` Status: ${r.status}.` : ''}`)
+            return 0
+          }
+          case 'feature': {
+            if (!a) return usage(out, 'pit games feature ID')
+            const r = await authed(client.base, `/api/games/mine/${encodeURIComponent(a)}/feature`, { method: 'POST' })
+            show(r, `Pay $${r.usd} once to feature it for life: ${r.pay}`)
+            return 0
+          }
+          default:
+            return usage(out, 'pit games [list|show|rate|upvote|comment|vote|submit|mine|badge|feature]')
+        }
+      }
+      case 'karma': {
+        const flagOf = (name: string) => {
+          const at = words.indexOf(`--${name}`)
+          return at === -1 ? undefined : words[at + 1]
+        }
+        if (words[0] === 'me') {
+          const r = await (await import('./login.js')).authed(client.base, '/api/games/me')
+          out.log(json ? JSON.stringify(r, null, 2) : [`${r.name}: ${r.karma} karma · ${r.level.name}${r.level.next ? ` (${r.level.next.min - r.karma} to ${r.level.next.name})` : ''} · ${r.streak}-day streak`, r.badges.length ? `Badges: ${r.badges.map((x: any) => `${x.emoji} ${x.label}`).join('  ')}` : 'No badges yet: rate a game to earn your first.', ...r.history.slice(0, 10).map((h: any) => `  ${h.delta > 0 ? '+' : ''}${h.delta}  ${h.reason}  ${h.ref}`)].join('\n'))
+          return 0
+        }
+        const q = new URLSearchParams({ board: flagOf('board') ?? 'karma', period: flagOf('period') ?? 'week', limit: String(nAt === -1 ? 20 : n) })
+        const res = await fetch(`${client.base}/api/games/karma/leaderboard?${q}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
+        const r = (await res.json()) as any
+        if (!res.ok) throw new Error(r.error ?? `HTTP ${res.status}`)
+        out.log(json ? JSON.stringify(r, null, 2) : [`${r.board.label} · ${r.period}`, ...(r.rows.length ? r.rows.map((x: any) => `${String(x.rank ?? '-').padStart(3)}  ${x.name}  ${x.value}  ${x.badges.map((b: any) => b.emoji).join('')}${x.streak > 1 ? `  🔥${x.streak}` : ''}`) : ['Nobody yet. Rate a game: pit games rate SLUG 5'])].join('\n'))
         return 0
       }
       case 'listing': {

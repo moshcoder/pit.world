@@ -32,7 +32,23 @@ export type GameSite = {
   /** Served screenshot and logo (/games/art/…), set by game-art.ts when it has captured them. */
   shot?: string
   logo?: string
+  /** The landing page's slug (pit.world/games/<id>) for a game without an arcade `slug`. */
+  id?: string
+  /** A paid, lifetime featured listing ($9). */
+  featured?: boolean
 }
+
+/** URL-safe slug from a name: "NIGHTCELL 7: FALSE DAWN" -> "nightcell-7-false-dawn". */
+export function slugify(text: string): string {
+  return text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'game'
+}
+
+/** Every game's landing page is pit.world/games/<gameSlug>. */
+export const gameSlug = (g: Pick<GameSite, 'slug' | 'id' | 'name'>) => g.slug ?? g.id ?? slugify(g.name)
+export const gamePath = (g: Pick<GameSite, 'slug' | 'id' | 'name'>) => `/games/${gameSlug(g)}`
+
+/** Paths under /games that are not games, so no game may take them as its slug. */
+export const RESERVED_SLUGS = new Set(['submit', 'random', 'daily-round', 'art', 'shot', 'badge', 'leaderboard', 'players', 'karma', 'mine', 'comments', 'featured', 'api'])
 
 /** The newsletter source every daily-game opt-in uses (newsletter.ts treats it as the games list). */
 export const GAMES_SOURCE = 'games.pit.world'
@@ -40,6 +56,7 @@ export const GAMES_SOURCE = 'games.pit.world'
 export const GAME_SITES: GameSite[] = [
   {
     url: 'https://pit.world/games/daily',
+    id: 'daily',
     glyph: '?!',
     hue: 0,
     host: 'pit.world',
@@ -50,6 +67,7 @@ export const GAME_SITES: GameSite[] = [
   },
   {
     url: 'https://aiornot.pwa.pit.world/',
+    id: 'aiornot',
     glyph: 'AI?',
     hue: 5,
     host: 'aiornot.pwa.pit.world',
@@ -168,6 +186,7 @@ export const GAME_SITES: GameSite[] = [
   },
   {
     url: 'https://nightcell7.com/',
+    id: 'nightcell7',
     glyph: 'N7',
     hue: 7,
     host: 'nightcell7.com',
@@ -178,6 +197,7 @@ export const GAME_SITES: GameSite[] = [
   },
   {
     url: 'https://bbs.profullstack.com/',
+    id: 'agentbbs',
     glyph: 'BBS',
     hue: 3,
     host: 'bbs.profullstack.com',
