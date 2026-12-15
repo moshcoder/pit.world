@@ -29,6 +29,9 @@ export type GameSite = {
   glyph?: string
   /** Cover colour, 0-7 (public/style.css .hue-N); defaults to one picked from the name. */
   hue?: number
+  /** Served screenshot and logo (/games/art/…), set by game-art.ts when it has captured them. */
+  shot?: string
+  logo?: string
 }
 
 /** The newsletter source every daily-game opt-in uses (newsletter.ts treats it as the games list). */

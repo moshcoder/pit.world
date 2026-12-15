@@ -74,7 +74,7 @@ export type AdapterDeps = {
 }
 
 /** Fetch a small image, checking every hop against private addresses. */
-export function iconFetcher(fetchImpl: typeof fetch = fetch): (url: string) => Promise<{ bytes: Uint8Array; mime: string } | null> {
+export function iconFetcher(fetchImpl: typeof fetch = fetch, maxBytes = 200_000): (url: string) => Promise<{ bytes: Uint8Array; mime: string } | null> {
   const guard = createPageFetcher({ robots: false })
   return async (start) => {
     try {
@@ -91,7 +91,7 @@ export function iconFetcher(fetchImpl: typeof fetch = fetch): (url: string) => P
         const mime = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
         if (!MIME_EXT[mime]) return null
         const bytes = new Uint8Array(await res.arrayBuffer())
-        return bytes.length && bytes.length <= 200_000 ? { bytes, mime } : null
+        return bytes.length && bytes.length <= maxBytes ? { bytes, mime } : null
       }
       return null
     } catch {

@@ -1808,7 +1808,9 @@ export function gamesSubscribeForm(id = 'daily-game-email'): string {
 function gameCover(g: GameSite, size = ''): string {
   const hue = g.hue ?? [...g.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 8
   const glyph = g.glyph ?? g.name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase()
-  return `<span class="game-cover hue-${hue}${size ? ` ${size}` : ''}" aria-hidden="true"><b>${esc(glyph)}</b></span>`
+  const art = g.shot ? `<img class="game-shot" src="${esc(g.shot)}" alt="" loading="lazy" decoding="async">` : `<b>${esc(glyph)}</b>`
+  const logo = g.logo ? `<img class="game-logo" src="${esc(g.logo)}" alt="" loading="lazy" decoding="async">` : ''
+  return `<span class="game-cover hue-${hue}${g.shot ? ' has-shot' : ''}${size ? ` ${size}` : ''}" aria-hidden="true">${art}${logo}</span>`
 }
 
 const playLabel = (g: GameSite) => (g.host === 'pit.world' ? 'Play' : `Play on ${g.host}`)
