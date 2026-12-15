@@ -388,7 +388,12 @@ export function createApp(deps: Deps) {
   // opt-in (Anthony 2026-12-08). The round's API below also serves pwamart.com/games and the daily email.
   app.get('/games', (c) => c.html(gamesPage(currentGameSites())))
   app.get('/games/', (c) => c.redirect('/games', 301))
-  app.get('/games/daily', (c) => c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic)))
+  app.get('/games/random', (c) => {
+    const sites = currentGameSites()
+    c.header('Cache-Control', 'no-store')
+    return c.redirect(sites[Math.floor(Math.random() * sites.length)]?.url ?? '/games', 302)
+  })
+  app.get('/games/daily',(c) => c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic)))
   app.get('/games/:slug', (c) => {
     const sites = currentGameSites()
     const game = sites.find((g) => g.slug === c.req.param('slug'))

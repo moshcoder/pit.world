@@ -20,7 +20,8 @@ import { MEDIA_SOURCES, thumbSrc, VERTICALS, type Media, type MediaResult, type 
 import { voteBox, type VoteView } from './vote-html.js'
 import { nichedbRecord, resultPath, type SharedResult } from './shares.js'
 import { embedFor, type Player } from './players.js'
-import { GAMES_SOURCE, type GameSite } from './game-sites.js'
+import { GAMES_SOURCE, GAME_SHELVES, featuredGame, gameShelf, type GameSite } from './game-sites.js'
+import { pacificGameDate } from './games.js'
 
 export const SITE = 'https://pit.world'
 
@@ -1633,16 +1634,16 @@ export function votePage(reason: keyof typeof VOTE_NOTES, back: string): string 
   })
 }
 
-export function docPage(options: { title: string; description: string; path: string; body: string; noindex?: boolean; query?: string; head?: string }): string {
+export function docPage(options: { title: string; description: string; path: string; body: string; noindex?: boolean; query?: string; head?: string; bodyClass?: string; mainClass?: string }): string {
   return layout({
     title: options.title,
     description: options.description,
     path: options.path,
-    bodyClass: 'doc',
+    bodyClass: options.bodyClass ? `doc ${options.bodyClass}` : 'doc',
     ...(options.noindex ? { noindex: true } : {}),
     ...(options.head ? { head: options.head } : {}),
     body: `<header class="bar"><a class="brand" href="/">${LOGO}<span>pit<i>.</i>world</span></a>${searchForm(options.query ?? '')}</header>
-<main class="prose">
+<main class="${options.mainClass ?? 'prose'}">
 ${options.body}
 </main>`,
   })
@@ -1803,23 +1804,79 @@ export function gamesSubscribeForm(id = 'daily-game-email'): string {
 </section>`
 }
 
-/** pit.world/games: every game we run on pit.world (game-sites.ts), each with the daily-game opt-in. */
-export function gamesPage(sites: GameSite[]): string {
-  const cards = sites
-    .map(
-      (g) => `<li><p class="muted">${esc(g.kind)}</p><h3><a href="${esc(g.url)}">${esc(g.name)}</a></h3><p>${esc(g.about)}</p><p class="row"><a class="btn" href="${esc(g.url)}">Play</a> <span class="muted">${esc(g.host)}</span></p></li>`,
-    )
-    .join('')
+/** A game's cover: CSS-drawn art (style-src is 'self', so a class per colour, no inline styles). */
+function gameCover(g: GameSite, size = ''): string {
+  const hue = g.hue ?? [...g.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 8
+  const glyph = g.glyph ?? g.name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase()
+  return `<span class="game-cover hue-${hue}${size ? ` ${size}` : ''}" aria-hidden="true"><b>${esc(glyph)}</b></span>`
+}
+
+const playLabel = (g: GameSite) => (g.host === 'pit.world' ? 'Play' : `Play on ${g.host}`)
+
+/** One game card on a shelf: cover, kind, name, one line, and where it plays. */
+function gameCard(g: GameSite): string {
+  return `<li class="game-card"><a class="game-card-link" href="${esc(g.url)}">${gameCover(g)}<span class="game-card-text"><span class="game-kind">${esc(g.kind)}</span><span class="game-name">${esc(g.name)}</span><span class="game-about">${esc(g.about)}</span><span class="game-host">${esc(g.host === 'pit.world' ? 'Plays here · no account' : g.host)}</span></span></a></li>`
+}
+
+/**
+ * pit.world/games: every game we run (game-sites.ts), laid out like a game portal: today's pick up top,
+ * a search, shelves by kind, popular searches, and the daily-game opt-in.
+ */
+export function gamesPage(sites: GameSite[], day = pacificGameDate()): string {
+  const pick = featuredGame(sites, day)
+  const shelves = GAME_SHELVES.map((s) => ({ ...s, games: sites.filter((g) => gameShelf(g) === s.id) })).filter((s) => s.games.length)
+  const here = sites.filter((g) => g.host === 'pit.world').length
+  const stack = sites.filter((g) => g !== pick).slice(0, 3)
+  const searches = [...new Set(sites.flatMap((g) => g.keywords ?? []))].filter((k) => k.length < 18).slice(0, 12)
+  const hero = pick
+    ? `<section class="games-hero" aria-label="Today's pick">
+  <a class="games-hero-art" href="${esc(pick.url)}" tabindex="-1">${gameCover(pick, 'xl')}</a>
+  <div class="games-hero-text">
+    <p class="kicker">Today's pick on pit.world</p>
+    <h2><a href="${esc(pick.url)}">${esc(pick.name)}</a></h2>
+    <p class="game-meta">${esc(pick.kind)} · ${esc(pick.host)}</p>
+    <p class="lede">${esc(pick.about)}</p>
+    <p><a class="btn btn-lg" href="${esc(pick.url)}">${esc(playLabel(pick))}</a></p>
+  </div>
+</section>`
+    : ''
   return docPage({
-    title: 'Games on pit.world: a daily trivia round and every game on the network',
-    description: `${sites.length} games on pit.world: the Daily Round of trivia and every game site on a pit.world name. Get the daily game by email.`,
+    title: 'Free browser games on pit.world: a daily trivia round and every game on the network',
+    description: `${sites.length} free games on pit.world: the Daily Round of trivia, quick arcade games, daily puzzles and every game site on a pit.world name. No download, no account.`,
     path: '/games',
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap',
     head: '<script type="module" src="/games.js"></script>',
-    body: `<h1>Games on pit.world</h1>
-<p class="lede">Every game we run on pit.world, in one place. Free, no account, and each one offers the daily game by email.</p>
-<ul class="ring-list games-list">${cards}</ul>
-${gamesSubscribeForm()}
-<p class="muted">Search for a game from any results page with the <a href="/search?q=games&amp;t=games">Games tab</a>. More browser games from other makers: <a href="https://pwamart.com/games" rel="noreferrer noopener">pwamart.com/games</a>.</p>`,
+    body: `${hero}
+<section class="games-intro">
+  <div>
+    <p class="games-pill"><span class="dot"></span><b>${sites.length}</b> free games · <b>${here}</b> play right here · <a href="/games/daily">Today's round →</a></p>
+    <h1>Free browser games<span>Find one. Play it.</span></h1>
+    <p class="lede">Play in your browser. No download, no account, a fresh puzzle every day.</p>
+    <form class="search games-search" action="/search" method="get" role="search">
+      <input name="q" type="search" placeholder="Search games, kinds, keywords" aria-label="Search games" autocomplete="off" maxlength="200" required>
+      <input type="hidden" name="t" value="games">
+      <button type="submit">Search</button>
+    </form>
+    <p class="games-actions"><a class="btn" href="/games/random">Surprise me</a> <a class="btn-ghost" href="#games-${shelves[0]?.id ?? 'puzzles'}">Browse all games</a> <a class="btn-ghost" href="/games/daily">The Daily Round</a></p>
+  </div>
+  <div class="games-stack" aria-hidden="true">${stack.map((g, i) => `<a class="tilt tilt-${i}" href="${esc(g.url)}" tabindex="-1" title="${esc(g.name)}">${gameCover(g, 'lg')}</a>`).join('')}</div>
+</section>
+<nav class="games-tiles" aria-label="Game shelves">
+${shelves.map((s) => `  <a class="games-tile tile-${s.id}" href="#games-${s.id}"><b>${esc(s.name)}</b><span>${s.games.length} games</span></a>`).join('\n')}
+  <a class="games-tile tile-random" href="/games/random"><b>Surprise me</b><span>a random game</span></a>
+</nav>
+${shelves
+  .map(
+    (s) => `<section class="games-shelf" id="games-${s.id}">
+  <header><h2>${esc(s.name)}</h2><p>${esc(s.about)}</p></header>
+  <ul class="games-grid">${s.games.map(gameCard).join('')}</ul>
+</section>`,
+  )
+  .join('\n')}
+${searches.length ? `<section class="games-searches"><h2>Popular searches</h2><ul class="games-pills">${searches.map((k) => `<li><a href="/search?q=${encodeURIComponent(k)}&amp;t=games">${esc(k)}</a></li>`).join('')}</ul></section>` : ''}
+<div class="games-signup">${gamesSubscribeForm()}</div>
+<p class="muted games-foot">Search for a game from any results page with the <a href="/search?q=games&amp;t=games">Games tab</a>. More browser games from other makers: <a href="https://pwamart.com/games" rel="noreferrer noopener">pwamart.com/games</a>.</p>`,
   })
 }
 
