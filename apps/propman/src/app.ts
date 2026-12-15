@@ -169,7 +169,7 @@ export function build(db: Db, o: Options) {
   app.get('/listings', searchHomes)
   // Commercial: space for lease (the default) and commercial property for sale, across every source.
   for (const [path, status] of [['/commercial', 'for-rent'], ['/commercial/for-sale', 'for-sale']] as const) app.get(path, async c => {
-    const query = c.req.query(), r = await homes.search({...query, type: 'commercial', status}, own)
+    const query = c.req.query(), r = await homes.search({...query, type: 'commercial', status}, own, indexed)
     const lease = status === 'for-rent', place = r.where.city ? ` in ${r.query.q}` : r.query.q ? ` near ${r.query.q}` : ''
     const h1 = (lease ? 'Commercial space for lease' : 'Commercial property for sale') + place
     const q = r.query.q ? '?q=' + encodeURIComponent(r.query.q) : ''
