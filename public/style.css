@@ -702,3 +702,22 @@ body.games-hub { background: radial-gradient(ellipse 70% 40% at 80% 0%, var(--hu
   .game-card-link, .games-stack .tilt, .games-tile { transition: none; }
   .game-card-link:hover, .games-tile:hover, .games-stack .tilt:hover { transform: none; }
 }
+
+/* pit.world/games/submit and the makers panel on /games */
+.games-submit-wrap { max-width: 720px; }
+.game-submit { display: grid; gap: 6px; margin: 24px 0; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+.game-submit label { font-weight: 700; margin-top: 10px; }
+.game-submit input, .game-submit textarea, .game-submit select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; }
+.game-submit input:focus, .game-submit textarea:focus, .game-submit select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.game-submit [aria-invalid='true'] { border-color: var(--danger); }
+.game-submit-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.game-submit-row input { flex: 1 1 260px; }
+.game-submit button { cursor: pointer; font-family: var(--mono); }
+.game-submit button[disabled] { opacity: .6; cursor: progress; }
+.game-submit .btn { border: 0; }
+.field-error { color: var(--danger); font-size: 14px; margin: 0; }
+.game-submit .hp { position: absolute; left: -9999px; width: 1px; height: 1px; }
+.games-maker { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin: 48px 0 0; padding: 24px 28px; border-radius: 18px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--panel); }
+.games-maker h2 { margin: 0 0 6px; font-size: 26px; }
+.games-maker p { margin: 0; }
+.games-maker .kicker { margin-bottom: 6px; }
