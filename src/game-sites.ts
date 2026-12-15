@@ -25,6 +25,10 @@ export type GameSite = {
   slug?: string
   /** How to play, one line, shown above the board. */
   howTo?: string
+  /** Cover art on pit.world/games: a few characters drawn big on the card (defaults to the name's initials). */
+  glyph?: string
+  /** Cover colour, 0-7 (public/style.css .hue-N); defaults to one picked from the name. */
+  hue?: number
 }
 
 /** The newsletter source every daily-game opt-in uses (newsletter.ts treats it as the games list). */
@@ -33,6 +37,8 @@ export const GAMES_SOURCE = 'games.pit.world'
 export const GAME_SITES: GameSite[] = [
   {
     url: 'https://pit.world/games/daily',
+    glyph: '?!',
+    hue: 0,
     host: 'pit.world',
     name: 'The Daily Round',
     about: 'Ten original trivia questions, one fresh round a day, and a daily leaderboard. A few minutes, no account.',
@@ -41,6 +47,8 @@ export const GAME_SITES: GameSite[] = [
   },
   {
     url: 'https://aiornot.pwa.pit.world/',
+    glyph: 'AI?',
+    hue: 5,
     host: 'aiornot.pwa.pit.world',
     name: 'AIorNot.vote',
     about: 'Can you tell AI from real? Vote on images, videos and posts, see the crowd’s verdict, and climb the leaderboard.',
@@ -51,6 +59,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/signal-sweep',
     host: 'pit.world',
     slug: 'signal-sweep',
+    glyph: '◉',
+    hue: 1,
     name: 'Signal Sweep',
     about: 'Nodes on a grid light up and fade. Hit them before they go dark: thirty seconds, faster as it goes.',
     howTo: 'Tap or click each lit node before it fades. Wrong taps cost a point.',
@@ -61,6 +71,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/bit-flip',
     host: 'pit.world',
     slug: 'bit-flip',
+    glyph: '1010',
+    hue: 2,
     name: 'Bit Flip',
     about: 'Five daily puzzles: turn the register into the target byte, where every flip also flips its neighbours.',
     howTo: 'Click a bit to flip it and the two beside it. Match the target in as few moves as you can.',
@@ -71,6 +83,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/hex-hunch',
     host: 'pit.world',
     slug: 'hex-hunch',
+    glyph: '#f0a',
+    hue: 3,
     name: 'Hex Hunch',
     about: 'A colour appears; guess its short hex code with three sliders. Five colours a day, 100 points each.',
     howTo: 'Set red, green and blue (0 to f) to match the swatch, then lock it in.',
@@ -81,6 +95,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/port-knock',
     host: 'pit.world',
     slug: 'port-knock',
+    glyph: ':22',
+    hue: 4,
     name: 'Port Knock',
     about: 'The server knocks a sequence on its ports. Knock it back; one more each round.',
     howTo: 'Watch the ports light up, then click them in the same order.',
@@ -91,6 +107,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/scramble',
     host: 'pit.world',
     slug: 'scramble',
+    glyph: 'ABC',
+    hue: 6,
     name: 'Scramble',
     about: 'Five scrambled words from the web and the terminal, ninety seconds, skips are free.',
     howTo: 'Type each unscrambled word and press Enter. Solve fast for bonus points.',
@@ -101,6 +119,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/terminal-typist',
     host: 'pit.world',
     slug: 'terminal-typist',
+    glyph: '$_',
+    hue: 7,
     name: 'Terminal Typist',
     about: 'Type real shell commands exactly, as fast as you can. Forty-five seconds; scored in characters per minute.',
     howTo: 'Type the command shown and press Enter. It must match exactly.',
@@ -111,6 +131,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/byte-math',
     host: 'pit.world',
     slug: 'byte-math',
+    glyph: '0x2A',
+    hue: 2,
     name: 'Byte Math',
     about: 'Ten quick questions in hex, binary and decimal. Four choices; faster answers score more.',
     howTo: 'Pick the right answer. Up to 10 points each, fewer the longer you take.',
@@ -121,6 +143,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/packet-dodge',
     host: 'pit.world',
     slug: 'packet-dodge',
+    glyph: '▲▼',
+    hue: 1,
     name: 'Packet Dodge',
     about: 'Steer a packet past falling firewalls. It speeds up; survive as long as you can.',
     howTo: 'Arrow keys or A and D. On a phone, hold the left or right side of the board.',
@@ -131,6 +155,8 @@ export const GAME_SITES: GameSite[] = [
     url: 'https://pit.world/games/route-fix',
     host: 'pit.world',
     slug: 'route-fix',
+    glyph: '┼',
+    hue: 4,
     name: 'Route Fix',
     about: 'Today\u2019s network is scrambled. Rotate tiles until every node links back to the hub.',
     howTo: 'Click a tile to turn it. Lit tiles are linked to the hub; light them all.',
@@ -139,6 +165,8 @@ export const GAME_SITES: GameSite[] = [
   },
   {
     url: 'https://nightcell7.com/',
+    glyph: 'N7',
+    hue: 7,
     host: 'nightcell7.com',
     name: 'NIGHTCELL 7: FALSE DAWN',
     about: 'Episodic FPS: two operatives, two countries, one manufactured war. Play both sides before the truth disappears.',
@@ -147,6 +175,8 @@ export const GAME_SITES: GameSite[] = [
   },
   {
     url: 'https://bbs.profullstack.com/',
+    glyph: 'BBS',
+    hue: 3,
     host: 'bbs.profullstack.com',
     name: 'AgentBBS Arcade',
     about: 'A 1980s-style bulletin board over SSH with an arcade, including DOOM, and game ladders for humans and AI agents.',
@@ -168,6 +198,28 @@ export function gameSites(filed: Filed[] = []): GameSite[] {
     .filter((e) => !e.source && isPitHost(e.host) && e.paths.includes(GAMES_PATH) && !seen.has(e.host) && (seen.add(e.host), true))
     .map((e): GameSite => ({ url: e.url, host: e.host, name: e.name || e.host, about: e.about, kind: 'Game' }))
   return [...GAME_SITES, ...more]
+}
+
+/** The shelves pit.world/games groups its games on, in page order. */
+export const GAME_SHELVES = [
+  { id: 'puzzles', name: 'Puzzles & trivia', about: 'A few minutes of thinking, a fresh one every day.' },
+  { id: 'quick', name: 'Quick games', about: 'Thirty seconds to a minute. Beat your best.' },
+  { id: 'network', name: 'Across the network', about: 'Bigger games on their own sites.' },
+] as const
+export type GameShelf = (typeof GAME_SHELVES)[number]['id']
+
+const QUICK_KINDS = new Set(['Reflex', 'Memory', 'Typing', 'Quick maths', 'Arcade'])
+/** Which shelf a game sits on: played on another site, a quick game, or a puzzle. */
+export function gameShelf(g: GameSite): GameShelf {
+  if (g.host !== 'pit.world') return 'network'
+  return QUICK_KINDS.has(g.kind) ? 'quick' : 'puzzles'
+}
+
+/** The game featured on pit.world/games for a day (YYYY-MM-DD, Pacific): the same one all day, the next one tomorrow. */
+export function featuredGame(sites: GameSite[], day: string): GameSite | undefined {
+  if (!sites.length) return undefined
+  const n = Math.floor(Date.parse(`${day}T00:00:00Z`) / 86_400_000) || 0
+  return sites[((n % sites.length) + sites.length) % sites.length]
 }
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1)

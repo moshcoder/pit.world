@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { Games, pacificGameDate, shuffleOptions, validateTriviaRound } from '../src/games.js'
 import { createApp } from '../src/server.ts'
-import { GAME_SITES, gameSites, searchGames } from '../src/game-sites.js'
+import { GAME_SHELVES, GAME_SITES, featuredGame, gameShelf, gameSites, searchGames } from '../src/game-sites.js'
+import { gamesPage } from '../src/html.js'
 
 const questions = Array.from({ length: 10 }, (_, index) => ({
   id: `q${index + 1}`,
@@ -115,5 +116,33 @@ describe('game sites', () => {
     expect(hits).toHaveLength(GAME_SITES.length)
     expect(hits[0]!.host).toBe('aiornot.pwa.pit.world')
     expect(searchGames(GAME_SITES, 'zzzz')).toHaveLength(GAME_SITES.length)
+  })
+})
+
+describe('pit.world/games portal layout', () => {
+  it('features one game a day, the next one tomorrow, and shelves every game once', () => {
+    const today = featuredGame(GAME_SITES, '2026-12-15')!
+    expect(featuredGame(GAME_SITES, '2026-12-15')).toBe(today)
+    expect(featuredGame(GAME_SITES, '2026-12-16')).not.toBe(today)
+    expect(featuredGame([], '2026-12-15')).toBeUndefined()
+    expect(gameShelf(GAME_SITES.find((g) => g.slug === 'packet-dodge')!)).toBe('quick')
+    expect(gameShelf(GAME_SITES.find((g) => g.slug === 'bit-flip')!)).toBe('puzzles')
+    expect(gameShelf(GAME_SITES.find((g) => g.host === 'nightcell7.com')!)).toBe('network')
+    const html = gamesPage(GAME_SITES, '2026-12-15')
+    expect(html).toContain('class="games-hero"')
+    expect(html).toContain(`href="${today.url}"`)
+    for (const s of GAME_SHELVES) expect(html).toContain(`id="games-${s.id}"`)
+    expect(html.match(/class="game-card"/g)).toHaveLength(GAME_SITES.length)
+    expect(html).toContain('name="t" value="games"')
+    expect(html).toContain('href="/games/random"')
+    expect(html).not.toContain('style="')
+  })
+
+  it('sends /games/random to one of our games, uncached', async () => {
+    const app = createApp({ keys: {}, network: { has: () => false } })
+    const res = await app.request('/games/random')
+    expect(res.status).toBe(302)
+    expect(GAME_SITES.map((g) => g.url)).toContain(res.headers.get('location')!)
+    expect(res.headers.get('cache-control')).toBe('no-store')
   })
 })
