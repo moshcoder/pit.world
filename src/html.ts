@@ -20,7 +20,10 @@ import { MEDIA_SOURCES, thumbSrc, VERTICALS, type Media, type MediaResult, type 
 import { voteBox, type VoteView } from './vote-html.js'
 import { nichedbRecord, resultPath, type SharedResult } from './shares.js'
 import { embedFor, type Player } from './players.js'
-import { GAMES_SOURCE, GAME_SHELVES, featuredGame, gameShelf, type GameSite } from './game-sites.js'
+import { GAMES_SOURCE, GAME_SHELVES, featuredGame, gamePath, gameShelf, gameSlug, type GameSite } from './game-sites.js'
+import { DOWNVOTE_KARMA, FOLD_SCORE, GAME_BADGES, KARMA, LEVELS, type Comment, type GameStats } from './game-community.js'
+import { badgeSnippet, FEATURED_USD, type Submission } from './game-submissions.js'
+import type { Profile, Top } from '@profullstack/leaderboard'
 import { pacificGameDate } from './games.js'
 
 export const SITE = 'https://pit.world'
@@ -1815,36 +1818,77 @@ function gameCover(g: GameSite, size = ''): string {
 
 const playLabel = (g: GameSite) => (g.host === 'pit.world' ? 'Play' : `Play on ${g.host}`)
 
-/** One game card on a shelf: cover, kind, name, one line, and where it plays. */
-function gameCard(g: GameSite): string {
-  return `<li class="game-card"><a class="game-card-link" href="${esc(g.url)}">${gameCover(g)}<span class="game-card-text"><span class="game-kind">${esc(g.kind)}</span><span class="game-name">${esc(g.name)}</span><span class="game-about">${esc(g.about)}</span><span class="game-host">${esc(g.host === 'pit.world' ? 'Plays here · no account' : g.host)}</span></span></a></li>`
+export type GameCardStats = { rating: number | null; ratings: number; upvotes: number; comments: number }
+export type GamesHubData = {
+  stats?: Map<string, GameCardStats>
+  /** Slugs, most active this week first. */
+  trending?: string[]
+  /** Slugs, best rated first (with enough ratings). */
+  topRated?: string[]
+  /** This week's karma leaders. */
+  topPlayers?: Array<{ name: string; url: string; value: number; badges: Array<{ emoji: string; label: string }> }>
+}
+
+const starsText = (r: number | null) => (r === null ? '' : '★'.repeat(Math.round(r)) + '☆'.repeat(5 - Math.round(r)))
+function statsLine(s: GameCardStats | undefined): string {
+  if (!s) return ''
+  const bits = [s.rating !== null ? `<span title="${s.ratings} ratings">★ ${s.rating.toFixed(1)}</span>` : '', s.upvotes ? `<span title="upvotes">▲ ${s.upvotes}</span>` : '', s.comments ? `<span title="comments">💬 ${s.comments}</span>` : '']
+  const shown = bits.filter(Boolean)
+  return shown.length ? `<span class="game-stats">${shown.join('')}</span>` : '<span class="game-stats game-stats-new">New: be the first to rate it</span>'
+}
+
+/** One game card on a shelf: cover, kind, name, one line, stats; it opens the game's page. */
+function gameCard(g: GameSite, stats?: GameCardStats): string {
+  return `<li class="game-card${g.featured ? ' is-featured' : ''}"><a class="game-card-link" href="${esc(gamePath(g))}">${gameCover(g)}${g.featured ? '<span class="ribbon">Featured</span>' : ''}<span class="game-card-text"><span class="game-kind">${esc(g.kind)}</span><span class="game-name">${esc(g.name)}</span><span class="game-about">${esc(g.about)}</span>${statsLine(stats)}<span class="game-host">${esc(g.host === 'pit.world' ? 'Plays here · no account' : g.host)}</span></span></a></li>`
+}
+
+/** A ranked row (Trending, Top rated): rank, thumbnail, name, kind and stats. */
+function rankRow(g: GameSite, i: number, stats?: GameCardStats): string {
+  return `<li class="rank-row"><a href="${esc(gamePath(g))}"><span class="rank-n">${i + 1}</span>${gameCover(g, 'thumb')}<span class="rank-text"><b>${esc(g.name)}</b><span>${esc(g.kind)} · ${esc(g.host)}</span></span>${statsLine(stats)}</a></li>`
 }
 
 /**
- * pit.world/games: every game we run (game-sites.ts), laid out like a game portal: today's pick up top,
- * a search, shelves by kind, popular searches, and the daily-game opt-in.
+ * pit.world/games: every game (ours, and makers' approved ones), laid out like a game portal: today's
+ * pick, search, featured, trending, shelves by kind, the karma board, popular searches, makers and
+ * the daily-game opt-in.
  */
-export function gamesPage(sites: GameSite[], day = pacificGameDate()): string {
-  const pick = featuredGame(sites, day)
-  const shelves = GAME_SHELVES.map((s) => ({ ...s, games: sites.filter((g) => gameShelf(g) === s.id) })).filter((s) => s.games.length)
+export function gamesPage(sites: GameSite[], day = pacificGameDate(), data: GamesHubData = {}): string {
+  const featured = sites.filter((g) => g.featured)
+  // Featured games take Today's pick every other day; on the rest it rotates through everything.
+  const pick = featured.length && Number(day.slice(-2)) % 2 === 0 ? featuredGame(featured, day) : featuredGame(sites, day)
+  const order = (list: GameSite[]) => [...list.filter((g) => g.featured), ...list.filter((g) => !g.featured)]
+  const shelves = GAME_SHELVES.map((s) => ({ ...s, games: order(sites.filter((g) => gameShelf(g) === s.id)) })).filter((s) => s.games.length)
   const here = sites.filter((g) => g.host === 'pit.world').length
   const stack = sites.filter((g) => g !== pick).slice(0, 3)
   const searches = [...new Set(sites.flatMap((g) => g.keywords ?? []))].filter((k) => k.length < 18).slice(0, 12)
+  const bySlug = new Map(sites.map((g) => [gameSlug(g), g]))
+  const stat = (g: GameSite) => data.stats?.get(gameSlug(g))
+  const listOf = (slugs: string[] | undefined) => (slugs ?? []).map((s) => bySlug.get(s)).filter((g): g is GameSite => Boolean(g)).slice(0, 5)
+  const trending = listOf(data.trending)
+  const topRated = listOf(data.topRated)
   const hero = pick
     ? `<section class="games-hero" aria-label="Today's pick">
-  <a class="games-hero-art" href="${esc(pick.url)}" tabindex="-1">${gameCover(pick, 'xl')}</a>
+  <a class="games-hero-art" href="${esc(gamePath(pick))}" tabindex="-1">${gameCover(pick, 'xl')}</a>
   <div class="games-hero-text">
-    <p class="kicker">Today's pick on pit.world</p>
-    <h2><a href="${esc(pick.url)}">${esc(pick.name)}</a></h2>
-    <p class="game-meta">${esc(pick.kind)} · ${esc(pick.host)}</p>
+    <p class="kicker">${pick.featured ? 'Featured · ' : ''}Today's pick on pit.world</p>
+    <h2><a href="${esc(gamePath(pick))}">${esc(pick.name)}</a></h2>
+    <p class="game-meta">${esc(pick.kind)} · ${esc(pick.host)}${stat(pick)?.rating != null ? ` · ★ ${stat(pick)!.rating!.toFixed(1)}` : ''}</p>
     <p class="lede">${esc(pick.about)}</p>
-    <p><a class="btn btn-lg" href="${esc(pick.url)}">${esc(playLabel(pick))}</a></p>
+    <p class="games-actions"><a class="btn btn-lg" href="${esc(pick.url)}">${esc(playLabel(pick))}</a> <a class="btn-ghost" href="${esc(gamePath(pick))}#community">Rate and review</a></p>
   </div>
 </section>`
     : ''
+  const ranked = (id: string, title: string, about: string, list: GameSite[]) =>
+    list.length ? `<section class="games-ranked" id="${id}"><header><h2>${title}</h2><p>${about}</p></header><ol class="rank-list">${list.map((g, i) => rankRow(g, i, stat(g))).join('')}</ol></section>` : ''
+  const players = data.topPlayers?.length
+    ? `<section class="games-karma">
+  <header><h2>Top players this week</h2><p><a href="/games/leaderboard">Full leaderboard →</a></p></header>
+  <ol class="karma-mini">${data.topPlayers.map((p, i) => `<li><span class="rank-n">${i + 1}</span><a href="${esc(p.url)}">${esc(p.name)}</a><span class="karma-badges">${p.badges.slice(0, 4).map((b) => `<span title="${esc(b.label)}">${esc(b.emoji)}</span>`).join('')}</span><b>${p.value.toLocaleString('en-US')} karma</b></li>`).join('')}</ol>
+</section>`
+    : `<section class="games-karma"><header><h2>Earn karma</h2><p><a href="/games/karma">How karma works →</a></p></header><p>Sign in, rate the games you play, write reviews and get upvoted. Karma, levels and badges put you on the <a href="/games/leaderboard">leaderboard</a>.</p></section>`
   return docPage({
-    title: 'Free browser games on pit.world: a daily trivia round and every game on the network',
-    description: `${sites.length} free games on pit.world: the Daily Round of trivia, quick arcade games, daily puzzles and every game site on a pit.world name. No download, no account.`,
+    title: 'Free browser games on pit.world: play, rate, review and earn karma',
+    description: `${sites.length} free browser games on pit.world: the Daily Round of trivia, quick arcade games, daily puzzles and makers' games. Rate, review, earn karma and badges, climb the leaderboard.`,
     path: '/games',
     bodyClass: 'games-hub',
     mainClass: 'games-wrap',
@@ -1854,31 +1898,37 @@ export function gamesPage(sites: GameSite[], day = pacificGameDate()): string {
   <div>
     <p class="games-pill"><span class="dot"></span><b>${sites.length}</b> free games · <b>${here}</b> play right here · <a href="/games/daily">Today's round →</a></p>
     <h1>Free browser games<span>Find one. Play it.</span></h1>
-    <p class="lede">Play in your browser. No download, no account, a fresh puzzle every day.</p>
+    <p class="lede">Play in your browser. No download, no account to play. Sign in to rate, review, earn karma and climb the board.</p>
     <form class="search games-search" action="/search" method="get" role="search">
       <input name="q" type="search" placeholder="Search games, kinds, keywords" aria-label="Search games" autocomplete="off" maxlength="200" required>
       <input type="hidden" name="t" value="games">
       <button type="submit">Search</button>
     </form>
-    <p class="games-actions"><a class="btn" href="/games/random">Surprise me</a> <a class="btn-ghost" href="#games-${shelves[0]?.id ?? 'puzzles'}">Browse all games</a> <a class="btn-ghost" href="/games/daily">The Daily Round</a> <a class="btn-ghost" href="/games/submit">Submit a game</a></p>
+    <p class="games-actions"><a class="btn" href="/games/random">Surprise me</a> <a class="btn-ghost" href="#games-${shelves[0]?.id ?? 'puzzles'}">Browse all games</a> <a class="btn-ghost" href="/games/leaderboard">Leaderboard</a> <a class="btn-ghost" href="/games/submit">Submit a game</a></p>
   </div>
-  <div class="games-stack" aria-hidden="true">${stack.map((g, i) => `<a class="tilt tilt-${i}" href="${esc(g.url)}" tabindex="-1" title="${esc(g.name)}">${gameCover(g, 'lg')}</a>`).join('')}</div>
+  <div class="games-stack" aria-hidden="true">${stack.map((g, i) => `<a class="tilt tilt-${i}" href="${esc(gamePath(g))}" tabindex="-1" title="${esc(g.name)}">${gameCover(g, 'lg')}</a>`).join('')}</div>
 </section>
 <nav class="games-tiles" aria-label="Game shelves">
-${shelves.map((s) => `  <a class="games-tile tile-${s.id}" href="#games-${s.id}"><b>${esc(s.name)}</b><span>${s.games.length} games</span></a>`).join('\n')}
+${featured.length ? '  <a class="games-tile tile-featured" href="#games-featured"><b>Featured</b><span>' + featured.length + ' games</span></a>\n' : ''}${shelves.map((s) => `  <a class="games-tile tile-${s.id}" href="#games-${s.id}"><b>${esc(s.name)}</b><span>${s.games.length} games</span></a>`).join('\n')}
   <a class="games-tile tile-random" href="/games/random"><b>Surprise me</b><span>a random game</span></a>
 </nav>
+${featured.length ? `<section class="games-shelf games-featured" id="games-featured"><header><h2>Featured</h2><p>Makers' games, featured for life. <a href="/games/submit">Feature yours →</a></p></header><ul class="games-grid">${featured.map((g) => gameCard(g, stat(g))).join('')}</ul></section>` : ''}
+<div class="games-columns">
+${ranked('games-trending', 'Trending this week', 'Most upvoted, rated and talked about in the last 7 days.', trending)}
+${ranked('games-top', 'Top rated', 'Best average rating from signed-in players.', topRated)}
+${players}
+</div>
 ${shelves
   .map(
     (s) => `<section class="games-shelf" id="games-${s.id}">
   <header><h2>${esc(s.name)}</h2><p>${esc(s.about)}</p></header>
-  <ul class="games-grid">${s.games.map(gameCard).join('')}</ul>
+  <ul class="games-grid">${s.games.map((g) => gameCard(g, stat(g))).join('')}</ul>
 </section>`,
   )
   .join('\n')}
 ${searches.length ? `<section class="games-searches"><h2>Popular searches</h2><ul class="games-pills">${searches.map((k) => `<li><a href="/search?q=${encodeURIComponent(k)}&amp;t=games">${esc(k)}</a></li>`).join('')}</ul></section>` : ''}
 <section class="games-maker">
-  <div><p class="kicker">For makers</p><h2>Made a browser game?</h2><p>Get it in front of players here. Free: paste its address, we fill in the rest, a person reviews it.</p></div>
+  <div><p class="kicker">For makers</p><h2>Made a browser game?</h2><p>List it free with our badge on your page, or feature it for life for $${FEATURED_USD}. Paste its address, we fill in the rest, a person reviews it, and you earn karma.</p></div>
   <p><a class="btn btn-lg" href="/games/submit">Submit a game</a></p>
 </section>
 <div class="games-signup">${gamesSubscribeForm()}</div>
@@ -1886,31 +1936,209 @@ ${searches.length ? `<section class="games-searches"><h2>Popular searches</h2><u
   })
 }
 
+// ---------------------------------------------------------------- the community on each game's page
+
+export type CommunityMember = { sub: string; name: string; karma: number; level: string }
+export type CommunityView = {
+  stats: GameStats
+  mine: { stars: number | null; upvoted: boolean }
+  thread: Comment[]
+  me: CommunityMember | null
+  reviewers: Array<{ sub: string; name: string; karma: number; level: string; score: number }>
+  notice?: string
+  error?: string
+  /** Badges just earned, for the toast. */
+  earned?: Array<{ emoji: string; label: string }>
+}
+
+const playerHref = (sub: string) => `/games/players/${encodeURIComponent(sub)}`
+const signinHref = (path: string) => `/signin?next=${encodeURIComponent(path)}`
+
+function commentItem(c: Comment, path: string, me: CommunityMember | null, slug: string): string {
+  const vote = (value: number, label: string, pressed: boolean) =>
+    `<form method="post" action="/games/comments/${esc(c.id)}/vote" class="gc-vote"><input type="hidden" name="value" value="${pressed ? 0 : value}"><input type="hidden" name="back" value="${esc(path)}"><button type="submit" aria-pressed="${pressed}" aria-label="${label}" title="${label}"${!me || me.sub === c.sub ? ' disabled' : ''}>${value > 0 ? '▲' : '▼'}</button></form>`
+  const body = c.removed ? '<p class="gc-body muted">[removed by its author]</p>' : `<p class="gc-body">${esc(c.body)}</p>`
+  const actions = c.removed
+    ? ''
+    : `<div class="gc-actions">${vote(1, 'Upvote', c.mine > 0)}<span class="gc-score" title="${c.up} up, ${c.down} down">${c.score}</span>${vote(-1, me && me.karma < DOWNVOTE_KARMA ? `Downvoting opens at ${DOWNVOTE_KARMA} karma` : 'Downvote', c.mine < 0)}${
+        me
+          ? `<details class="gc-reply"><summary>Reply</summary><form method="post" action="/games/${esc(slug)}/comments" class="gc-form"><input type="hidden" name="parentId" value="${esc(c.id)}"><textarea name="body" rows="3" maxlength="2000" required aria-label="Your reply"></textarea><button type="submit" class="btn-ghost">Reply</button></form></details>`
+          : `<a class="gc-link" href="${esc(signinHref(`${path}#c-${c.id}`))}">Sign in to reply</a>`
+      }${me?.sub === c.sub ? `<form method="post" action="/games/comments/${esc(c.id)}/remove" class="gc-vote"><input type="hidden" name="back" value="${esc(path)}"><button type="submit" class="gc-link">Remove</button></form>` : ''}</div>`
+  const inner = `<div class="gc-meta"><a href="${esc(playerHref(c.sub))}">${esc(c.name)}</a> <span class="gc-level">${esc(c.authorLevel)}</span> <span class="muted">${c.authorKarma.toLocaleString('en-US')} karma · ${esc(ago(c.createdAt))}</span></div>${body}${actions}`
+  const replies = c.replies.length ? `<ol class="gc-thread">${c.replies.map((r) => commentItem(r, path, me, slug)).join('')}</ol>` : ''
+  return `<li class="gc-comment${c.folded ? ' is-folded' : ''}" id="c-${esc(c.id)}">${c.folded ? `<details><summary>Folded: scored ${c.score}. Show it</summary>${inner}</details>` : inner}${replies}</li>`
+}
+
+/** Ratings, upvotes, reviews and comments for one game, shown on its page. */
+export function gameCommunitySection(game: GameSite, path: string, v: CommunityView): string {
+  const slug = gameSlug(game)
+  const s = v.stats
+  const take = v.me
+    ? `<div class="gc-take">
+  <form method="post" action="/games/${esc(slug)}/rate" class="gc-rate">
+    <fieldset class="stars-input"><legend>Your rating${v.mine.stars ? `: ${v.mine.stars} of 5` : ''}</legend>${[5, 4, 3, 2, 1].map((n) => `<input type="radio" id="star-${n}" name="stars" value="${n}"${v.mine.stars === n ? ' checked' : ''} required><label for="star-${n}" title="${n} star${n > 1 ? 's' : ''}">★</label>`).join('')}</fieldset>
+    <button type="submit" class="btn-ghost">${v.mine.stars ? 'Change rating' : 'Rate it'}</button>
+  </form>
+  <form method="post" action="/games/${esc(slug)}/upvote" class="gc-up"><input type="hidden" name="on" value="${v.mine.upvoted ? 0 : 1}"><button type="submit" class="gc-upvote${v.mine.upvoted ? ' is-on' : ''}" aria-pressed="${v.mine.upvoted}">▲ ${v.mine.upvoted ? 'Upvoted' : 'Upvote'}</button></form>
+  <p class="gc-me">Signed in as <a href="${esc(playerHref(v.me.sub))}">${esc(v.me.name)}</a> · <b>${v.me.karma.toLocaleString('en-US')} karma</b> · ${esc(v.me.level)}</p>
+</div>`
+    : `<div class="gc-take gc-signin"><p><b>Rate it, upvote it, review it.</b> Every rating and review earns karma, badges and a place on the <a href="/games/leaderboard">leaderboard</a>.</p><p><a class="btn" href="${esc(signinHref(`${path}#community`))}">Sign in with CoinPay</a> <span class="muted">or from a terminal: <code>pit login</code>, then <code>pit games rate ${esc(slug)} 5</code></span></p></div>`
+  const toast = v.earned?.length ? `<p class="gc-toast" role="status">New badge${v.earned.length > 1 ? 's' : ''}: ${v.earned.map((b) => `${esc(b.emoji)} ${esc(b.label)}`).join(', ')}</p>` : ''
+  return `<section class="game-community" id="community">
+<div class="gc-summary">
+  <div class="gc-big"><b>${s.rating !== null ? s.rating.toFixed(1) : '–'}</b><span class="gc-stars" aria-label="${s.rating ?? 0} out of 5">${s.rating !== null ? starsText(s.rating) : '☆☆☆☆☆'}</span><span>${s.ratings} rating${s.ratings === 1 ? '' : 's'}</span></div>
+  <div class="gc-big"><b>▲ ${s.upvotes}</b><span>upvote${s.upvotes === 1 ? '' : 's'}</span></div>
+  <div class="gc-big"><b>${s.comments}</b><span>comment${s.comments === 1 ? '' : 's'}</span></div>
+</div>
+${toast}${v.notice ? `<p class="notice" role="status">${esc(v.notice)}</p>` : ''}${v.error ? `<p class="notice notice-error" role="alert">${esc(v.error)}</p>` : ''}
+${take}
+<div class="gc-layout">
+<div>
+<h2 id="comments">Reviews and comments</h2>
+${v.me ? `<form method="post" action="/games/${esc(slug)}/comments" class="gc-form gc-new"><label for="gc-body">Write a review <span class="muted">(${KARMA.review} karma for your first review of a game, 40 characters or more)</span></label><textarea id="gc-body" name="body" rows="4" maxlength="2000" required placeholder="What is it like to play? What should a new player know?"></textarea><button type="submit" class="btn">Post</button></form>` : ''}
+${v.thread.length ? `<ol class="gc-thread gc-root">${v.thread.map((c) => commentItem(c, path, v.me, slug)).join('')}</ol>` : `<p class="muted">No reviews yet. ${v.me ? 'Be the first: it earns the First review badge.' : `<a href="${esc(signinHref(`${path}#community`))}">Sign in</a> and be the first.`}</p>`}
+</div>
+<aside class="gc-aside">
+${v.reviewers.length ? `<h3>Top reviewers</h3><ol class="karma-mini">${v.reviewers.map((r) => `<li><a href="${esc(playerHref(r.sub))}">${esc(r.name)}</a><span class="gc-level">${esc(r.level)}</span><b>${r.score >= 0 ? '+' : ''}${r.score}</b></li>`).join('')}</ol>` : ''}
+<h3>Karma</h3>
+<ul class="karma-rules"><li>Rate a game <b>+${KARMA.rate}</b></li><li>Upvote a game <b>+${KARMA.upvote}</b></li><li>First review of a game <b>+${KARMA.review}</b></li><li>Comment or reply <b>+${KARMA.reply}</b></li><li>Your comment upvoted <b>+${KARMA.commentUpvoted}</b></li><li>Your game listed <b>+${KARMA.gameApproved}</b></li></ul>
+<p><a href="/games/karma">How karma works</a> · <a href="/games/leaderboard">Leaderboard</a></p>
+</aside>
+</div>
+</section>`
+}
+
+/** pit.world/games/<slug> for a game played on its own site (and every approved maker's game). */
+export function gameLandingPage(game: GameSite, others: GameSite[], community: string): string {
+  const path = gamePath(game)
+  const more = others.filter((g) => g.url !== game.url).slice(0, 4)
+  return docPage({
+    title: `${game.name}: play, rate and review · pit.world games`,
+    description: `${game.about} Play it free, read reviews, rate it and earn karma on pit.world games.`,
+    path,
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; ${esc(game.name)}</p>
+<section class="games-hero game-landing">
+  <a class="games-hero-art" href="${esc(game.url)}" tabindex="-1">${gameCover(game, 'xl')}</a>
+  <div class="games-hero-text">
+    <p class="kicker">${game.featured ? 'Featured · ' : ''}${esc(game.kind)}</p>
+    <h1>${esc(game.name)}</h1>
+    <p class="game-meta">${esc(game.host)}</p>
+    <p class="lede">${esc(game.about)}</p>
+    <p class="games-actions"><a class="btn btn-lg" href="${esc(game.url)}" rel="noopener">${esc(playLabel(game))}</a> <a class="btn-ghost" href="#community">Rate and review</a></p>
+  </div>
+</section>
+${community}
+${more.length ? `<section class="games-shelf"><header><h2>More games</h2><p><a href="/games">All games →</a></p></header><ul class="games-grid">${more.map((g) => gameCard(g)).join('')}</ul></section>` : ''}`,
+  })
+}
+
+// ---------------------------------------------------------------- leaderboard, players, karma
+
+export function gameLeaderboardPage(top: Top, view: { board: string; period: string; me?: { name: string; rank: number | null; display: string } | null }): string {
+  const boards = top.sides.flatMap((s) => s.boards)
+  const periodName: Record<string, string> = { week: 'This week', month: 'This month', all: 'All time', day: 'Today' }
+  const tab = (href: string, label: string, on: boolean) => `<a href="${esc(href)}"${on ? ' aria-current="page" class="is-on"' : ''}>${esc(label)}</a>`
+  return docPage({
+    title: `${top.board.label} · pit.world games leaderboard`,
+    description: 'The pit.world games leaderboard: karma, reviews, ratings, upvotes and streaks, by week, month and all time. Earn badges and climb it.',
+    path: '/games/leaderboard',
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; Leaderboard</p>
+<h1>Leaderboard</h1>
+<p class="lede">Karma comes from rating, reviewing and being upvoted. <a href="/games/karma">How karma works →</a></p>
+<nav class="lb-tabs" aria-label="Boards">${boards.map((b) => tab(`/games/leaderboard?board=${b.id}&period=${view.period}`, b.label, b.id === top.board.id)).join('')}</nav>
+<nav class="lb-tabs lb-periods" aria-label="Period">${top.periods.map((p) => tab(`/games/leaderboard?board=${top.board.id}&period=${p}`, periodName[p] ?? p, p === top.period)).join('')}</nav>
+${view.me ? `<p class="gc-me">You: <b>${view.me.rank ? `#${view.me.rank}` : 'not ranked yet'}</b> · ${esc(view.me.display)}</p>` : ''}
+${top.rows.length ? `<ol class="lb-table">${top.rows.map((r) => `<li><span class="rank-n">${r.rank ?? '–'}</span><a href="${esc(playerHref(r.id))}">${esc(r.name)}</a><span class="karma-badges">${r.badges.slice(0, 6).map((b) => `<span title="${esc(b.label)}">${esc(b.emoji)}</span>`).join('')}</span>${r.streak > 1 ? `<span class="lb-streak" title="${r.streak}-day streak">🔥 ${r.streak}</span>` : '<span></span>'}<b>${esc(r.display)}</b></li>`).join('')}</ol>` : '<p class="muted">Nobody on this board yet. Sign in, rate a game and you are on it.</p>'}
+<p><a href="/games">Back to the games</a></p>`,
+  })
+}
+
+export function gamePlayerPage(p: { sub: string; name: string; karma: number; level: { name: string; min: number; next: { name: string; min: number } | null }; profile: Profile | null; recent: Array<{ slug: string; id: string; body: string; createdAt: number }> }, gameName: (slug: string) => string, isMe: boolean): string {
+  const earned = new Map((p.profile?.badges ?? []).map((b) => [b.id, b]))
+  const ranks = p.profile?.ranks ?? {}
+  const rank = (board: string) => ranks[board]?.week ?? ranks[board]?.all
+  return docPage({
+    title: `${p.name} · pit.world games`,
+    description: `${p.name}: ${p.karma} karma, ${p.level.name} on pit.world games.`,
+    path: playerHref(p.sub),
+    noindex: true,
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap games-player',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; <a href="/games/leaderboard">Players</a> &gt; ${esc(p.name)}</p>
+<h1>${esc(p.name)}${isMe ? ' <span class="muted">(you)</span>' : ''}</h1>
+<div class="gc-summary">
+  <div class="gc-big"><b>${p.karma.toLocaleString('en-US')}</b><span>karma</span></div>
+  <div class="gc-big"><b>${esc(p.level.name)}</b><span>level</span></div>
+  <div class="gc-big"><b>${p.profile?.streak ?? 0}</b><span>day streak (best ${p.profile?.bestStreak ?? 0})</span></div>
+  <div class="gc-big"><b>${rank('karma') ? `#${rank('karma')}` : '–'}</b><span>karma rank</span></div>
+</div>
+${p.level.next ? `<p class="level-progress"><label for="lvl">${p.level.next.min - p.karma} karma to ${esc(p.level.next.name)}</label><progress id="lvl" max="${p.level.next.min - p.level.min}" value="${Math.max(0, p.karma - p.level.min)}"></progress></p>` : '<p>Top level reached: Hall of Fame.</p>'}
+<h2>Badges</h2>
+<ul class="badge-grid">${GAME_BADGES.map((b) => `<li class="${earned.has(b.id) ? 'is-earned' : 'is-locked'}"><span class="badge-emoji">${esc(b.emoji ?? '🏅')}</span><b>${esc(b.label ?? b.id)}</b><span>${esc(b.describe ?? '')}</span></li>`).join('')}</ul>
+<h2>Recent comments</h2>
+${p.recent.length ? `<ul class="games-more">${p.recent.map((r) => `<li><a href="/games/${esc(r.slug)}#c-${esc(r.id)}">${esc(gameName(r.slug))}</a> <span class="muted">${esc(ago(r.createdAt))}</span><br>${esc(r.body.slice(0, 200))}${r.body.length > 200 ? '…' : ''}</li>`).join('')}</ul>` : '<p class="muted">No comments yet.</p>'}`,
+  })
+}
+
+export function gameKarmaPage(): string {
+  const rows: Array<[string, number]> = [
+    ['Rate a game (once per game)', KARMA.rate],
+    ['Upvote a game (once per game)', KARMA.upvote],
+    ['Your first review of a game (40 characters or more)', KARMA.review],
+    ['A comment or reply', KARMA.reply],
+    ['Someone upvotes your comment', KARMA.commentUpvoted],
+    ['Someone downvotes your comment', KARMA.commentDownvoted],
+    ['A game you submitted is listed', KARMA.gameApproved],
+    ['You feature a game', KARMA.featured],
+  ]
+  return docPage({
+    title: 'Karma, levels and badges · pit.world games',
+    description: 'How karma works on pit.world games: what earns it, the levels from Newcomer to Hall of Fame, and every badge.',
+    path: '/games/karma',
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap games-submit-wrap',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; Karma</p>
+<h1>Karma</h1>
+<p class="lede">Karma is your standing on pit.world games. You earn it by playing your part: rating, reviewing, and writing things other players upvote. It ranks you on the <a href="/games/leaderboard">leaderboard</a>, raises your level and unlocks badges.</p>
+<h2>What earns it</h2>
+<table class="karma-table"><tbody>${rows.map(([what, n]) => `<tr><td>${esc(what)}</td><td><b>${n > 0 ? '+' : ''}${n}</b></td></tr>`).join('')}</tbody></table>
+<p class="muted">Karma from your own posts is capped at 30 a day; votes from other players are not. Undoing and redoing a rating or upvote never earns twice.</p>
+<h2>Levels</h2>
+<ol class="karma-levels">${LEVELS.map((l) => `<li><b>${esc(l.name)}</b> <span class="muted">${l.min}+ karma</span></li>`).join('')}</ol>
+<h2>What karma unlocks</h2>
+<ul><li>Downvoting comments opens at ${DOWNVOTE_KARMA} karma (upvoting is open to everyone signed in).</li><li>Your level shows beside your name on every comment.</li><li>Comments that fall to ${FOLD_SCORE} are folded away.</li></ul>
+<h2>Badges</h2>
+<ul class="badge-grid">${GAME_BADGES.map((b) => `<li class="is-earned"><span class="badge-emoji">${esc(b.emoji ?? '🏅')}</span><b>${esc(b.label ?? b.id)}</b><span>${esc(b.describe ?? '')}</span></li>`).join('')}</ul>
+<p><a class="btn" href="/games">Play and earn</a> <a class="btn-ghost" href="/games/leaderboard">Leaderboard</a></p>`,
+  })
+}
+
+// ---------------------------------------------------------------- submitting and owning games
+
 export type GameSubmitView = {
-  values?: { url?: string; name?: string; about?: string; kind?: string; email?: string }
+  values?: { url?: string; name?: string; about?: string; kind?: string; email?: string; tier?: string }
   errors?: Record<string, string>
   notice?: string
   prefilled?: 'ai' | 'page'
+  /** Who is signed in; null shows the sign-in step instead of the form. */
+  me?: { name: string } | null
 }
 
-/** pit.world/games/submit: submit a browser game. Email required and confirmed; the page fills the rest in. */
+/** pit.world/games/submit: a signed-in account submits a browser game, free with our badge or featured for $9. */
 export function gameSubmitPage(kinds: readonly string[], view: GameSubmitView = {}): string {
   const v = view.values ?? {}
   const e = view.errors ?? {}
   const err = (k: string) => (e[k] ? `<p class="field-error" id="err-${k}">${esc(e[k])}</p>` : '')
   const aria = (k: string) => (e[k] ? ` aria-invalid="true" aria-describedby="err-${k}"` : '')
-  return docPage({
-    title: 'Submit a browser game to pit.world/games',
-    description: 'Made a browser game? Submit it to pit.world/games: paste its address, we fill in the rest, a person reviews it. Free.',
-    path: '/games/submit',
-    bodyClass: 'games-hub',
-    mainClass: 'games-wrap games-submit-wrap',
-    head: '<script type="module" src="/games-submit.js"></script>',
-    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; Submit a game</p>
-<h1>Submit a browser game</h1>
-<p class="lede">Free. Paste the address where it plays and we read the page to fill in the rest; change anything before you send it. We email you a link to confirm, a person reviews it, and we email you again when it is listed on <a href="/games">pit.world/games</a>.</p>
-${view.notice ? `<p class="notice" role="status">${esc(view.notice)}</p>` : ''}
-<form class="game-submit" method="post" action="/games/submit" data-game-submit novalidate>
+  const tier = v.tier === 'featured' ? 'featured' : 'free'
+  const form = view.me
+    ? `<form class="game-submit" method="post" action="/games/submit" data-game-submit novalidate>
+  <p class="gc-me">Submitting as <b>${esc(view.me.name)}</b>. Your game, its karma and its badge go on this account.</p>
   <label for="gs-url">Where it plays</label>
   <div class="game-submit-row">
     <input id="gs-url" name="url" type="url" inputmode="url" placeholder="https://yourgame.example" value="${esc(v.url ?? '')}" maxlength="500" required${aria('url')}>
@@ -1927,21 +2155,39 @@ ${view.notice ? `<p class="notice" role="status">${esc(view.notice)}</p>` : ''}
   <label for="gs-kind">Kind</label>
   <select id="gs-kind" name="kind" required${aria('kind')}><option value="">Pick one</option>${kinds.map((k) => `<option${k === v.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
   ${err('kind')}
+  <fieldset class="tier-pick"${aria('tier')}><legend>How to list it</legend>
+    <label class="tier"><input type="radio" name="tier" value="free"${tier === 'free' ? ' checked' : ''}><span><b>Free</b> Put our badge on your game's page, linking back to its pit.world page. We check it before review and daily after; take it down and the listing goes.</span></label>
+    <label class="tier"><input type="radio" name="tier" value="featured"${tier === 'featured' ? ' checked' : ''}><span><b>Featured, $${FEATURED_USD} once, for life</b> No badge needed. A Featured ribbon, the Featured shelf, turns as Today's pick, and +${KARMA.featured} karma. Paid by CoinPay invoice.</span></label>
+  </fieldset>
+  ${err('tier')}
   <label for="gs-email">Your email <span class="muted">(required, never shown)</span></label>
   <input id="gs-email" name="email" type="email" autocomplete="email" value="${esc(v.email ?? '')}" maxlength="254" required${aria('email')}>
   ${err('email')}
   <input class="hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
   <p><button type="submit" name="intent" value="submit" class="btn btn-lg">Submit the game</button></p>
-</form>
-<p class="muted">We use the email only to confirm the submission and to tell you when it is listed. Games must play in a browser at a public https address. From a script: <code>POST /api/games/submit</code> with <code>url</code>, <code>name</code>, <code>about</code>, <code>kind</code> and <code>email</code>; <code>GET /api/games/prefill?url=…</code> returns the suggested fields.</p>`,
+</form>`
+    : `<div class="gc-take gc-signin"><p><b>Sign in to submit a game.</b> Your game, the karma it earns (+${KARMA.gameApproved} when it is listed) and its badge belong to your pit.world account.</p><p><a class="btn btn-lg" href="${esc(signinHref('/games/submit'))}">Sign in with CoinPay</a> <span class="muted">or from a terminal: <code>pit login</code></span></p></div>`
+  return docPage({
+    title: 'Submit a browser game to pit.world/games',
+    description: `Made a browser game? List it on pit.world/games free with our badge, or featured for life for $${FEATURED_USD}. Paste its address, we fill in the rest, a person reviews it.`,
+    path: '/games/submit',
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap games-submit-wrap',
+    head: '<script type="module" src="/games-submit.js"></script>',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; Submit a game</p>
+<h1>Submit a browser game</h1>
+<p class="lede">Paste the address where it plays and we read the page to fill in the rest; change anything before you send it. We email you a link to confirm, then the game waits for its badge (free) or its $${FEATURED_USD} (featured), then a person reviews it. Track it all on <a href="/games/mine">My games</a>.</p>
+${view.notice ? `<p class="notice" role="status">${esc(view.notice)}</p>` : ''}
+${form}
+<p class="muted">We use the email only to confirm the submission and to tell you how it goes. Games must play in a browser at a public https address. From a script, signed in with <code>pit login</code>: <code>POST /api/games/submit</code> with <code>url</code>, <code>name</code>, <code>about</code>, <code>kind</code>, <code>email</code> and <code>tier</code>; <code>GET /api/games/prefill?url=…</code> suggests the fields.</p>`,
   })
 }
 
 /** After a submission, and after its confirmation link. */
 export function gameSubmitDonePage(state: 'sent' | 'confirmed' | 'expired', name?: string): string {
   const copy = {
-    sent: ['Check your email', `We sent a confirmation link${name ? ` for ${esc(name)}` : ''}. Click it within 48 hours to send the game for review; nothing happens before that.`],
-    confirmed: ['Thanks, it is in review', `${name ? esc(name) : 'Your game'} is confirmed and waiting for a person to review it. We email you when it is listed.`],
+    sent: ['Check your email', `We sent a confirmation link${name ? ` for ${esc(name)}` : ''}. Click it within 48 hours; then add the badge or pay the featured listing from <a href="/games/mine">My games</a>.`],
+    confirmed: ['Email confirmed', `${name ? esc(name) : 'Your game'} is confirmed. Next: add the badge or pay the featured listing on <a href="/games/mine">My games</a>, and a person reviews it.`],
     expired: ['That link has expired', 'Confirmation links work once and last 48 hours. Submit the game again and we send a new one.'],
   }[state]
   return docPage({
@@ -1953,8 +2199,62 @@ export function gameSubmitDonePage(state: 'sent' | 'confirmed' | 'expired', name
     mainClass: 'games-wrap games-submit-wrap',
     body: `<h1>${copy[0]}</h1>
 <p class="lede">${copy[1]}</p>
-<p class="games-actions"><a class="btn" href="/games">Back to the games</a> <a class="btn-ghost" href="/games/submit">Submit another</a></p>`,
+<p class="games-actions"><a class="btn" href="/games/mine">My games</a> <a class="btn-ghost" href="/games">Back to the games</a></p>`,
   })
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  unconfirmed: 'Confirm your email',
+  waiting: 'Waiting for the badge or payment',
+  pending: 'In review',
+  approved: 'Listed',
+  rejected: 'Not accepted',
+  unlisted: 'Unlisted: badge missing',
+}
+
+/** pit.world/games/mine: the signed-in account's games, their badges and the featured upgrade. */
+export function myGamesPage(rows: Submission[], view: { notice?: string; error?: string; checkout: boolean; site?: string }): string {
+  const site = view.site ?? SITE
+  const item = (s: Submission) => {
+    const needsBadge = !s.featured && s.status !== 'rejected'
+    const badge = needsBadge
+      ? `<details class="mine-badge"${s.status === 'waiting' || s.status === 'unlisted' ? ' open' : ''}><summary>Your badge${s.badge_at ? ` · seen ${esc(ago(s.badge_at))}` : ' · not seen yet'}</summary>
+  <p>Paste this into ${esc(s.url)}'s HTML (not added by script), then check it:</p>
+  <p class="badge-preview"><img src="/games/badge/${esc(s.slug)}.svg" alt="" width="180" height="40"></p>
+  <textarea readonly rows="3" aria-label="Badge HTML">${esc(badgeSnippet(s.slug, s.name, site))}</textarea>
+  <form method="post" action="/games/mine/${esc(s.id)}/badge"><button type="submit" class="btn-ghost"${s.status === 'unconfirmed' ? ' disabled' : ''}>Check my badge</button></form>
+</details>`
+      : ''
+    const feature =
+      !s.featured && s.status !== 'rejected' && s.status !== 'unconfirmed'
+        ? `<form method="post" action="/games/mine/${esc(s.id)}/feature" class="mine-feature"><button type="submit" class="btn"${view.checkout ? '' : ' disabled'}>Feature it for life: $${FEATURED_USD}</button>${view.checkout ? '' : ' <span class="muted">Checkout is unavailable right now.</span>'}</form>`
+        : ''
+    return `<li class="mine-item status-${esc(s.status)}">
+  <div class="mine-head"><b>${s.status === 'approved' ? `<a href="/games/${esc(s.slug)}">${esc(s.name)}</a>` : esc(s.name)}</b>${s.featured ? ' <span class="ribbon-inline">Featured</span>' : ''} <span class="status-pill">${esc(STATUS_LABEL[s.status] ?? s.status)}</span></div>
+  <p class="muted">${esc(s.url)} · ${esc(s.kind)} · ${s.tier === 'featured' ? `featured ($${FEATURED_USD})` : 'free with badge'}${s.badge_misses ? ` · badge missed ${s.badge_misses} check${s.badge_misses > 1 ? 's' : ''}` : ''}</p>
+  ${badge}${feature}
+</li>`
+  }
+  return docPage({
+    title: 'My games · pit.world games',
+    description: 'Your submitted games on pit.world: status, badge and featured listing.',
+    path: '/games/mine',
+    noindex: true,
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap games-submit-wrap',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; My games</p>
+<h1>My games</h1>
+${view.notice ? `<p class="notice" role="status">${esc(view.notice)}</p>` : ''}${view.error ? `<p class="notice notice-error" role="alert">${esc(view.error)}</p>` : ''}
+${rows.length ? `<ul class="mine-list">${rows.map(item).join('')}</ul>` : '<p class="muted">No games yet.</p>'}
+<p class="games-actions"><a class="btn" href="/games/submit">Submit a game</a> <a class="btn-ghost" href="/games">Back to the games</a></p>`,
+  })
+}
+
+/** The badge makers put on their game pages: a small SVG (our own, static, no script). */
+export function gameBadgeSvg(name: string): string {
+  const x = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!)
+  const label = name.length > 22 ? `${name.slice(0, 21)}…` : name
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="40" viewBox="0 0 180 40" role="img" aria-label="${x(name)} on pit.world games"><rect width="180" height="40" rx="9" fill="#0c0917"/><rect x="1" y="1" width="178" height="38" rx="8" fill="none" stroke="#a6ff1a" stroke-opacity=".6"/><circle cx="20" cy="20" r="10" fill="none" stroke="#a6ff1a" stroke-width="2"/><path d="M14 22c2 4 10 4 12 0" fill="none" stroke="#a6ff1a" stroke-width="2" stroke-linecap="round"/><circle cx="23.5" cy="16.5" r="1.6" fill="#a6ff1a"/><path d="M14.5 16.5h3.5" stroke="#a6ff1a" stroke-width="2" stroke-linecap="round"/><text x="38" y="17" fill="#a29bbd" font-family="ui-monospace,Menlo,monospace" font-size="9">PLAY ON PIT.WORLD</text><text x="38" y="30" fill="#f1eefb" font-family="system-ui,sans-serif" font-size="12" font-weight="700">${x(label)}</text></svg>`
 }
 
 /**
@@ -1987,46 +2287,50 @@ export function gameShotPage(game: GameSite): string {
 </html>`
 }
 
-/** pit.world/games/<slug>: one arcade game (public/game-<slug>.js on public/game-kit.js), its best score and the opt-in. */
-export function gamePlayPage(game: GameSite, others: GameSite[]): string {
-  const more = others.filter((g) => g.url !== game.url).slice(0, 6)
+/** pit.world/games/<slug>: one arcade game (public/game-<slug>.js on public/game-kit.js), its best score, the community and the opt-in. */
+export function gamePlayPage(game: GameSite, others: GameSite[], community = ''): string {
+  const more = others.filter((g) => g.url !== game.url).slice(0, 4)
   return docPage({
     title: `${game.name}: a free daily game · pit.world games`,
-    description: `${game.about} Free, no account. Get the daily game by email.`,
+    description: `${game.about} Free, no account to play. Rate it, review it and earn karma.`,
     path: `/games/${game.slug}`,
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap',
     head: `<script type="module" src="/game-${esc(game.slug)}.js"></script><script type="module" src="/games.js"></script>`,
     body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; ${esc(game.name)}</p>
 <h1>${esc(game.name)}</h1>
 <p class="lede">${esc(game.about)}</p>
-<section class="games-play arcade" data-game="${esc(game.slug)}">
+<section class="games-play arcade" data-game="${esc(game.slug)}" id="play">
   <p class="muted">${esc(game.kind)} · today's puzzle is the same for everyone. ${esc(game.howTo ?? '')}</p>
   <p data-game-status role="status" aria-live="polite">Loading…</p>
   <div class="games-content" data-game-area><noscript><p>Turn on JavaScript to play. You can still get the daily game by email below.</p></noscript></div>
   <p class="muted" data-game-best></p>
 </section>
+${community}
 ${gamesSubscribeForm()}
-<h2>More games</h2>
-<ul class="games-more">${more.map((g) => `<li><a href="${esc(g.url)}">${esc(g.name)}</a> <span class="muted">${esc(g.kind)}</span></li>`).join('')}</ul>
-<p><a href="/games">All games on pit.world →</a></p>`,
+${more.length ? `<section class="games-shelf"><header><h2>More games</h2><p><a href="/games">All games →</a></p></header><ul class="games-grid">${more.map((g) => gameCard(g)).join('')}</ul></section>` : ''}`,
   })
 }
 
-/** pit.world/games/daily: today's round, its leaderboard and the opt-in. public/games.js plays it against /api/games. */
-export function dailyRoundPage(topic?: string): string {
+/** pit.world/games/daily: today's round, its leaderboard, the community and the opt-in. public/games.js plays it against /api/games. */
+export function dailyRoundPage(topic?: string, community = ''): string {
   return docPage({
     title: 'The Daily Round: ten trivia questions a day · pit.world games',
-    description: 'Ten original trivia questions, one fresh round a day, and a daily leaderboard. Get the daily round by email.',
+    description: 'Ten original trivia questions, one fresh round a day, and a daily leaderboard. Rate it, review it, earn karma, and get the daily round by email.',
     path: '/games/daily',
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap',
     head: '<script type="module" src="/games.js"></script>',
     body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; The Daily Round</p>
 <h1>The Daily Round</h1>
-<section class="games-play" data-pf-games data-site="pit.world">
+<section class="games-play" data-pf-games data-site="pit.world" id="play">
   <p class="lede" data-game-topic>${topic ? `Today's theme: ${esc(topic)}` : 'Ten questions, a few minutes, a fresh round every day.'}</p>
   <p data-game-status role="status" aria-live="polite">Loading today's round…</p>
   <div class="games-content" data-game-content><noscript><p>Turn on JavaScript to play the daily round. You can still get it by email below.</p></noscript></div>
 </section>
 <h2>Today's leaderboard</h2>
 <ol class="games-board" data-game-leaderboard><li>Loading the board…</li></ol>
+${community}
 ${gamesSubscribeForm()}
 <p><a href="/games">All games on pit.world →</a></p>`,
   })
