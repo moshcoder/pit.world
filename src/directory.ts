@@ -120,6 +120,7 @@ export const FILED: Record<string, string[]> = {
   'datamart.pwa.pit.world': ['reference/public'],
   'getprivacycode.pwa.pit.world': ['computers/ai', 'computers/security'],
   'goingbroke.pwa.pit.world': ['business/payments'],
+  'hqdesign.pwa.pit.world': ['computers/software', 'computers/web-dev'],
   'hqvm.pwa.pit.world': ['computers/software'],
   'icemap.pwa.pit.world': ['news/alerts'],
   'media2markdown.pwa.pit.world': ['computers/software', 'news/transcription'],
