@@ -8,6 +8,7 @@ import { AGENTIC_CRM_HOST, agenticCrmRequest } from './agentic-crm.js'
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
 import { GAME_SITES, gameSites } from './game-sites.js'
+import { GameArt } from './game-art.js'
 import { GameSubmissions, prefillGame, SUBMIT_KINDS, type GamePrefill, type SubmitResult } from './game-submissions.js'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
@@ -30,7 +31,7 @@ import { Directory, directoryAdult, directoryAdultJson, directoryCategory, direc
 import { ADULT_SIGN_IN, DirectorySites } from './directory-sites.js'
 import { directoryGuidedPage, directorySite, directorySubmitPage } from './directory.js'
 import { createDefaultAi, createPageFetcher } from '@profullstack/bulk-submit'
-import { BULK_C0MPUTE_MODELS, BULK_CAPS, createDirectoryBulk, cspSafeGuided, cspSafeWidget, GUIDED_THEME, guidedScript, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
+import { BULK_C0MPUTE_MODELS, BULK_CAPS, createDirectoryBulk, iconFetcher, cspSafeGuided, cspSafeWidget, GUIDED_THEME, guidedScript, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
 import * as guidedUi from '@profullstack/bulk-submit/guided'
 import { SHARE_SCRIPT, SHARE_STYLES } from '@profullstack/bulk-submit/share'
 import { SHARE_CSS, SHARE_JS } from './share-row.js'
@@ -121,6 +122,10 @@ export type Deps = {
   gameSubmissions?: GameSubmissions
   /** Reads a game's page and suggests the submit form's fields (c0mpute AI first, paid fallback). */
   gamePrefill?: (url: string) => Promise<GamePrefill>
+  /** Screenshots and logos for the games (src/game-art.ts). */
+  gameArt?: GameArt
+  /** Run the game-art backfill a minute after start and daily (production only). */
+  gameArtSchedule?: boolean
   /** Bearer token for /api/admin/*; unset means the admin API is off. */
   adminToken?: string
   /** The W3BS network's sites, featured in results; defaults to the live list from w3bs.org. */
@@ -390,10 +395,18 @@ export function createApp(deps: Deps) {
   const games = deps.games
   /** Our games: the written list plus every *.pit.world site the directory files under Games. */
   const gameSubmissions = deps.gameSubmissions
+  const gameArt = deps.gameArt
   const currentGameSites = () => {
     const ours = gameSites(deps.directory ? directoryView(deps.directory).entries : [])
     const seen = new Set(ours.map((g) => g.host))
-    return [...ours, ...(gameSubmissions?.approved() ?? []).filter((g) => !seen.has(g.host) && (seen.add(g.host), true))]
+    const all = [...ours, ...(gameSubmissions?.approved() ?? []).filter((g) => !seen.has(g.host) && (seen.add(g.host), true))]
+    return gameArt ? gameArt.decorate(all) : all
+  }
+  // Backfill every game's screenshot and logo a minute after start, then daily (new and stale ones only).
+  if (gameArt && deps.gameArtSchedule) {
+    const run = () => void gameArt.backfill(currentGameSites()).then((r) => (r.captured || r.failed) && console.log(`game art: ${r.captured} captured, ${r.failed} failed, ${r.skipped} current`)).catch((e) => console.error('game art backfill failed', e))
+    setTimeout(run, 60_000).unref?.()
+    setInterval(run, 24 * 3600 * 1000).unref?.()
   }
   const submitError: Record<Exclude<SubmitResult, { ok: true }>['reason'], string> = {
     invalid: 'Some fields need another look.',
@@ -457,6 +470,8 @@ export function createApp(deps: Deps) {
     if (!gameSubmissions || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
     const row = await gameSubmissions.decide(c.req.param('id'), body.decision)
+    // A newly listed game gets its screenshot and logo straight away, in the background.
+    if (row?.status === 'approved' && gameArt) void gameArt.capture({ url: row.url, host: row.host, name: row.name, about: row.about, kind: row.kind }).catch(() => {})
     return row ? c.json(row, 200, { 'cache-control': 'no-store' }) : c.json({ error: 'no such confirmed submission, or decision is not approved/rejected' }, 404)
   })
   // pit.world/games: every game we run on pit.world (game-sites.ts), each with the daily-game email
@@ -469,6 +484,28 @@ export function createApp(deps: Deps) {
     return c.redirect(sites[Math.floor(Math.random() * sites.length)]?.url ?? '/games', 302)
   })
   app.get('/games/daily',(c) => c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic)))
+  // Game art (src/game-art.ts): screenshots and logos served from pit.world, so img-src 'self' allows them.
+  app.get('/games/art/:file', (c) => {
+    const path = gameArt?.path(c.req.param('file'))
+    if (!path) return c.notFound()
+    return c.body(readFileBytes(path), 200, { 'content-type': gameArt!.type(c.req.param('file')), 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' })
+  })
+  // What the screenshot worker loads for a game played here: the game page, noindex, open past the crawl gate.
+  app.get('/games/shot/:slug', (c) => {
+    c.header('x-robots-tag', 'noindex')
+    const slug = c.req.param('slug')
+    if (slug === 'daily') return c.html(dailyRoundPage(games?.round(pacificGameDate())?.topic))
+    const sites = currentGameSites()
+    const game = sites.find((g) => g.slug === slug)
+    return game ? c.html(gamePlayPage(game, sites)) : c.notFound()
+  })
+  app.post('/api/admin/games/art', async (c) => {
+    if (!gameArt || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
+    const body = (await c.req.json().catch(() => ({}))) as { force?: unknown; url?: unknown }
+    const sites = currentGameSites().filter((g) => typeof body.url !== 'string' || g.url === body.url)
+    const result = await gameArt.backfill(sites, { force: body.force === true })
+    return c.json({ ...result, games: sites.map((g) => ({ url: g.url, ...gameArt.get(g.url) })) }, 200, { 'cache-control': 'no-store' })
+  })
   app.get('/games/:slug', (c) => {
     const sites = currentGameSites()
     const game = sites.find((g) => g.slug === c.req.param('slug'))
@@ -1812,6 +1849,15 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   const prefillFetcher = createPageFetcher({ robots: false, timeoutMs: 10_000, maxBytes: 2_000_000 })
   const prefillAi = env.PIT_GAME_PREFILL_AI === 'off' ? null : createDefaultAi({ env, c0mpute: { models: BULK_C0MPUTE_MODELS, timeoutMs: 12_000, stallMs: 12_000 } })
   const gamePrefill = (url: string) => prefillGame(url, { fetcher: prefillFetcher, ai: prefillAi, aiTimeoutMs: 25_000 })
+  // Game screenshots go to the same c0mpute screenshot gateway web.fetch uses (C0MPUTE_SCREENSHOT_* or the speech gateway).
+  const artShotUrl = env.C0MPUTE_SCREENSHOT_URL ?? env.C0MPUTE_SPEECH_URL
+  const artShotToken = env.C0MPUTE_SCREENSHOT_TOKEN ?? env.C0MPUTE_SPEECH_TOKEN
+  const gameArt = new GameArt(env.PIT_GAME_ART_DIR ?? `${dataDir}/game-art`, {
+    screenshot: artShotUrl && artShotToken ? gatewayScreenshotter(artShotUrl, artShotToken) : null,
+    fetcher: prefillFetcher,
+    image: (url, maxBytes) => iconFetcher(fetch, maxBytes)(url),
+    site: env.PIT_SITE ?? 'https://pit.world',
+  })
   const listings = new Listings(env.PIT_LISTINGS_DB ?? `${dataDir}/listings.db`, liveVerifier(fetch, { resolve: (name) => registry.resolve(name), rootPem }), undefined, { mailer })
   ensurePublicDirectorySeeds(listings)
   // IndexNow: listing pages that are claimed, edited, written by pit.world or newly worth indexing.
@@ -1964,7 +2010,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     setTimeout(run, 30_000).unref()
     setInterval(run, 15 * 60_000).unref()
   }
-  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, gameSubmissions, gamePrefill, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
+  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', '/games/shot/', '/games/art/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, gameSubmissions, gamePrefill, gameArt, gameArtSchedule: env.PIT_GAME_ART !== 'off', listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
   // Every hour: start measurement windows that are ready, mark ended ones due and write their reports and drafts. Sends nothing.
   const hourly = () => {
     try {
