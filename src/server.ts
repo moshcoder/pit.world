@@ -8,13 +8,14 @@ import { AGENTIC_CRM_HOST, agenticCrmRequest } from './agentic-crm.js'
 import { VotePhrases } from './vote-phrases'
 import { Games, pacificGameDate } from './games.js'
 import { GAME_SITES, gameSites } from './game-sites.js'
+import { GameSubmissions, prefillGame, SUBMIT_KINDS, type GamePrefill, type SubmitResult } from './game-submissions.js'
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
 import { FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
-import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
+import { type RowTools, settingsPage, lookupCard, aboutPage, sharedResultPage, shareMissingPage, whyPage, botPage, statusPage, mcpsPage, type FoundMcp, groupsCard, buildPage, buildPlanPage, startPage, connectPage, errorPage, homePage, mediaPage, gamesPage, gamePlayPage, gameSubmitPage, gameSubmitDonePage, dailyRoundPage, mobileConfig, newsletterPage, offlinePage, subscribersAdminPage, openSearchXml, privacyPage, resultsPage, ringOpml, ringPage } from './html.js'
 import { lookupSearchTerms, parseLookup, runLookup } from './lookups.js'
 import { adminAuthorized, brandFor, Newsletter, normalizeSource, resendMailer } from './newsletter.js'
 import { createFormGuard } from '@profullstack/form-guard'
@@ -28,7 +29,8 @@ import { RingSync } from './ring-sync.js'
 import { Directory, directoryAdult, directoryAdultJson, directoryCategory, directoryHome, directoryJson, directoryNew, directoryPaths, directorySubcategory, seedDirectory, view as directoryView } from './directory.js'
 import { ADULT_SIGN_IN, DirectorySites } from './directory-sites.js'
 import { directoryGuidedPage, directorySite, directorySubmitPage } from './directory.js'
-import { BULK_CAPS, createDirectoryBulk, cspSafeGuided, cspSafeWidget, GUIDED_THEME, guidedScript, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
+import { createDefaultAi, createPageFetcher } from '@profullstack/bulk-submit'
+import { BULK_C0MPUTE_MODELS, BULK_CAPS, createDirectoryBulk, cspSafeGuided, cspSafeWidget, GUIDED_THEME, guidedScript, SHOT_FILE, shotType, SUBMIT_THEME, UNLIMITED_PREFIX } from './bulk-directory.js'
 import * as guidedUi from '@profullstack/bulk-submit/guided'
 import { SHARE_SCRIPT, SHARE_STYLES } from '@profullstack/bulk-submit/share'
 import { SHARE_CSS, SHARE_JS } from './share-row.js'
@@ -115,6 +117,10 @@ export type Deps = {
   publicDir?: string
   newsletter?: Newsletter
   games?: Games
+  /** Submitted browser games: confirmed by email, reviewed, then listed on /games. */
+  gameSubmissions?: GameSubmissions
+  /** Reads a game's page and suggests the submit form's fields (c0mpute AI first, paid fallback). */
+  gamePrefill?: (url: string) => Promise<GamePrefill>
   /** Bearer token for /api/admin/*; unset means the admin API is off. */
   adminToken?: string
   /** The W3BS network's sites, featured in results; defaults to the live list from w3bs.org. */
@@ -383,7 +389,76 @@ export function createApp(deps: Deps) {
   const newsletter = deps.newsletter
   const games = deps.games
   /** Our games: the written list plus every *.pit.world site the directory files under Games. */
-  const currentGameSites = () => gameSites(deps.directory ? directoryView(deps.directory).entries : [])
+  const gameSubmissions = deps.gameSubmissions
+  const currentGameSites = () => {
+    const ours = gameSites(deps.directory ? directoryView(deps.directory).entries : [])
+    const seen = new Set(ours.map((g) => g.host))
+    return [...ours, ...(gameSubmissions?.approved() ?? []).filter((g) => !seen.has(g.host) && (seen.add(g.host), true))]
+  }
+  const submitError: Record<Exclude<SubmitResult, { ok: true }>['reason'], string> = {
+    invalid: 'Some fields need another look.',
+    duplicate: 'That game is already listed or waiting for review.',
+    'too-many': 'That address already has three games waiting. Confirm or wait for those first.',
+    undeliverable: 'That email domain cannot receive mail. Use an address that can.',
+    failed: 'We could not send the confirmation email just now. Try again in a minute.',
+  }
+  const takenHost = (host: string) => currentGameSites().some((g) => g.host === host && g.host !== 'pit.world')
+  // Submit a game: email required and confirmed; "Fill in from the page" asks c0mpute AI (paid fallback).
+  app.get('/games/submit', (c) => c.html(gameSubmitPage(SUBMIT_KINDS, gameSubmissions?.enabled === false ? { notice: 'Submissions are paused right now. Try again later.' } : {})))
+  app.post('/games/submit', async (c) => {
+    const body = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>
+    const values = Object.fromEntries(['url', 'name', 'about', 'kind', 'email'].map((k) => [k, typeof body[k] === 'string' ? (body[k] as string) : ''])) as Record<string, string>
+    if (body.website) return c.html(gameSubmitDonePage('sent'))
+    if (await writeLimited(c, 'submit', body)) return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: 'Too many submissions from here. Try again shortly.' }), 429)
+    if (body.intent === 'prefill') {
+      if (!deps.gamePrefill) return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: 'Filling in from the page is off right now. Type the details in.' }))
+      try {
+        const p = await deps.gamePrefill(values.url!)
+        return c.html(gameSubmitPage(SUBMIT_KINDS, { values: { ...values, url: p.url, name: p.name || values.name, about: p.about || values.about, kind: p.kind || values.kind }, prefilled: p.via }))
+      } catch (error) {
+        return c.html(gameSubmitPage(SUBMIT_KINDS, { values, errors: { url: error instanceof Error ? error.message : 'We could not read that page.' } }), 400)
+      }
+    }
+    if (!gameSubmissions) return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: 'Submissions are paused right now. Try again later.' }), 503)
+    const result = await gameSubmissions.submit(values, takenHost)
+    if (result.ok) return c.html(gameSubmitDonePage('sent', values.name))
+    return c.html(gameSubmitPage(SUBMIT_KINDS, { values, notice: submitError[result.reason], ...(result.reason === 'invalid' ? { errors: result.errors } : {}) }), result.reason === 'failed' ? 503 : 400)
+  })
+  app.get('/games/submit/confirm', async (c) => {
+    const row = await gameSubmissions?.confirm(c.req.query('t'))
+    return c.html(row ? gameSubmitDonePage('confirmed', row.name) : gameSubmitDonePage('expired'), row ? 200 : 404)
+  })
+  app.get('/api/games/prefill', async (c) => {
+    c.header('cache-control', 'no-store')
+    if (!deps.gamePrefill) return c.json({ error: 'Prefill is off right now.' }, 503)
+    if (await writeLimited(c, 'submit')) return c.json({ error: 'Too many requests. Try again shortly.' }, 429)
+    try {
+      return c.json(await deps.gamePrefill(c.req.query('url') ?? ''))
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'We could not read that page.' }, 400)
+    }
+  })
+  app.post('/api/games/submit', async (c) => {
+    c.header('cache-control', 'no-store')
+    if (!gameSubmissions) return c.json({ error: 'Submissions are paused.' }, 503)
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    if (await writeLimited(c, 'submit', body)) return c.json({ error: 'Too many submissions. Try again shortly.' }, 429)
+    const result = await gameSubmissions.submit(body, takenHost)
+    if (result.ok) return c.json({ ok: true, id: result.id, next: 'Click the confirmation link we emailed; a person reviews the game after that.' }, 202)
+    return c.json({ ok: false, reason: result.reason, error: submitError[result.reason], ...(result.reason === 'invalid' ? { errors: result.errors } : {}) }, result.reason === 'failed' ? 503 : 400)
+  })
+  app.get('/api/admin/game-submissions', (c) => {
+    if (!gameSubmissions || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
+    const status = c.req.query('status')
+    const ok = status === 'unconfirmed' || status === 'pending' || status === 'approved' || status === 'rejected'
+    return c.json({ submissions: gameSubmissions.list(ok ? status : undefined) }, 200, { 'cache-control': 'no-store' })
+  })
+  app.post('/api/admin/game-submissions/:id', async (c) => {
+    if (!gameSubmissions || !adminAuthorized(c.req.header('authorization'), deps.adminToken)) return c.json({ error: 'unauthorized' }, 401)
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+    const row = await gameSubmissions.decide(c.req.param('id'), body.decision)
+    return row ? c.json(row, 200, { 'cache-control': 'no-store' }) : c.json({ error: 'no such confirmed submission, or decision is not approved/rejected' }, 404)
+  })
   // pit.world/games: every game we run on pit.world (game-sites.ts), each with the daily-game email
   // opt-in (Anthony 2026-12-08). The round's API below also serves pwamart.com/games and the daily email.
   app.get('/games', (c) => c.html(gamesPage(currentGameSites())))
@@ -1729,6 +1804,14 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   const registry = new Registry()
   const rootPem = readFileSync(new URL('../public/moshpit-root-ca.crt', import.meta.url), 'utf8')
   const mailer = env.RESEND_API_KEY ? resendMailer(env.RESEND_API_KEY) : null
+  const gameSubmissions = new GameSubmissions(env.PIT_GAME_SUBMISSIONS_DB ?? `${dataDir}/game-submissions.db`, mailer, {
+    notifyTo: env.PIT_GAMES_NOTIFY ?? env.PIT_BUILD_NOTIFY ?? 'ettinger@gmail.com',
+  })
+  // A person is waiting on "Fill in from the page": c0mpute gets 12 s, then the paid fallback (house rule);
+  // past 25 s the page's own title and description fill the form instead.
+  const prefillFetcher = createPageFetcher({ robots: false, timeoutMs: 10_000, maxBytes: 2_000_000 })
+  const prefillAi = env.PIT_GAME_PREFILL_AI === 'off' ? null : createDefaultAi({ env, c0mpute: { models: BULK_C0MPUTE_MODELS, timeoutMs: 12_000, stallMs: 12_000 } })
+  const gamePrefill = (url: string) => prefillGame(url, { fetcher: prefillFetcher, ai: prefillAi, aiTimeoutMs: 25_000 })
   const listings = new Listings(env.PIT_LISTINGS_DB ?? `${dataDir}/listings.db`, liveVerifier(fetch, { resolve: (name) => registry.resolve(name), rootPem }), undefined, { mailer })
   ensurePublicDirectorySeeds(listings)
   // IndexNow: listing pages that are claimed, edited, written by pit.world or newly worth indexing.
@@ -1881,7 +1964,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
     setTimeout(run, 30_000).unref()
     setInterval(run, 15 * 60_000).unref()
   }
-  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
+  const app = createApp({ ...(directory ? { directory, directorySites, sisterImport: () => sisterRun } : {}), ...(bulk ? { bulk, bulkShotsDir } : {}), keys: keysFromEnv(), groupsUrl: env.PIT_GROUPS_URL ?? (env.PIT_SOCIAL_URL && env.PIT_SOCIAL_URL !== 'off' ? env.PIT_SOCIAL_URL : null), summarizer, summaryPasses, corpus, speech, auctions, auctionShop, auctionAccounts, crawlGate: createCrawlGate(process.env, ['/sitemap.xml', '/sitemaps/', ...(indexNow ? [indexNow.keyPath] : [])]), ...(indexNow ? { indexNow } : {}), fingerprintSecret: fpSecret, votes: new Votes(listings.db, fpSecret), voteRewards: new VoteRewards(listings.db, { usdPerPoint: Number(env.PIT_VOTE_POINT_USD) || null }), newsletter, games, gameSubmissions, gamePrefill, listings, accounts, promotion, promoters, rewards, internalIps, buildAb, ...(buildInvoicing ? { buildInvoicing, featuredBusinesses } : {}), ...(ringSync ? { ringSync } : {}), ...(env.PIT_ADMIN_TOKEN ? { adminToken: env.PIT_ADMIN_TOKEN } : {}) })
   // Every hour: start measurement windows that are ready, mark ended ones due and write their reports and drafts. Sends nothing.
   const hourly = () => {
     try {

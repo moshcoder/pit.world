@@ -1858,7 +1858,7 @@ export function gamesPage(sites: GameSite[], day = pacificGameDate()): string {
       <input type="hidden" name="t" value="games">
       <button type="submit">Search</button>
     </form>
-    <p class="games-actions"><a class="btn" href="/games/random">Surprise me</a> <a class="btn-ghost" href="#games-${shelves[0]?.id ?? 'puzzles'}">Browse all games</a> <a class="btn-ghost" href="/games/daily">The Daily Round</a></p>
+    <p class="games-actions"><a class="btn" href="/games/random">Surprise me</a> <a class="btn-ghost" href="#games-${shelves[0]?.id ?? 'puzzles'}">Browse all games</a> <a class="btn-ghost" href="/games/daily">The Daily Round</a> <a class="btn-ghost" href="/games/submit">Submit a game</a></p>
   </div>
   <div class="games-stack" aria-hidden="true">${stack.map((g, i) => `<a class="tilt tilt-${i}" href="${esc(g.url)}" tabindex="-1" title="${esc(g.name)}">${gameCover(g, 'lg')}</a>`).join('')}</div>
 </section>
@@ -1875,8 +1875,83 @@ ${shelves
   )
   .join('\n')}
 ${searches.length ? `<section class="games-searches"><h2>Popular searches</h2><ul class="games-pills">${searches.map((k) => `<li><a href="/search?q=${encodeURIComponent(k)}&amp;t=games">${esc(k)}</a></li>`).join('')}</ul></section>` : ''}
+<section class="games-maker">
+  <div><p class="kicker">For makers</p><h2>Made a browser game?</h2><p>Get it in front of players here. Free: paste its address, we fill in the rest, a person reviews it.</p></div>
+  <p><a class="btn btn-lg" href="/games/submit">Submit a game</a></p>
+</section>
 <div class="games-signup">${gamesSubscribeForm()}</div>
 <p class="muted games-foot">Search for a game from any results page with the <a href="/search?q=games&amp;t=games">Games tab</a>. More browser games from other makers: <a href="https://pwamart.com/games" rel="noreferrer noopener">pwamart.com/games</a>.</p>`,
+  })
+}
+
+export type GameSubmitView = {
+  values?: { url?: string; name?: string; about?: string; kind?: string; email?: string }
+  errors?: Record<string, string>
+  notice?: string
+  prefilled?: 'ai' | 'page'
+}
+
+/** pit.world/games/submit: submit a browser game. Email required and confirmed; the page fills the rest in. */
+export function gameSubmitPage(kinds: readonly string[], view: GameSubmitView = {}): string {
+  const v = view.values ?? {}
+  const e = view.errors ?? {}
+  const err = (k: string) => (e[k] ? `<p class="field-error" id="err-${k}">${esc(e[k])}</p>` : '')
+  const aria = (k: string) => (e[k] ? ` aria-invalid="true" aria-describedby="err-${k}"` : '')
+  return docPage({
+    title: 'Submit a browser game to pit.world/games',
+    description: 'Made a browser game? Submit it to pit.world/games: paste its address, we fill in the rest, a person reviews it. Free.',
+    path: '/games/submit',
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap games-submit-wrap',
+    head: '<script type="module" src="/games-submit.js"></script>',
+    body: `<p class="dir-crumbs"><a href="/games">Games</a> &gt; Submit a game</p>
+<h1>Submit a browser game</h1>
+<p class="lede">Free. Paste the address where it plays and we read the page to fill in the rest; change anything before you send it. We email you a link to confirm, a person reviews it, and we email you again when it is listed on <a href="/games">pit.world/games</a>.</p>
+${view.notice ? `<p class="notice" role="status">${esc(view.notice)}</p>` : ''}
+<form class="game-submit" method="post" action="/games/submit" data-game-submit novalidate>
+  <label for="gs-url">Where it plays</label>
+  <div class="game-submit-row">
+    <input id="gs-url" name="url" type="url" inputmode="url" placeholder="https://yourgame.example" value="${esc(v.url ?? '')}" maxlength="500" required${aria('url')}>
+    <button type="submit" name="intent" value="prefill" class="btn-ghost" data-prefill formnovalidate>Fill in from the page</button>
+  </div>
+  ${err('url')}
+  <p class="muted" data-prefill-status role="status" aria-live="polite">${view.prefilled === 'ai' ? 'Filled in from the page with AI. Check it over.' : view.prefilled === 'page' ? 'Filled in from the page. Check it over.' : ''}</p>
+  <label for="gs-name">Name</label>
+  <input id="gs-name" name="name" type="text" value="${esc(v.name ?? '')}" maxlength="80" required${aria('name')}>
+  ${err('name')}
+  <label for="gs-about">One line about it</label>
+  <textarea id="gs-about" name="about" rows="3" maxlength="280" required${aria('about')}>${esc(v.about ?? '')}</textarea>
+  ${err('about')}
+  <label for="gs-kind">Kind</label>
+  <select id="gs-kind" name="kind" required${aria('kind')}><option value="">Pick one</option>${kinds.map((k) => `<option${k === v.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>
+  ${err('kind')}
+  <label for="gs-email">Your email <span class="muted">(required, never shown)</span></label>
+  <input id="gs-email" name="email" type="email" autocomplete="email" value="${esc(v.email ?? '')}" maxlength="254" required${aria('email')}>
+  ${err('email')}
+  <input class="hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+  <p><button type="submit" name="intent" value="submit" class="btn btn-lg">Submit the game</button></p>
+</form>
+<p class="muted">We use the email only to confirm the submission and to tell you when it is listed. Games must play in a browser at a public https address. From a script: <code>POST /api/games/submit</code> with <code>url</code>, <code>name</code>, <code>about</code>, <code>kind</code> and <code>email</code>; <code>GET /api/games/prefill?url=…</code> returns the suggested fields.</p>`,
+  })
+}
+
+/** After a submission, and after its confirmation link. */
+export function gameSubmitDonePage(state: 'sent' | 'confirmed' | 'expired', name?: string): string {
+  const copy = {
+    sent: ['Check your email', `We sent a confirmation link${name ? ` for ${esc(name)}` : ''}. Click it within 48 hours to send the game for review; nothing happens before that.`],
+    confirmed: ['Thanks, it is in review', `${name ? esc(name) : 'Your game'} is confirmed and waiting for a person to review it. We email you when it is listed.`],
+    expired: ['That link has expired', 'Confirmation links work once and last 48 hours. Submit the game again and we send a new one.'],
+  }[state]
+  return docPage({
+    title: `${copy[0]} · pit.world games`,
+    description: 'Submitting a game to pit.world/games.',
+    path: '/games/submit',
+    noindex: true,
+    bodyClass: 'games-hub',
+    mainClass: 'games-wrap games-submit-wrap',
+    body: `<h1>${copy[0]}</h1>
+<p class="lede">${copy[1]}</p>
+<p class="games-actions"><a class="btn" href="/games">Back to the games</a> <a class="btn-ghost" href="/games/submit">Submit another</a></p>`,
   })
 }
 
