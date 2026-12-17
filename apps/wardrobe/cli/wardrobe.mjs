@@ -6,7 +6,7 @@ import {homedir} from 'node:os'
 import {join, dirname} from 'node:path'
 import {createInterface} from 'node:readline'
 
-const VERSION = '0.1.0'
+const VERSION = '0.1.1'
 const file = process.env.WARDROBE_CONFIG || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wardrobe', 'config.json')
 const saved = await readFile(file, 'utf8').then(JSON.parse).catch(() => ({}))
 const base = (process.env.WARDROBE_URL || saved.url || 'https://wardrobe.pit.world').replace(/\/$/, '')
@@ -42,7 +42,8 @@ const short = v => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : 
 function print(v) {
   if (Array.isArray(v) && v.length && typeof v[0] === 'object') {
     const cols = [...new Set(v.flatMap(Object.keys))].filter(c => v.some(r => r[c] != null && r[c] !== '') && !['created_at', 'updated_at', 'description', 'note', 'image', 'covers', 'buy_url', 'embed', 'id'].includes(c) )
-    const cell = (r, c) => { const s = short(r[c]); return s.length > 40 ? s.slice(0, 39) + '…' : s }
+    // Links are printed whole: a cut link cannot be opened or pasted.
+    const cell = (r, c) => { const s = short(r[c]); return s.length > 40 && !/^https?:\/\//.test(s) ? s.slice(0, 39) + '…' : s }
     const width = cols.map(c => Math.max(c.length, ...v.map(r => cell(r, c).length)))
     console.log(cols.map((c, i) => c.toUpperCase().padEnd(width[i])).join('  '))
     for (const r of v) console.log(cols.map((c, i) => cell(r, c).padEnd(width[i])).join('  '))
