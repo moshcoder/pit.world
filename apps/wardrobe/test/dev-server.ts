@@ -2,12 +2,12 @@
 // Nothing is kept between runs. Start it with: npm run dev
 import {createServer} from 'node:http'
 import {PGlite} from '@electric-sql/pglite'
-import {Db} from '../src/db.ts'
+import {Db, encodeParams} from '../src/db.ts'
 import {build} from '../src/app.ts'
 
 const port = Number(process.env.PORT || 8787), origin = `http://localhost:${port}`
 const pg = new PGlite()
-const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, params)).rows)))
+const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, encodeParams(params))).rows)))
 await db.init()
 const app = build(db, {origin, footer: async () => '', ai: async (_s, user) => ({text: 'Draft headline for local development\n\nThis is a placeholder description written without a model. Facts sent: ' + user.slice(0, 200), provider: 'local-stub'})})
 createServer(async (req, res) => {
