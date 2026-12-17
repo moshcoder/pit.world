@@ -32,12 +32,12 @@ export const BADGES: {id: string; name: string; how: string; has: (s: Stats) => 
   {id: 'closer', name: 'Closer', how: 'Get 10 Buy clicks', has: s => s.clicks >= 10},
   {id: 'icon', name: 'Style Icon', how: 'Get 100 votes', has: s => s.votes >= 100},
 ]
-const MAX_PHOTO = 450_000, MAX_PHOTOS = 100, PER_WARDROBE = 8
+const MAX_PHOTO = 450_000, MAX_PHOTOS = 400, PER_WARDROBE = 8
 const kindOf = (b: Buffer) => b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'image/png' : b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : null
 
 export class Social {
-  run: Run
-  constructor(run: Run) { this.run = run }
+  run: Run; house: string[]
+  constructor(run: Run, house: string[] = []) { this.run = run; this.house = house }
 
   async init() {
     await this.run(`CREATE TABLE IF NOT EXISTS wd_votes (wardrobe uuid NOT NULL REFERENCES wd_wardrobes(id) ON DELETE CASCADE, closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE,
@@ -151,7 +151,7 @@ export class Social {
       (SELECT count(DISTINCT item) FROM wd_offers WHERE closet = $1)::int AS stores,
       (SELECT coalesce(sum(clicks), 0) FROM wd_items WHERE closet = $1)::int AS clicks,
       (SELECT count(*) FROM wd_points WHERE closet = $1 AND kind = 'share')::int AS shares`, [closet])
-    const [{rank}] = await this.run('SELECT count(*)::int + 1 AS rank FROM (SELECT closet FROM wd_points GROUP BY closet HAVING sum(points) > $1) x', [s.points])
+    const [{rank}] = await this.run('SELECT count(*)::int + 1 AS rank FROM (SELECT p.closet FROM wd_points p JOIN wd_closets c ON c.id = p.closet WHERE NOT (c.handle = ANY($2::text[])) GROUP BY p.closet HAVING sum(p.points) > $1) x', [s.points, this.house])
     const stats: Stats = {...s, streak}
     return {...level(s.points), points_this_week: s.week, rank, streak, votes_received: s.votes, badges: BADGES.map(b => ({id: b.id, name: b.name, how: b.how, earned: b.has(stats)}))}
   }
@@ -160,10 +160,11 @@ export class Social {
     const p = await this.progress(closet)
     return {level: p.level, title: p.title, points: p.points, rank: p.rank, votes_received: p.votes_received, badges: p.badges.filter(b => b.earned).map(({id, name}) => ({id, name}))}
   }
-  async leaderboard(period: unknown = 'week') {
+  /** `skip` are house closets (the AI starter looks): they hold wardrobes but do not compete. */
+  async leaderboard(period: unknown = 'week', skip: string[] = this.house) {
     const week = period !== 'all'
     const curators = await this.run(`SELECT c.handle, c.name, sum(p.points)::int AS points FROM wd_points p JOIN wd_closets c ON c.id = p.closet
-      WHERE NOT c.hidden AND ($1::boolean IS FALSE OR p.at > now() - interval '7 days') GROUP BY c.id, c.handle, c.name ORDER BY points DESC, min(p.at) LIMIT 25`, [week])
+      WHERE NOT c.hidden AND NOT (c.handle = ANY($2::text[])) AND ($1::boolean IS FALSE OR p.at > now() - interval '7 days') GROUP BY c.id, c.handle, c.name ORDER BY points DESC, min(p.at) LIMIT 25`, [week, skip])
     const wardrobes = await this.run(`SELECT w.slug, w.title, w.handle, w.covers, w.items, count(v.closet)::int AS votes FROM wd_wardrobe_v3 w JOIN wd_votes v ON v.wardrobe = w.id
       WHERE w.visibility = 'public' AND NOT w.hidden AND ($1::boolean IS FALSE OR v.at > now() - interval '7 days') GROUP BY w.id, w.slug, w.title, w.handle, w.covers, w.items ORDER BY votes DESC, w.slug LIMIT 25`, [week])
     return {period: week ? 'week' : 'all', curators: curators.map((c, i) => ({rank: i + 1, ...c, ...(week ? {} : {title: level(c.points).title})})), wardrobes: wardrobes.map((w, i) => ({rank: i + 1, ...w}))}

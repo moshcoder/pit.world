@@ -1,7 +1,7 @@
 import {test, before} from 'node:test'
 import assert from 'node:assert/strict'
 import {PGlite} from '@electric-sql/pglite'
-import {Db} from '../src/db.ts'
+import {Db, encodeParams} from '../src/db.ts'
 import {build} from '../src/app.ts'
 import {parseLink, buyLink, readDetails, amazonTag, linkTemplate} from '../src/stores.ts'
 import {similar} from '../src/market.ts'
@@ -9,7 +9,8 @@ import {Catalog, fromSearch, fromProduct} from '../src/catalog.ts'
 
 // The real SQL against a real Postgres, in process. Rows go through JSON like they do over the c0mpute gateway.
 const pg = new PGlite()
-const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, params)).rows)))
+// Lists go to Postgres the way the real gateway sends them (as array literals), so a query that only works with a native array fails here too.
+const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, encodeParams(params))).rows)))
 const origin = 'https://wardrobe.test'
 const house = {amazonTag: 'house-20', walmartLink: 'https://goto.walmart.com/c/1/2/9383?u={url}'}
 // Product data is off (no store keys) except inside its own test, like a site that has not bought a plan.
@@ -75,6 +76,10 @@ test('product links are reduced to the store\'s own clean address', () => {
   assert.deepEqual(parseLink('https://www.target.com/p/women-s-tank-a-new-day/-/A-88410012?preselect=88410013#lnk=sametab'), {store: 'target', ref: '88410012', url: 'https://www.target.com/p/women-s-tank-a-new-day/-/A-88410012'})
   for (const bad of ['https://www.amazon.com/s?k=jeans', 'https://www.target.com/c/women/-/N-5xtd3', 'https://evil.example/dp/B07BJKRR25', 'https://www.amazon.com.evil.example/dp/B07BJKRR25', 'javascript:alert(1)', 'not a link', ''])
     assert.throws(() => parseLink(bad), {status: 400}, bad)
+})
+
+test('list parameters are sent as Postgres array literals', () => {
+  assert.deepEqual(encodeParams([1, ['a', 'b "q" \\ c', null], 'x', []]), [1, '{"a","b \\"q\\" \\\\ c",NULL}', 'x', '{}'])
 })
 
 test('buy links carry a tag only where one is configured', () => {
@@ -372,6 +377,7 @@ test('the game: votes rank wardrobes, comments, photos, and points that add up t
   assert.ok(!(await (await req('/explore?q=weekend', {key: null})).text()).includes('This week on the leaderboard'), 'search results stay uncluttered')
   const promo = await (await req('/w/' + w.slug, {key: null})).text()
   assert.match(promo, /class="badge level" href="\/leaderboard"[^>]*>Level 2 · Thrifter/); assert.match(promo, /A vote moves this wardrobe up/); assert.match(promo, /climb the board/)
+  assert.ok(!(await new (await import('../src/social.ts')).Social(db.run, ['ana_dresses']).leaderboard('week')).curators.some((c: any) => c.handle === 'ana_dresses'), 'house closets do not compete')
   const board = await (await req('/leaderboard', {key: null})).text()
   assert.match(board, /data-place="1"/); assert.match(board, /ana_dresses/); assert.match(board, /How points work/)
   const profile = await (await req('/u/ana_dresses', {key: null})).text()

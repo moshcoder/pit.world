@@ -4,6 +4,14 @@ import {Social} from './social.ts'
 
 export type Run = (query: string, params?: unknown[]) => Promise<any[]>
 
+/**
+ * A list parameter as a Postgres array literal ('{"a","b"}'). The c0mpute database gateway runs on Bun's SQL client, which
+ * sends a JS array as the text a,b and Postgres answers "malformed array literal" (it took the leaderboard down on 2026-12-17).
+ * Every query that casts a parameter to an array type goes through this, in the gateway and in the tests alike.
+ */
+export const encodeParams = (params: unknown[]) => params.map(p => Array.isArray(p)
+  ? '{' + p.map(v => v === null || v === undefined ? 'NULL' : '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"').join(',') + '}' : p)
+
 /** The c0mpute database gateway: one SQL statement per HTTPS request. */
 export function gateway(endpoint: string, token: string): Run {
   const url = new URL(endpoint.replace(/\/$/, '') + '/v1/sql')
@@ -13,7 +21,7 @@ export function gateway(endpoint: string, token: string): Run {
     let r: Response | undefined
     for (let attempt = 0; ; attempt++) {
       try {
-        r = await fetch(url, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(9000), headers: {Authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify({query, params})})
+        r = await fetch(url, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(9000), headers: {Authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify({query, params: encodeParams(params)})})
         if ((r.status !== 502 && r.status !== 503 && r.status !== 504) || attempt >= 3) break
       } catch { if (attempt >= 3) throw new Fault(503, 'The database did not answer. Try again in a moment.') }
       await new Promise(ok => setTimeout(ok, 400 * 2 ** attempt))
