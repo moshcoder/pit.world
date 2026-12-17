@@ -10,6 +10,9 @@
 import { createGateway } from '@profullstack/x402-gateway'
 import { SESSION_COOKIE } from './accounts.js'
 
+/** The directory pages a scraper walks one address at a time. */
+export const COLD_DIRECT_PATHS = ['/b/', '/pros/', '/directory/', '/bridge/', '/result/']
+
 export type CrawlGate = { handle: (request: Request) => Promise<Response | null> }
 
 /** `extraOpen`: more paths every crawler may read (the sitemaps and the IndexNow key file, so search engines can discover pages). */
@@ -28,5 +31,12 @@ export function createCrawlGate(env: Record<string, string | undefined> = proces
     // 0.18.3): it spares a signed-in reader's odd browser string, but GPTBot with a
     // made-up cookie is still charged. It used to be `exempt`, which let it read free.
     sessionCookie: SESSION_COOKIE,
+    // 2026-12-17: one Chrome profile on a new proxy address for every listing page,
+    // ~750 /b/ pages an hour, under the surge rate and solving the challenge on each.
+    // Every load was typed-address style (Sec-Fetch-Site: none) to a deep page from an
+    // address that never followed a link here. Past 20 of those in 5 minutes, each is
+    // sold a pass (x402-gateway 0.21 coldDirect). Only the directory pages scrapers
+    // walk: links from search, from this site and to the homepage are never judged.
+    coldDirect: { paths: COLD_DIRECT_PATHS },
   })
 }
