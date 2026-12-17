@@ -48,7 +48,7 @@ function pieceCard(i: any, embed = false) {
   const low = lowest(i), others = (i.offers ?? []).length
   const store = STORES[i.store as StoreId]?.name ?? 'the store', go = `/go/${i.id}`, link = `href="${go}" target="_blank" rel="sponsored nofollow noopener"`
   const facts = [i.brand, i.color, i.size && `Size ${i.size}`].filter(Boolean).map(esc).join(' · ')
-  return `<li class="subgrid-card piece"><a class="shot squircle" ${link} tabindex="-1" aria-hidden="true">${i.image ? img(i.image) : i.swatch ? swatch(i.swatch) : `<span class="noimg">${HANGER}</span>`}<span class="badge store" data-store="${esc(i.store)}">${i.kind === 'idea' ? 'Idea' : store}</span></a>
+  return `<li class="subgrid-card piece"><a class="shot squircle" ${link} tabindex="-1" aria-hidden="true">${i.image ? img(i.image) : i.swatch ? swatch(i.swatch) : `<span class="noimg">${HANGER}</span>`}<span class="badge store" data-store="${esc(i.store)}">${i.kind === 'idea' ? (i.image ? 'Idea · AI picture' : 'Idea') : store}</span></a>
 <h3><a ${link}>${esc(i.title)}</a></h3>
 <p class="muted small">${facts}${i.note && !embed ? `${facts ? '<br>' : ''}<q>${esc(i.note)}</q>` : ''}</p>
 <p class="buy"><strong>${i.price != null ? money(i.price, i.currency) : ''}</strong><a class="button" data-size="sm" ${link}>${i.kind === 'idea' ? 'Find' : 'Buy'} at ${store}</a><a class="cmp small" href="/compare/${i.id}" rel="nofollow">${low ? `${money(low.price, i.currency)} at ${STORES[low.store as StoreId]?.name ?? 'another store'} · compare` : others ? `Compare ${others + 1} stores` : 'Compare prices'}</a></p></li>`
@@ -62,7 +62,7 @@ ${Object.entries({pinterest: 'Pinterest', x: 'X', facebook: 'Facebook', whatsapp
 function disclosure(w: any, house: Affiliates) {
   const mine = Boolean(w.amazon_tag), a = {...house, amazonTag: w.amazon_tag || house.amazonTag}
   const paid = (w.list as any[]).filter(i => buyLink(i.store, i.url, a).affiliate)
-  const ideas = (w.list as any[]).some(i => i.kind === 'idea') ? '<p class="muted small">Pieces marked Idea are suggestions, not exact products: the button opens a search for that piece at the store.</p>' : ''
+  const ideas = (w.list as any[]).some(i => i.kind === 'idea') ? `<p class="muted small">Pieces marked Idea are suggestions, not exact products: the button opens a search for that piece at the store.${(w.list as any[]).some(i => i.kind === 'idea' && i.image) ? ' Their pictures are AI illustrations of the idea, not photos of a product.' : ''}</p>` : ''
   if (!paid.length) return ideas + '<p class="muted small">Buy buttons go straight to the store. Prices are what the curator saw when adding the item; the store has the current price.</p>'
   const amazon = paid.some(i => i.store === 'amazon')
   return ideas + `<p class="muted small">Some Buy buttons are affiliate links: ${mine ? `@${esc(w.handle)} or ${NAME}` : NAME} may earn a commission when you buy, at no extra cost to you.${amazon ? ` As an Amazon Associate, ${mine ? `@${esc(w.handle)} earns` : `${NAME} earns`} from qualifying purchases.` : ''} Prices are what the curator saw when adding the item; the store has the current price.</p>`

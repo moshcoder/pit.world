@@ -372,6 +372,7 @@ test('the game: votes rank wardrobes, comments, photos, and points that add up t
   assert.ok(!(await (await req('/explore?q=weekend', {key: null})).text()).includes('This week on the leaderboard'), 'search results stay uncluttered')
   const promo = await (await req('/w/' + w.slug, {key: null})).text()
   assert.match(promo, /class="badge level" href="\/leaderboard"[^>]*>Level 2 · Thrifter/); assert.match(promo, /A vote moves this wardrobe up/); assert.match(promo, /climb the board/)
+  assert.ok(!(await new (await import('../src/social.ts')).Social(db.run, ['ana_dresses']).leaderboard('week')).curators.some((c: any) => c.handle === 'ana_dresses'), 'house closets do not compete')
   const board = await (await req('/leaderboard', {key: null})).text()
   assert.match(board, /data-place="1"/); assert.match(board, /ana_dresses/); assert.match(board, /How points work/)
   const profile = await (await req('/u/ana_dresses', {key: null})).text()

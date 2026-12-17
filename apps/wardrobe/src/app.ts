@@ -23,10 +23,10 @@ const VENDOR: Record<string, Record<string, string>> = {
   modern: Object.fromEntries(['modern.css', 'functions.css'].map(f => [f, '@profullstack/modern-css/' + f])),
 }
 
-export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; accounts?: Config; keepMs?: number; footer?: () => Promise<string>}
+export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; accounts?: Config; houseHandles?: string[]; keepMs?: number; footer?: () => Promise<string>}
 
 export function build(db: Db, o: Options) {
-  const app = new Hono(), house = o.house ?? {}, social = new Social(db.run), accounts = o.accounts ? new Accounts(db.run, o.accounts, o.origin) : undefined
+  const app = new Hono(), house = o.house ?? {}, social = new Social(db.run, o.accounts?.house ?? o.houseHandles ?? []), accounts = o.accounts ? new Accounts(db.run, o.accounts, o.origin) : undefined
   const footer = async () => { try { return (await o.footer?.()) ?? '' } catch { return '' } }
   // Closet lookups are cached briefly so the editor is not one extra query per request.
   const seen = new Map<string, {at: number; closet: any}>()
