@@ -63,6 +63,8 @@ details.accordion summary { font-weight: 600; cursor: pointer; }
 .collage, .shot { transition: box-shadow var(--pf-transition-normal); }
 .noimg { display: grid; place-items: center; width: 100%; height: 100%; color: var(--pf-color-border); }
 .noimg svg { width: 38%; height: auto; }
+.sw { display: block; width: 100%; height: 100%; }
+.shot .noimg.sw { position: absolute; inset: 0; display: grid; }
 
 /* Pieces: the things you can buy */
 .pieces { --card-min: 13rem; --cards-gap: 2rem 1.25rem; padding: 0; }
@@ -110,3 +112,18 @@ body.bare { background: transparent; min-height: 0; }
 label small { font-weight: 400; }
 .grid > .card { min-width: 0; }
 form.stack > button, form .stack > button { align-self: flex-start; }
+
+/* Compare prices */
+.buy .cmp { color: var(--pf-color-ink-muted); text-underline-offset: 0.2em; }
+.cmp-head { display: grid; grid-template-columns: minmax(7rem, 11rem) 1fr; gap: 1.5rem; align-items: center; }
+.cmp-head .shot { aspect-ratio: 4 / 5; }
+.cmp-head h1 { font-size: 1.8rem; font-size: clamp(1.5rem, 1.2rem + 1.6vw, 2.4rem); }
+.scroll { overflow-x: auto; }
+.scroll table { width: 100%; }
+.scroll th[scope="row"] { font-weight: 500; }
+.scroll td:last-child { text-align: end; white-space: nowrap; }
+tr.best th, tr.best td { background: var(--pf-color-surface-raised); }
+.vibes { --card-min: 11rem; padding: 0; }
+.vibes h3 a::after { content: " →"; color: var(--pf-color-accent); }
+.tile.plain { grid-template-columns: 1fr auto; padding: 0.5rem 0.75rem; }
+@media (max-width: 34rem) { .cmp-head { grid-template-columns: 5.5rem 1fr; gap: 1rem; } .tile.plain { grid-template-columns: 1fr auto; } }

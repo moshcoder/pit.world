@@ -1,6 +1,6 @@
 # Wardrobe
 
-> People pick clothes from Amazon, Walmart and Target, put them in named wardrobes, and share a page where others can buy every piece. Free, no account: a closet is a handle plus one key.
+> People pick clothes from Amazon, Walmart, Target and eBay, put them in named wardrobes, and share a page where others can buy every piece. Free, no account: a closet is a handle plus one key.
 
 - Public wardrobe page: /w/{slug} (schema.org ItemList of Products; Buy buttons go through /go/{item id} to the store)
 - A curator's closet: /u/{handle}
@@ -13,4 +13,4 @@
 - CLI: npm install -g https://wardrobe.pit.world/wardrobe-cli.tgz
 - Help: /help
 
-Product names, pictures and prices belong to the stores and brands. Prices are what the curator saw when adding the item, not live. Wardrobe is not affiliated with Amazon, Walmart or Target.
+Product names, pictures and prices belong to the stores and brands. Prices are what the curator saw when adding the item, not live. Wardrobe is not affiliated with Amazon, Walmart, Target or eBay.

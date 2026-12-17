@@ -2,7 +2,7 @@
 const root = document.getElementById('app'), adding = location.pathname === '/add'
 const store = {get key() { try { return localStorage.getItem('wardrobe.key') || '' } catch { return '' } }, set key(v) { try { v ? localStorage.setItem('wardrobe.key', v) : localStorage.removeItem('wardrobe.key') } catch {} }}
 const CATEGORIES = ['tops', 'bottoms', 'dresses', 'outerwear', 'shoes', 'bags', 'accessories', 'jewelry', 'activewear', 'swim', 'sleepwear', 'underwear', 'beauty', 'other']
-const STORE = {amazon: 'Amazon', walmart: 'Walmart', target: 'Target'}
+const STORE = {amazon: 'Amazon', walmart: 'Walmart', target: 'Target', ebay: 'eBay'}
 const usd = n => n == null || n === '' ? '' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2})
 
 /** h('button.small', {onclick}, 'Text', child…): an element with classes, attributes and children. */
@@ -21,7 +21,7 @@ function h(spec, ...rest) {
 }
 const field = (label, input, hint) => h('label', label, input, hint && h('small.muted', hint))
 const button = (text, onclick, variant, extra = {}) => h('button', {type: 'button', onclick, 'data-variant': variant, 'data-size': 'sm', ...extra}, text)
-const img = src => src ? h('img', {src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'}) : null
+const img = src => !src ? null : src.startsWith('#') ? h('span.sw', {style: 'background:' + src}) : h('img', {src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'})
 
 async function api(path, body, method) {
   let r
@@ -66,7 +66,7 @@ function welcome() {
     try { await tool('my_closet') } catch (e) { store.key = ''; throw e }
     render()
   })
-  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', adding ? 'Add to Wardrobe' : 'My closet'), h('h1', 'Your wardrobes live here.'), h('p.lede', 'Make a closet, add clothes from Amazon, Walmart and Target, and share a page people can shop.')), h('div.grid', {'data-columns': '2'}, create, open))
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', adding ? 'Add to Wardrobe' : 'My closet'), h('h1', 'Your wardrobes live here.'), h('p.lede', 'Make a closet, add clothes from Amazon, Walmart, Target and eBay, and share a page people can shop.')), h('div.grid', {'data-columns': '2'}, create, open))
 }
 
 function keyScreen(made) {
@@ -87,6 +87,15 @@ async function closetView() {
     const w = await tool('create_wardrobe', {title: v.title, description: v.description || undefined})
     location.hash = 'w/' + w.slug
   })
+  const draft = submit(h('form.card.stack', {'data-space': 'sm'}, h('h2', 'Or let the AI start one'),
+    h('div.fields', field('For', h('select', {name: 'who'}, [['', 'Anyone'], ['women', 'Women'], ['men', 'Men']].map(([v, l]) => h('option', {value: v}, l)))),
+      field('Vibe', h('select', {name: 'vibe'}, [['', 'No preference'], ['low-key', 'Low key'], ['stand-out', 'Stand out'], ['classic', 'Classic'], ['sporty', 'Sporty'], ['streetwear', 'Streetwear']].map(([v, l]) => h('option', {value: v, selected: new URLSearchParams(location.search).get('vibe') === v}, l)))),
+      field('Budget', h('select', {name: 'budget'}, [['', 'No preference'], ['thrifty', 'Thrifty'], ['mid-range', 'Mid-range'], ['splurge', 'Splurge']].map(([v, l]) => h('option', {value: v}, l))))),
+    field('What is it for?', h('input', {name: 'theme', required: true, maxLength: 120, placeholder: 'Fall office capsule, beach wedding guest, gym bag basics…'}), 'You get a wardrobe of ideas: each piece is a color and a store search, not an exact product. Swap in your own picks.'),
+    h('button', {'data-variant': 'secondary'}, 'Draft with AI')), async v => {
+    const b = draft.querySelector('button'); b.textContent = 'Drafting… this can take a minute'
+    try { location.hash = 'w/' + (await tool('draft_wardrobe', {theme: v.theme, who: v.who || undefined, vibe: v.vibe || undefined, budget: v.budget || undefined, visibility: 'unlisted'})).slug } finally { b.textContent = 'Draft with AI' }
+  })
   const tiles = me.wardrobes.map(w => h('li.tile', h('a.thumb', {href: '#w/' + w.slug}, img((w.covers || '').split(' ')[0])),
     h('div.stack', {'data-space': 'sm'}, h('h3', h('a', {href: '#w/' + w.slug}, w.title)), h('p.muted.small', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
     h('div.acts', h('a.button', {href: '#w/' + w.slug, 'data-size': 'sm'}, 'Open'), w.visibility !== 'private' && h('a.button', {href: w.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'View page'))))
@@ -95,7 +104,7 @@ async function closetView() {
       h('p.facts', '@' + me.handle, ' · ', h('a', {href: me.url, target: '_blank'}, 'public page'), ' · ', h('a', {href: '#settings'}, 'settings'))),
     h('div.grid', {'data-columns': '4'}, ...[['Wardrobes', s.wardrobes], ['Pieces', s.items], ['Page views', s.views], ['Buy clicks', s.clicks]].map(([k, v]) => h('div.card', h('p.stat', String(v)), h('p.muted.small', k)))),
     me.wardrobes.length ? h('section.stack', h('h2', 'Wardrobes'), h('ul.tiles', tiles)) : h('p.alert', 'You have no wardrobes yet. Make your first one below.'),
-    create,
+    h('div.grid', {'data-columns': '2'}, create, draft),
     s.most_clicked?.length ? h('section.stack', h('h2', 'Most clicked'), h('table', h('thead', h('tr', h('th', {scope: 'col'}, 'Piece'), h('th', {scope: 'col'}, 'Store'), h('th', {scope: 'col'}, 'Buy clicks'))), h('tbody', s.most_clicked.map(i => h('tr', h('td', h('a', {href: '#w/' + i.wardrobe}, i.title)), h('td', STORE[i.store] || i.store), h('td', String(i.clicks))))))) : null)
 }
 
@@ -130,9 +139,11 @@ function detailsForm(slug, url, given, done) {
 async function wardrobeView(slug, tab = 'pieces') {
   const w = await tool('show_wardrobe', {wardrobe: slug}), again = t => guard(() => wardrobeView(w.slug, t))()
   const slot = h('div')
+  // While the AI is still drafting, look again every few seconds; the pieces appear as they are added.
+  if (w.drafting) setTimeout(() => { if (location.hash === '#w/' + w.slug && !document.querySelector('dialog[open]') && !slot.firstChild) wardrobeView(w.slug, tab).catch(() => { toast('The AI stylist could not draft this one. Try another theme.'); location.hash = '' }) }, 4000)
   // The details form goes beside the paste form, not inside it: a form cannot hold another form.
   const paste = submit(h('form.stack', {'data-space': 'sm'}, h('h2', 'Add a piece'),
-    field('Paste a product link from Amazon, Walmart or Target', h('input', {name: 'url', required: true, placeholder: 'https://www.amazon.com/dp/…', autocomplete: 'off', inputMode: 'url'})),
+    field('Paste a product link from Amazon, Walmart, Target or eBay', h('input', {name: 'url', required: true, placeholder: 'https://www.amazon.com/dp/…', autocomplete: 'off', inputMode: 'url'})),
     h('div.cluster', h('button', 'Add'))), async v => {
     const p = await tool('preview_link', {url: v.url})
     slot.replaceChildren(detailsForm(w.slug, p.url, p.details, ok => ok ? again('pieces') : slot.replaceChildren()))
@@ -159,10 +170,25 @@ async function wardrobeView(slug, tab = 'pieces') {
     })
     dlg.append(form); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal()
   }
-  const tiles = w.list.map((i, n) => h('li.tile', h('a.thumb', {href: i.url, target: '_blank', rel: 'noopener'}, img(i.image)),
-    h('div.stack', {'data-space': 'sm'}, h('h3', i.title), h('p.muted.small', [STORE[i.store], usd(i.price), i.brand, i.color, i.size && 'Size ' + i.size, `${i.clicks} click${i.clicks === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
-      (!i.image || i.price == null) && h('p.small', h('span.badge', {'data-tone': 'warning'}, !i.image ? 'No picture yet' : 'No price yet'))),
-    h('div.acts', button('↑', move(n, -1), 'ghost', {'aria-label': 'Move up', disabled: n === 0}), button('↓', move(n, 1), 'ghost', {'aria-label': 'Move down', disabled: n === w.list.length - 1}), button('Edit', () => edit(i), 'secondary'),
+  // The same piece at other stores, with the price seen there: what the public compare page is built from.
+  const prices = item => {
+    const dlg = h('dialog', {closedby: 'any'}), rows = h('ul.tiles')
+    const draw = offers => rows.replaceChildren(h('li.tile.plain', h('span', STORE[item.store] + (item.price != null ? ' · ' + usd(item.price) : ''), h('small.muted', ' your pick'))),
+      ...offers.map(o => h('li.tile.plain', h('span', STORE[o.store] + (o.price != null ? ' · ' + usd(o.price) : ' · no price'), h('small.muted', ` ${o.clicks || 0} click${o.clicks === 1 ? '' : 's'}`)),
+        button('Remove', guard(async () => { await tool('remove_store', {offer_id: o.id}); offers = offers.filter(x => x !== o); draw(offers) }), 'ghost'))))
+    let offers = [...(item.offers || [])]; draw(offers)
+    const form = submit(h('form.stack', {'data-space': 'sm'}, field('Same piece at another store', h('input', {name: 'url', required: true, placeholder: 'https://www.walmart.com/ip/…', autocomplete: 'off', inputMode: 'url'})),
+      field('Price there (USD)', h('input', {name: 'price', inputMode: 'decimal', placeholder: '34.99'})), h('div.cluster', h('button', 'Add store'), button('Done', () => dlg.close(), 'ghost'))), async v => {
+      const o = await tool('add_store', {item_id: item.id, url: v.url, price: v.price || undefined}); offers.push({...o, clicks: 0}); offers.sort((a, b) => (a.price ?? 1e9) - (b.price ?? 1e9)); draw(offers); form.reset()
+    })
+    dlg.append(h('div.stack', h('h2', 'Prices at other stores'), h('p.muted.small', 'Shoppers see these on the piece\'s compare page, cheapest first, and the lowest price shows on your wardrobe page.'), rows, form,
+      h('p.small', h('a', {href: '/compare/' + item.id, target: '_blank'}, 'Open the compare page'))))
+    dlg.addEventListener('close', () => { dlg.remove(); again('pieces') }); document.body.append(dlg); dlg.showModal()
+  }
+  const tiles = w.list.map((i, n) => h('li.tile', h('a.thumb', {href: i.url, target: '_blank', rel: 'noopener'}, img(i.image || i.swatch)),
+    h('div.stack', {'data-space': 'sm'}, h('h3', i.title), h('p.muted.small', [i.kind === 'idea' ? 'Idea · ' + STORE[i.store] + ' search' : STORE[i.store], usd(i.price), i.brand, i.color, i.size && 'Size ' + i.size, `${i.clicks} click${i.clicks === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+      i.kind !== 'idea' && (!i.image || i.price == null) && h('p.small', h('span.badge', {'data-tone': 'warning'}, !i.image ? 'No picture yet' : 'No price yet'))),
+    h('div.acts', button('↑', move(n, -1), 'ghost', {'aria-label': 'Move up', disabled: n === 0}), button('↓', move(n, 1), 'ghost', {'aria-label': 'Move down', disabled: n === w.list.length - 1}), i.kind !== 'idea' && button(i.offers?.length ? `Prices (${i.offers.length + 1})` : 'Prices', () => prices(i), 'secondary'), button('Edit', () => edit(i), 'secondary'),
       button('Remove', guard(async () => { if (confirm(`Remove "${i.title}" from this wardrobe?`)) { await tool('remove_item', {item_id: i.id}); again('pieces') } }), 'ghost'))))
 
   const panes = {
@@ -193,6 +219,7 @@ async function wardrobeView(slug, tab = 'pieces') {
   }
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', w.title),
       h('p.facts', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
+    w.drafting && h('p.alert', {role: 'status'}, 'The AI stylist is drafting this wardrobe. Pieces appear here as they are added, usually within a minute.'),
     h('div.tabs.cluster', {role: 'tablist'}, [['pieces', 'Pieces'], ['share', 'Share'], ['settings', 'Settings']].map(([id, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => again(id)}, label))),
     panes[tab]())
 }
@@ -208,7 +235,7 @@ async function settingsView() {
     field('Amazon Associates tracking ID (optional)', h('input', {name: 'amazon_tag', value: me.amazon_tag || '', placeholder: 'yourname-20', autocapitalize: 'none', spellcheck: false}), 'With your ID, Amazon Buy buttons on your wardrobes carry your tag and Amazon pays you the commission.'),
     h('button', 'Save')), async v => { await tool('update_closet', v); toast('Saved.') })
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', 'Settings')), profile,
-    h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Add clothes faster'), h('p', 'Drag this button to your bookmarks bar. On any product page at Amazon, Walmart or Target, click it and the piece comes here with its name, price and picture.'),
+    h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Add clothes faster'), h('p', 'Drag this button to your bookmarks bar. On any product page at Amazon, Walmart, Target or eBay, click it and the piece comes here with its name, price and picture.'),
       book && h('p', h('a.button', {href: book.href, 'data-variant': 'secondary', onclick: e => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking it here.') }}, 'Add to Wardrobe')),
       h('p.muted.small', 'On a phone: install Wardrobe from your browser menu (Add to Home screen), then use Share in the store app.')),
     h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Your key'), h('p', 'The key opens this closet on any device, in the command line and for AI agents. Anyone who has it can edit your closet.'),

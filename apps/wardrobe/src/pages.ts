@@ -19,25 +19,38 @@ ${o.body}${o.bare ? '' : o.footer}<script src="/site.js" defer></script>${(o.scr
 }
 
 const img = (src: string, alt = '') => `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+/** A block of the piece's color, standing in for a photo. The hanger on it is light or dark, whichever shows. */
+const swatch = (hexColor: string, mark = true) => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hexColor)
+  if (!m) return `<span class="noimg">${HANGER}</span>`
+  const light = (parseInt(m[1], 16) * 299 + parseInt(m[2], 16) * 587 + parseInt(m[3], 16) * 114) / 1000 > 150
+  return `<span class="noimg sw" style="background:${esc(hexColor)};color:${light ? 'rgb(0 0 0 / 35%)' : 'rgb(255 255 255 / 55%)'}">${mark ? HANGER : ''}</span>`
+}
 const pieces = (n: number) => `${n} piece${n === 1 ? '' : 's'}`
 const ld = (v: unknown) => `<script type="application/ld+json">${JSON.stringify(v).replace(/</g, '\\u003c')}</script>`
 
 /** A wardrobe in a grid: a collage of its first pictures, its name, who made it, and what it costs. */
 function wardrobeCard(w: any) {
   const shots: string[] = (w.covers ?? '').split(' ').filter(Boolean)
-  return `<li class="subgrid-card look"><a class="collage squircle" data-n="${shots.length}" href="/w/${esc(w.slug)}" tabindex="-1" aria-hidden="true">${shots.length ? shots.map(s => img(s)).join('') : `<span class="noimg">${HANGER}</span>`}</a>
+  return `<li class="subgrid-card look"><a class="collage squircle" data-n="${shots.length}" href="/w/${esc(w.slug)}" tabindex="-1" aria-hidden="true">${shots.length ? shots.map(s => s.startsWith('#') ? swatch(s, shots.length === 1) : img(s)).join('') : `<span class="noimg">${HANGER}</span>`}</a>
 <h3><a href="/w/${esc(w.slug)}">${esc(w.title)}</a></h3>
 <p class="muted small">${w.handle ? `<a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a> · ` : ''}${pieces(w.items)}${w.total ? ` · ${money(w.total)}` : ''}</p></li>`
 }
 export const wardrobeGrid = (list: any[]) => `<ul class="subgrid-cards looks" role="list" style="--card-rows:3">${list.map(wardrobeCard).join('')}</ul>`
 
+/** The lowest price the curator listed for a piece across stores, when another store beats the first one. */
+function lowest(i: any) {
+  const priced = [{store: i.store, price: i.price}, ...(i.offers ?? [])].filter(o => o.price != null).sort((a, b) => a.price - b.price)
+  return priced.length > 1 && i.price != null && priced[0].price < i.price ? priced[0] : null
+}
 function pieceCard(i: any, embed = false) {
+  const low = lowest(i), others = (i.offers ?? []).length
   const store = STORES[i.store as StoreId]?.name ?? 'the store', go = `/go/${i.id}`, link = `href="${go}" target="_blank" rel="sponsored nofollow noopener"`
   const facts = [i.brand, i.color, i.size && `Size ${i.size}`].filter(Boolean).map(esc).join(' · ')
-  return `<li class="subgrid-card piece"><a class="shot squircle" ${link} tabindex="-1" aria-hidden="true">${i.image ? img(i.image) : `<span class="noimg">${HANGER}</span>`}<span class="badge store" data-store="${esc(i.store)}">${store}</span></a>
+  return `<li class="subgrid-card piece"><a class="shot squircle" ${link} tabindex="-1" aria-hidden="true">${i.image ? img(i.image) : i.swatch ? swatch(i.swatch) : `<span class="noimg">${HANGER}</span>`}<span class="badge store" data-store="${esc(i.store)}">${i.kind === 'idea' ? 'Idea' : store}</span></a>
 <h3><a ${link}>${esc(i.title)}</a></h3>
 <p class="muted small">${facts}${i.note && !embed ? `${facts ? '<br>' : ''}<q>${esc(i.note)}</q>` : ''}</p>
-<p class="buy"><strong>${i.price != null ? money(i.price, i.currency) : ''}</strong><a class="button" data-size="sm" ${link}>Buy at ${store}</a></p></li>`
+<p class="buy"><strong>${i.price != null ? money(i.price, i.currency) : ''}</strong><a class="button" data-size="sm" ${link}>${i.kind === 'idea' ? 'Find' : 'Buy'} at ${store}</a><a class="cmp small" href="/compare/${i.id}" rel="nofollow">${low ? `${money(low.price, i.currency)} at ${STORES[low.store as StoreId]?.name ?? 'another store'} · compare` : others ? `Compare ${others + 1} stores` : 'Compare prices'}</a></p></li>`
 }
 
 const shareRow = (kit: ReturnType<typeof shareKit>) => `<div class="share cluster" aria-label="Share this wardrobe">
@@ -48,9 +61,10 @@ ${Object.entries({pinterest: 'Pinterest', x: 'X', facebook: 'Facebook', whatsapp
 function disclosure(w: any, house: Affiliates) {
   const mine = Boolean(w.amazon_tag), a = {...house, amazonTag: w.amazon_tag || house.amazonTag}
   const paid = (w.list as any[]).filter(i => buyLink(i.store, i.url, a).affiliate)
-  if (!paid.length) return '<p class="muted small">Buy buttons go straight to the store. Prices are what the curator saw when adding the item; the store has the current price.</p>'
+  const ideas = (w.list as any[]).some(i => i.kind === 'idea') ? '<p class="muted small">Pieces marked Idea are suggestions, not exact products: the button opens a search for that piece at the store.</p>' : ''
+  if (!paid.length) return ideas + '<p class="muted small">Buy buttons go straight to the store. Prices are what the curator saw when adding the item; the store has the current price.</p>'
   const amazon = paid.some(i => i.store === 'amazon')
-  return `<p class="muted small">Some Buy buttons are affiliate links: ${mine ? `@${esc(w.handle)} or ${NAME}` : NAME} may earn a commission when you buy, at no extra cost to you.${amazon ? ` As an Amazon Associate, ${mine ? `@${esc(w.handle)} earns` : `${NAME} earns`} from qualifying purchases.` : ''} Prices are what the curator saw when adding the item; the store has the current price.</p>`
+  return ideas + `<p class="muted small">Some Buy buttons are affiliate links: ${mine ? `@${esc(w.handle)} or ${NAME}` : NAME} may earn a commission when you buy, at no extra cost to you.${amazon ? ` As an Amazon Associate, ${mine ? `@${esc(w.handle)} earns` : `${NAME} earns`} from qualifying purchases.` : ''} Prices are what the curator saw when adding the item; the store has the current price.</p>`
 }
 
 export function wardrobePage(w: any, o: {origin: string; footer: string; house: Affiliates}) {
@@ -63,11 +77,28 @@ export function wardrobePage(w: any, o: {origin: string; footer: string; house: 
 <p class="facts">${pieces(list.length)}${w.total ? ` · <strong>${money(w.total)}</strong> for everything` : ''}${stores.length ? ` · ${stores.join(', ')}` : ''}</p>${shareRow(kit)}</header>
 ${list.length ? `<ul class="subgrid-cards pieces" role="list" style="--card-rows:4">${list.map(i => pieceCard(i)).join('')}</ul>` : '<p class="alert">Nothing in this wardrobe yet.</p>'}
 ${disclosure(w, o.house)}
-<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart and Target, put them in a wardrobe, and share one link people can shop. Free, and there is no account to make.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
+<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free, and there is no account to make.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
 ${ld({'@context': 'https://schema.org', '@type': 'ItemList', name: w.title, description, url, numberOfItems: list.length, author: {'@type': 'Person', name: w.curator, url: `${o.origin}/u/${w.handle}`},
-    itemListElement: list.slice(0, 100).map((i, n) => ({'@type': 'ListItem', position: n + 1, item: {'@type': 'Product', name: i.title, ...(i.image ? {image: i.image} : {}), ...(i.brand ? {brand: {'@type': 'Brand', name: i.brand}} : {}),
+    itemListElement: list.slice(0, 100).map((i, n) => ({'@type': 'ListItem', position: n + 1, item: i.kind === 'idea' ? {'@type': 'Thing', name: i.title} : {'@type': 'Product', name: i.title, ...(i.image ? {image: i.image} : {}), ...(i.brand ? {brand: {'@type': 'Brand', name: i.brand}} : {}),
       ...(i.price != null ? {offers: {'@type': 'Offer', price: i.price, priceCurrency: i.currency, url: `${o.origin}/go/${i.id}`}} : {})}}))})}`
   return shell({title: `${w.title} · @${w.handle} on ${NAME}`, description, body, footer: o.footer, canonical: url, image: list.find(i => i.image)?.image, noindex: w.visibility !== 'public' || !list.length})
+}
+
+export function comparePage(d: any, o: {origin: string; footer: string}) {
+  const i = d.item, out = 'target="_blank" rel="sponsored nofollow noopener"'
+  const row = (name: string, price: string, extra: string, href: string, label: string, best = false) => `<tr${best ? ' class="best"' : ''}><th scope="row">${esc(name)}${best ? ' <span class="badge" data-tone="success">Lowest listed</span>' : ''}${extra ? `<br><span class="muted small">${extra}</span>` : ''}</th><td>${price}</td><td><a class="button" data-size="sm"${best ? '' : ' data-variant="secondary"'} href="${esc(href)}" ${out}>${label}</a></td></tr>`
+  const listedStores = new Set(d.listed.map((l: any) => l.store))
+  return shell({title: `Compare prices: ${i.title} · ${NAME}`, description: `Where to buy ${i.title} and what it costs at each store.`, footer: o.footer, noindex: true,
+    body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow"><a href="/w/${esc(i.wardrobe)}">← ${esc(i.wardrobe_title)}</a></p>
+<div class="cmp-head"><div class="shot squircle">${i.image ? img(i.image) : i.swatch ? swatch(i.swatch) : `<span class="noimg">${HANGER}</span>`}</div><div class="stack" data-space="sm"><h1 class="text-balance">${esc(i.title)}</h1>
+<p class="facts">${i.brand ? esc(i.brand) + ' · ' : ''}picked by <a href="/u/${esc(i.handle)}">@${esc(i.handle)}</a>${d.cheapest ? ` · lowest listed <strong>${money(d.cheapest.price, i.currency)}</strong> at ${esc(d.cheapest.name)}` : ''}${d.saving > 0 ? ` · ${money(d.saving, i.currency)} less than the highest` : ''}</p></div></div></header>
+<section class="stack" aria-labelledby="stores"><h2 id="stores">${i.kind === 'idea' ? 'Find it at each store' : 'Price at each store'}</h2><div class="scroll"><table><thead><tr><th scope="col">Store</th><th scope="col">Price</th><th scope="col"><span class="sr">Go</span></th></tr></thead><tbody>
+${d.listed.map((l: any) => row(l.name, l.price != null ? `<strong>${money(l.price, i.currency)}</strong>` : '<span class="muted">see store</span>', l.first ? 'the curator\'s pick' : 'same piece, listed by the curator', l.url, `Buy at ${esc(l.name)}`, d.cheapest === l && d.listed.length > 1)).join('')}
+${d.searches.filter((s: any) => !listedStores.has(s.store)).map((s: any) => row(s.name, '<span class="muted">not listed</span>', 'opens a search for this piece', s.url, `Search ${esc(s.name)}`)).join('')}</tbody></table></div>
+<p class="muted small">Listed prices are what the curator saw when adding each store. Stores change prices often: the store's page has today's price, shipping and sizes.</p></section>
+${d.similar.length ? `<section class="stack" aria-labelledby="similar"><h2 id="similar">Similar items with a stated price</h2><p class="muted small">Other products matching these words, from stores that publish a price on their own page. Not the same piece.</p><div class="scroll"><table><thead><tr><th scope="col">Item</th><th scope="col">Price</th><th scope="col"><span class="sr">Go</span></th></tr></thead><tbody>
+${d.similar.map((s: any) => `<tr><th scope="row">${esc(s.title)}<br><span class="muted small">${esc(s.seller)}${s.seen ? ` · price seen ${esc(s.seen)}` : ''}</span></th><td><strong>${money(s.price, s.currency)}</strong></td><td><a class="button" data-size="sm" data-variant="secondary" href="${esc(s.url)}" target="_blank" rel="nofollow noopener">View</a></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+<p><a class="button" data-variant="secondary" href="/w/${esc(i.wardrobe)}">Back to the wardrobe</a></p></main>`})
 }
 
 export function embedPage(w: any, o: {origin: string}) {
@@ -79,7 +110,7 @@ export function embedPage(w: any, o: {origin: string}) {
 }
 
 export function closetPage(c: any, o: {origin: string; footer: string}) {
-  const url = `${o.origin}/u/${c.handle}`, description = (c.bio || `Wardrobes by @${c.handle}: clothes picked from Amazon, Walmart and Target that you can shop.`).slice(0, 300)
+  const url = `${o.origin}/u/${c.handle}`, description = (c.bio || `Wardrobes by @${c.handle}: clothes picked from Amazon, Walmart, Target and eBay that you can shop.`).slice(0, 300)
   return shell({title: `${c.name} (@${c.handle}) · ${NAME}`, description, footer: o.footer, canonical: url, noindex: !c.wardrobes.length, image: c.wardrobes[0]?.covers?.split(' ')[0],
     body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Closet</p><h1>${esc(c.name)}</h1>
 <p class="facts">@${esc(c.handle)} · ${c.wardrobes.length} wardrobe${c.wardrobes.length === 1 ? '' : 's'}${c.link ? ` · <a href="${esc(c.link)}" rel="nofollow ugc noopener" target="_blank">${esc(new URL(c.link).hostname.replace(/^www\./, ''))}</a>` : ''}</p>
@@ -89,7 +120,7 @@ ${ld({'@context': 'https://schema.org', '@type': 'ProfilePage', mainEntity: {'@t
 }
 
 export function explorePage(list: any[], q: string, sort: string, o: {origin: string; footer: string}) {
-  return shell({title: q ? `"${q}" wardrobes · ${NAME}` : `Explore wardrobes · ${NAME}`, description: 'Wardrobes people put together from Amazon, Walmart and Target. Open one and shop every piece.', footer: o.footer, active: 'explore',
+  return shell({title: q ? `"${q}" wardrobes · ${NAME}` : `Explore wardrobes · ${NAME}`, description: 'Wardrobes people put together from Amazon, Walmart, Target and eBay. Open one and shop every piece.', footer: o.footer, active: 'explore',
     canonical: `${o.origin}/explore`, noindex: Boolean(q) || sort === 'popular' || !list.length,
     body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Explore</p><h1>Wardrobes to shop</h1>
 <form class="search cluster" method="get" action="/explore" role="search"><label class="sr" for="q">Search wardrobes</label><input id="q" name="q" type="search" value="${esc(q)}" placeholder="capsule, wedding guest, denim…" maxlength="80" enterkeyhint="search">
@@ -101,21 +132,30 @@ export function homePage(latest: any[], o: {origin: string; footer: string}) {
   const step = (n: number, h: string, p: string) => `<li class="subgrid-card card"><p class="num" aria-hidden="true">${n}</p><h3>${h}</h3><p class="muted">${p}</p></li>`
   const faq: [string, string][] = [
     ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing, and there is no account or password. You get one key that opens your closet.'],
-    ['Which stores can I add clothes from?', 'Amazon, Walmart and Target. Paste a product link, share it from the store app, or use the Add to Wardrobe browser button while you shop.'],
+    ['Which stores can I add clothes from?', 'Amazon, Walmart, Target and eBay. Paste a product link, share it from the store app, or use the Add to Wardrobe browser button while you shop.'],
     ['How do people buy what I picked?', 'Your wardrobe has its own page. Every piece has a Buy button that opens that exact product at the store, where the shopper checks out as usual.'],
     ['Can I earn from my wardrobes?', 'If you are an Amazon Associate, add your tracking ID in your closet settings and every Amazon Buy button on your wardrobes carries your tag. Without one, buttons are plain store links, or site affiliate links where the site has them.'],
+    ['Can the AI start one for me?', 'Yes. In your closet, give the AI stylist a theme like "fall office capsule" and it drafts a wardrobe of ideas: each piece is a color swatch with a store search. Swap in the exact products you choose.'],
+    ['Can I compare prices?', 'Yes. Every piece has a Compare prices link. It shows each store the curator listed the piece at, cheapest first, a one-click search for it at Amazon, Walmart, Target and eBay, and similar items from other stores that publish a price.'],
     ['Can I see what works?', 'Yes. Your closet shows page views and how many times each Buy button was clicked.'],
   ]
-  return shell({title: `${NAME} · build a wardrobe from Amazon, Walmart and Target, and share it`, description: 'Pick clothes from Amazon, Walmart and Target, put them in a wardrobe, and share one page where people can shop every piece. Free, no account.', footer: o.footer, canonical: o.origin + '/',
+  return shell({title: `${NAME} · build a wardrobe from Amazon, Walmart, Target and eBay, and share it`, description: 'Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one page where people can shop every piece. Free, no account.', footer: o.footer, canonical: o.origin + '/',
     image: latest.find(w => w.covers)?.covers.split(' ')[0],
     body: `<main class="stack" data-space="lg">
-<section class="hero container section stack"><p class="eyebrow">Amazon · Walmart · Target</p><h1 class="text-balance">Build a wardrobe. Share one link. Let people shop it.</h1>
+<section class="hero container section stack"><p class="eyebrow">Amazon · Walmart · Target · eBay</p><h1 class="text-balance">Build a wardrobe. Share one link. Let people shop it.</h1>
 <p class="lede prose">Pick the clothes you love, put them together as a wardrobe, and send people to a page where every piece has a Buy button.</p>
 <p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. No account, no password.</p></section>
+<section class="container stack" aria-labelledby="vibe"><h2 id="vibe">Start with a vibe</h2><p class="muted">Pick one and the AI stylist drafts a wardrobe of ideas you can edit. No email or password.</p><ul class="subgrid-cards vibes" role="list" style="--card-rows:2">
+${[['low-key', 'Low key', 'Clean basics, quiet colors, nothing loud.'], ['stand-out', 'Stand out', 'Color, pattern and one piece people ask about.'], ['classic', 'Classic', 'Timeless shapes that still work in five years.'], ['sporty', 'Sporty', 'Built to move, fine to wear all day.'], ['streetwear', 'Streetwear', 'Relaxed fits, sneakers, layers.']].map(([id, name, line]) => `<li class="subgrid-card card"><h3><a href="/closet?vibe=${id}">${name}</a></h3><p class="muted">${line}</p></li>`).join('')}</ul></section>
 <section class="container stack" aria-labelledby="how"><h2 id="how">How it works</h2><ol class="subgrid-cards how" role="list" style="--card-rows:3">
-${step(1, 'Choose your clothes', 'Shop Amazon, Walmart or Target the way you always do. When you find a piece, paste its link or tap Share.')}
+${step(1, 'Choose your clothes', 'Shop Amazon, Walmart, Target or eBay the way you always do. When you find a piece, paste its link or tap Share.')}
 ${step(2, 'Put them in a wardrobe', 'Name it: fall capsule, wedding guest under $150, first week at the new job. Add your size, color and a styling note.')}
 ${step(3, 'Promote it', 'One link for your bio, share buttons for every network, embed code for a blog, and a count of every Buy click.')}</ol></section>
+<section class="container stack" aria-labelledby="who"><h2 id="who">Who it is for</h2><div class="grid" data-columns="3">
+<article class="card stack" data-space="sm"><h3>You have taste</h3><p class="muted">People already ask where you got it. Put your picks on one page, with your own Amazon tag if you have one.</p></article>
+<article class="card stack" data-space="sm"><h3>You are starting out</h3><p class="muted">Tell the stylist what it is for. Get a full list of what to look for, then choose the exact pieces at the price you like.</p></article>
+<article class="card stack" data-space="sm"><h3>You shop by price</h3><p class="muted">Every piece has a compare page: the stores it is listed at, cheapest first, and a search at Amazon, Walmart, Target and eBay.</p></article></div>
+<p class="muted small">Not for you if you want clothes picked and mailed to you: nothing ships from here. You buy at the store, at the store's price.</p></section>
 ${latest.length ? `<section class="container stack" aria-labelledby="latest"><div class="cluster" data-justify="between"><h2 id="latest">Fresh wardrobes</h2><a href="/explore">See all</a></div>${wardrobeGrid(latest)}</section>` : ''}
 <section class="container stack" aria-labelledby="faq"><h2 id="faq">Questions</h2><div class="stack prose" data-space="sm">${faq.map(([q, a]) => `<details class="accordion"><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>
 <section class="container section"><div class="cta surface stack squircle" data-space="sm"><h2>For agents and terminals</h2><p>Everything the web app does is also an <a href="/api/v1">API</a>, an <a href="/help#mcp">MCP server</a> and a <a href="/help#cli">command line tool with a live dashboard</a>.</p></div></section></main>
@@ -127,17 +167,18 @@ export const bookmarklet = (origin: string) => 'javascript:' + encodeURIComponen
 
 export function helpPage(o: {origin: string; footer: string}) {
   const host = new URL(o.origin).host
-  return shell({title: `How ${NAME} works`, description: 'How to add clothes from Amazon, Walmart and Target, share a wardrobe, earn with your own Amazon tag, and use the command line, API and MCP server.', footer: o.footer, active: 'help', canonical: o.origin + '/help',
+  return shell({title: `How ${NAME} works`, description: 'How to add clothes from Amazon, Walmart, Target and eBay, share a wardrobe, earn with your own Amazon tag, and use the command line, API and MCP server.', footer: o.footer, active: 'help', canonical: o.origin + '/help',
     body: `<main class="container section"><article class="prose stack" data-space="lg">
 <header class="stack" data-space="sm"><p class="eyebrow">Help</p><h1>How ${NAME} works</h1></header>
 <section class="stack" id="start"><h2>Start</h2><ol><li>Open <a href="/closet">My closet</a>, pick a handle and press <b>Create closet</b>.</li><li>Save the key you are shown (it starts with <code>wd_</code>). It is the only way into your closet: there is no password and no email. Paste it on another device to open the same closet there.</li><li>Press <b>New wardrobe</b> and give it a name.</li></ol></section>
 <section class="stack" id="links"><h2>Adding clothes</h2><p>Three ways, all of them start at the store:</p><ul>
-<li><b>Paste the link.</b> Open the product at Amazon, Walmart or Target, copy the address, paste it into your wardrobe.</li>
+<li><b>Paste the link.</b> Open the product at Amazon, Walmart, Target or eBay, copy the address, paste it into your wardrobe.</li>
 <li><b>Share from your phone.</b> Install ${NAME} (browser menu, <i>Add to Home screen</i>). Then in the store app tap Share and choose ${NAME}.</li>
 <li><b>Browser button.</b> Drag this to your bookmarks bar, then click it on any product page: <a class="button" data-variant="secondary" data-size="sm" href="${esc(bookmarklet(o.origin))}" title="Drag me to your bookmarks bar">Add to ${NAME}</a></li></ul>
 <p>When you paste a link we ask the store once for the product's name, price and picture, the way a link preview does (as <code>WardrobeLinkPreview</code>). Stores often say no to that. Then you type the name and price yourself, or use the browser button, which reads the page you are already looking at. We do not get around a store's checks.</p>
 <p>Links are stored clean: tracking codes and anyone else's affiliate tags are removed.</p></section>
 <section class="stack" id="promote"><h2>Sharing and promoting</h2><p>Every wardrobe has a page at <code>${host}/w/…</code>. Open <b>Share</b> on a wardrobe for the link, share buttons, a caption draft, and embed code for a blog. <b>Public</b> wardrobes are listed on Explore and in search engines, <b>unlisted</b> ones open only with the link, <b>private</b> ones only for you. Your closet shows views and Buy clicks.</p></section>
+<section class="stack" id="compare"><h2>Comparing prices</h2><p>Found the same piece cheaper somewhere else? On a piece, open <b>Prices</b> and paste that store's link with the price you saw. Your wardrobe page then shows the lowest price, and the piece's compare page lists every store, cheapest first. Shoppers also get a search for the piece at all four stores. We cannot read live prices from the stores, so a listed price is the one you saw; the page says so.</p></section>
 <section class="stack" id="earn"><h2>Affiliate links</h2><p>If you are an <a href="https://affiliate-program.amazon.com/" rel="noopener">Amazon Associate</a>, put your tracking ID (like <code>yourname-20</code>) in closet settings. Amazon Buy buttons on your wardrobes then carry your tag, and Amazon pays you. Follow the Associates rules: your page already shows the required disclosure.</p><p>Without your own tag, a Buy button is a plain store link, or carries the site's affiliate tag where the site has one. Either way the shopper pays the same, and the page says so.</p></section>
 <section class="stack" id="cli"><h2>Command line</h2><pre><code>npm install -g ${o.origin}/wardrobe-cli.tgz
 wardrobe setup                      # make a closet, or paste your key
@@ -148,7 +189,7 @@ wardrobe tui                        # live dashboard: views and clicks
 wardrobe tools                      # every command</code></pre></section>
 <section class="stack" id="mcp"><h2>AI agents (MCP)</h2><p>Point an MCP client at <code>${o.origin}/mcp</code> (streamable HTTP) with <code>Authorization: Bearer wd_…</code>, or run <code>wardrobe mcp</code> for stdio. Browsing public wardrobes needs no key.</p></section>
 <section class="stack" id="api"><h2>API</h2><p>Every action is a tool: <code>GET ${o.origin}/api/v1/tools</code> lists them, <code>POST /api/v1/tools/&lt;name&gt;</code> runs one with a JSON body. Make a closet with <code>POST /api/v1/closets {"handle":"you"}</code>.</p></section>
-<section class="stack" id="rules"><h2>Rules and removal</h2><p>Wardrobes link only to Amazon, Walmart and Target product pages. Product names, pictures and prices belong to the stores and brands. ${NAME} is not affiliated with or endorsed by Amazon, Walmart or Target. To delete your closet, open settings and choose <b>Delete closet</b>. To report a page, write to <a href="mailto:abuse@profullstack.com">abuse@profullstack.com</a> with its link.</p></section>
+<section class="stack" id="rules"><h2>Rules and removal</h2><p>Wardrobes link only to Amazon, Walmart, Target and eBay product pages. Product names, pictures and prices belong to the stores and brands. ${NAME} is not affiliated with or endorsed by Amazon, Walmart, Target or eBay. To delete your closet, open settings and choose <b>Delete closet</b>. To report a page, write to <a href="mailto:abuse@profullstack.com">abuse@profullstack.com</a> with its link.</p></section>
 </article></main>`})
 }
 

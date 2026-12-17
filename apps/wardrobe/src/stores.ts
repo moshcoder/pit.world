@@ -4,26 +4,27 @@ import {Fault} from './core.ts'
  * The three stores a wardrobe can link to. A pasted link is reduced to the store's own plain product
  * address (no tracking, no one else's affiliate tag), and the buy link is built from that on the way out.
  */
-export type StoreId = 'amazon' | 'walmart' | 'target'
+export type StoreId = 'amazon' | 'walmart' | 'target' | 'ebay'
 export type Parsed = {store: StoreId; url: string; ref: string}
-export type Affiliates = {amazonTag?: string; walmartLink?: string; targetLink?: string}
+export type Affiliates = {amazonTag?: string; walmartLink?: string; targetLink?: string; ebayCampaign?: string}
 
 export const STORES: Record<StoreId, {name: string; home: string; search: (q: string) => string}> = {
   amazon: {name: 'Amazon', home: 'https://www.amazon.com/', search: q => `https://www.amazon.com/s?k=${encodeURIComponent(q)}&i=fashion`},
   walmart: {name: 'Walmart', home: 'https://www.walmart.com/', search: q => `https://www.walmart.com/search?q=${encodeURIComponent(q)}&cat_id=5438`},
   target: {name: 'Target', home: 'https://www.target.com/', search: q => `https://www.target.com/s?searchTerm=${encodeURIComponent(q)}&category=5xtd3`},
+  ebay: {name: 'eBay', home: 'https://www.ebay.com/', search: q => `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(q)}&_sacat=11450`},
 }
 
 const AMAZON = /^(?:www\.|smile\.|m\.)?amazon\.(com|ca|co\.uk|de|fr|it|es|nl|se|pl|com\.au|co\.jp|in|com\.mx|com\.br|sg|ae)$/
-const SHORT = new Set(['a.co', 'amzn.to', 'amzn.com', 'walmrt.us'])
-const NOT_PRODUCT = 'That link is not a product page. Open the item itself at Amazon, Walmart or Target and paste the link from the address bar (or use Share in the store app).'
+const SHORT = new Set(['a.co', 'amzn.to', 'amzn.com', 'walmrt.us', 'ebay.us'])
+const NOT_PRODUCT = 'That link is not a product page. Open the item itself at Amazon, Walmart, Target or eBay and paste the link from the address bar (or use Share in the store app).'
 
 /** A store's short link (a.co, amzn.to, walmrt.us): it has to be followed to learn the product. */
 export function isShort(input: string) { try { return SHORT.has(new URL(input.trim()).hostname.toLowerCase()) } catch { return false } }
 
 /** Reduce a product link to the store and its canonical address. Throws a Fault the person can act on. */
 export function parseLink(input: unknown): Parsed {
-  if (typeof input !== 'string' || !input.trim()) throw new Fault(400, 'Paste the link of a product at Amazon, Walmart or Target.')
+  if (typeof input !== 'string' || !input.trim()) throw new Fault(400, 'Paste the link of a product at Amazon, Walmart, Target or eBay.')
   let raw = input.trim()
   // Store apps share "Check this out! https://…": take the link out of the sentence.
   const found = raw.match(/https?:\/\/[^\s<>"']+/i)
@@ -48,18 +49,30 @@ export function parseLink(input: unknown): Parsed {
     if (!m) throw new Fault(400, NOT_PRODUCT)
     return {store: 'target', ref: m[2], url: `https://www.target.com/p/${m[1].replace(/[^\w.~%-]/g, '') || '-'}/-/A-${m[2]}`}
   }
+  if (host === 'ebay.com' || host === 'www.ebay.com' || host === 'm.ebay.com') {
+    const m = u.pathname.match(/^\/itm\/(?:[^/]+\/)?(\d{9,14})\/?$/)
+    if (!m) throw new Fault(400, NOT_PRODUCT)
+    return {store: 'ebay', ref: m[1], url: `https://www.ebay.com/itm/${m[1]}`}
+  }
   if (SHORT.has(host)) throw new Fault(400, 'That short link could not be followed. Open it, then paste the full product link from the address bar.')
-  throw new Fault(400, 'Wardrobe links to Amazon, Walmart and Target for now. Paste a product link from one of those three.')
+  throw new Fault(400, 'Wardrobe links to Amazon, Walmart, Target and eBay for now. Paste a product link from one of those four.')
 }
 
 export const amazonTag = (v: unknown) => typeof v === 'string' && /^[a-z0-9][a-z0-9-]{1,40}-2\d$/i.test(v.trim()) ? v.trim().toLowerCase() : null
 /** An affiliate network deep-link pattern such as https://goto.walmart.com/c/123/456/9383?u={url}. */
+/** An eBay Partner Network campaign id. */
+export const ebayCampaign = (v: unknown) => typeof v === 'string' && /^\d{6,12}$/.test(v.trim()) ? v.trim() : undefined
 export const linkTemplate = (v: unknown) => typeof v === 'string' && /^https:\/\/[^\s{}]+\{url\}[^\s{}]*$/.test(v.trim()) ? v.trim() : undefined
 
 /** The address a shopper is sent to, and whether someone earns from it. */
 export function buyLink(store: string, url: string, a: Affiliates): {href: string; affiliate: boolean} {
   if (store === 'amazon' && a.amazonTag && /^https:\/\/www\.amazon\.com\//.test(url)) {
     const u = new URL(url); u.searchParams.set('tag', a.amazonTag)
+    return {href: u.href, affiliate: true}
+  }
+  if (store === 'ebay' && a.ebayCampaign && url.startsWith('https://www.ebay.com/')) {
+    const u = new URL(url)
+    for (const [k, v] of Object.entries({mkcid: '1', mkrid: '711-53200-19255-0', siteid: '0', campid: a.ebayCampaign, toolid: '10001', mkevt: '1'})) u.searchParams.set(k, v)
     return {href: u.href, affiliate: true}
   }
   const tpl = store === 'walmart' ? a.walmartLink : store === 'target' ? a.targetLink : undefined
@@ -131,7 +144,7 @@ export async function expand(input: string): Promise<Parsed> {
     if (!next) break
     url = new URL(next, url).href
     const host = new URL(url).hostname.toLowerCase()
-    if (!SHORT.has(host) && !AMAZON.test(host) && !/^(www\.)?(walmart|target)\.com$/.test(host)) break
+    if (!SHORT.has(host) && !AMAZON.test(host) && !/^(www\.)?(walmart|target|ebay)\.com$/.test(host)) break
   }
   throw new Fault(400, 'That short link could not be followed. Open it, then paste the full product link from the address bar.')
 }
@@ -141,6 +154,7 @@ export async function expand(input: string): Promise<Parsed> {
  * automated readers; then this returns null and the person types the details or uses the browser button.
  */
 export async function lookup(p: Parsed): Promise<Details | null> {
+  if (p.store === 'ebay') return null // eBay's robots.txt asks automated readers to stay off item pages
   const hit = seen.get(p.url)
   if (hit && Date.now() - hit.at < 36e5) return hit.d
   let d: Details | null = null
