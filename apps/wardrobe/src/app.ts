@@ -4,6 +4,7 @@ import {createRequire} from 'node:module'
 import {timingSafeEqual} from 'node:crypto'
 import {Fault, isKey, isUuid, sha, uid, VERSION, NAME} from './core.ts'
 import {Social} from './social.ts'
+import {Accounts, isSession, type Config} from './auth.ts'
 import type {Db} from './db.ts'
 import {call, describe, affiliates, compare, searchWords, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
@@ -22,26 +23,26 @@ const VENDOR: Record<string, Record<string, string>> = {
   modern: Object.fromEntries(['modern.css', 'functions.css'].map(f => [f, '@profullstack/modern-css/' + f])),
 }
 
-export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; footer?: () => Promise<string>}
+export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; accounts?: Config; footer?: () => Promise<string>}
 
 export function build(db: Db, o: Options) {
-  const app = new Hono(), house = o.house ?? {}, social = new Social(db.run)
+  const app = new Hono(), house = o.house ?? {}, social = new Social(db.run), accounts = o.accounts ? new Accounts(db.run, o.accounts, o.origin) : undefined
   const footer = async () => { try { return (await o.footer?.()) ?? '' } catch { return '' } }
   // Closet lookups are cached briefly so the editor is not one extra query per request.
   const seen = new Map<string, {at: number; closet: any}>()
   const closetOf = async (header: string | undefined) => {
     const key = header?.match(/^Bearer\s+(\S+)$/i)?.[1]
     if (!key) return null
-    if (!isKey(key)) throw new Fault(401, 'That is not a closet key. Keys start with wd_.')
+    if (!isKey(key) && !isSession(key)) throw new Fault(401, 'That is not a closet key or a sign-in token. Sign in again at /closet.')
     const hit = seen.get(key)
     if (hit && Date.now() - hit.at < 30_000) return hit.closet
-    const closet = await db.closetByKey(key)
-    if (!closet) throw new Fault(401, 'No closet has that key.')
+    const closet = isSession(key) ? await db.closetBySession(key) : await db.closetByKey(key)
+    if (!closet) throw new Fault(401, isSession(key) ? 'That sign-in has ended. Sign in again at /closet.' : 'No closet has that key.')
     if (seen.size > 5000) seen.clear()
     seen.set(key, {at: Date.now(), closet})
     return closet
   }
-  const ctx = async (c: any): Promise<Ctx> => ({db, social, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: await closetOf(c.req.header('authorization'))})
+  const ctx = async (c: any): Promise<Ctx> => ({db, social, accounts, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: await closetOf(c.req.header('authorization'))})
   const body = async (c: any) => {
     if (!c.req.header('content-type')?.toLowerCase().startsWith('application/json')) throw new Fault(415, 'Send application/json.')
     try { const v = await c.req.json(); if (!v || typeof v !== 'object' || Array.isArray(v)) throw 0; return v } catch { throw new Fault(400, 'Send a JSON object.') }
@@ -85,9 +86,57 @@ export function build(db: Db, o: Options) {
   // API. Every action is a tool.
   app.post('/api/v1/closets', async c => {
     if (!allowCreate(ip(c))) throw new Fault(429, 'Too many new closets from this address today. Use one you already made, or try tomorrow.')
-    const made = await db.createCloset(await body(c))
+    const b = await body(c)
+    if (accounts) {
+      // New closets belong to a CoinPay account: the ticket is what the sign-in handed back, and proves who is asking.
+      const t = accounts.open(b.ticket, 'signup')
+      if (!t) throw new Fault(401, `Sign in with CoinPay first: open ${o.origin}/closet, or run "wardrobe login".`)
+      const made = await db.createCloset(b, t.sub as string).catch(e => { if (e instanceof Fault) throw e; throw new Fault(409, 'That CoinPay account already has a closet. Sign in again.') })
+      await social.award(made.id, 'join', 'join')
+      return c.json({id: made.id, handle: made.handle, name: made.name, key: await accounts.session(made.id), account: 'coinpay', url: `${o.origin}/u/${made.handle}`}, 201)
+    }
+    const made = await db.createCloset(b)
     await social.award(made.id, 'join', 'join')
     return c.json({...made, url: `${o.origin}/u/${made.handle}`, note: 'Keep this key. It is the only way into the closet and it is not shown again.'}, 201)
+  })
+
+  // Sign in with CoinPay. The browser flow ends by handing the session to the page in the URL fragment, which is never sent to a server.
+  const to = (c: any, hash: string) => { c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer'); return c.redirect('/closet#' + hash, 302) }
+  app.get('/auth/coinpay', c => {
+    if (!accounts) return c.redirect('/closet', 302)
+    const s = accounts.start(c.req.query('link'))
+    c.header('Set-Cookie', s.cookie); c.header('Cache-Control', 'no-store')
+    return c.redirect(s.url, 302)
+  })
+  app.get('/api/v1/coinpay/oauth/callback', async c => {
+    if (!accounts) return c.notFound()
+    c.header('Set-Cookie', 'wd_oauth=; Path=/api/v1/coinpay/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax')
+    try {
+      const r = await accounts.finish({code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error')}, c.req.header('cookie'))
+      if (r.kind === 'linked') seen.clear()
+      return to(c, r.kind === 'session' ? 'session=' + r.token : r.kind === 'signup' ? 'signup=' + r.ticket : 'linked=1')
+    } catch (e) {
+      if (!(e instanceof Fault)) console.error('oauth callback failed', e)
+      return to(c, 'error=' + encodeURIComponent(e instanceof Fault ? e.message : 'The sign-in did not work. Try again.'))
+    }
+  })
+  // The same sign-in for the command line: it shows a code, the person approves it at CoinPay, the CLI asks until it is done.
+  app.post('/api/v1/cli/login', async c => {
+    if (!accounts) throw new Fault(404, 'CoinPay sign-in is not switched on here. Use a closet key.')
+    if (!allowLookup(ip(c))) throw new Fault(429, 'Too many sign-ins from this address. Give it a little while.')
+    return c.json(await accounts.deviceStart())
+  })
+  app.post('/api/v1/cli/token', async c => {
+    if (!accounts) throw new Fault(404, 'CoinPay sign-in is not switched on here.')
+    const r = await accounts.devicePoll((await body(c)).ticket)
+    if (r.kind === 'pending') return c.json({pending: true, slower: r.slower}, 202)
+    return c.json(r.kind === 'session' ? {key: r.token, handle: r.handle} : {need_handle: true, ticket: r.ticket})
+  })
+  app.post('/api/v1/signout', async c => {
+    const token = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1]
+    if (!accounts || !isSession(token)) throw new Fault(400, 'Nothing to sign out: closet keys do not expire. Remove the key from this device instead.')
+    seen.delete(token)
+    return c.json(await accounts.signOut(token))
   })
   app.delete('/api/v1/closet', async c => {
     const x = await ctx(c)
@@ -96,7 +145,7 @@ export function build(db: Db, o: Options) {
     seen.clear()
     return c.json(await db.deleteCloset(x.closet.id))
   })
-  app.get('/api/v1', c => c.json({name: `${NAME} API`, version: VERSION, docs: o.origin + '/help#api', mcp: o.origin + '/mcp', tools: o.origin + '/api/v1/tools', create_closet: 'POST /api/v1/closets {"handle": "you", "name": "You"}'}))
+  app.get('/api/v1', c => c.json({name: `${NAME} API`, version: VERSION, docs: o.origin + '/help#api', mcp: o.origin + '/mcp', tools: o.origin + '/api/v1/tools', sign_in: accounts ? 'coinpay' : 'key', create_closet: 'POST /api/v1/closets {"handle": "you", "name": "You"}'}))
   app.get('/api/v1/tools', c => c.json({tools: describe()}))
   app.post('/api/v1/tools/:name', async c => {
     const name = c.req.param('name')

@@ -54,7 +54,11 @@ async function footer() {
   return html || foot.html
 }
 
-const app = build(db, {origin, house, ai, footer, catalog, similar: async q => [...(await seenAtStores(q)), ...(await similar(q, ebayKeys))].sort((a, b) => a.price - b.price).slice(0, 12), adminKey: env('WARDROBE_ADMIN_KEY')})
+// Accounts: Sign in with CoinPay. Off (closets are opened by key only) until the client and a signing secret are set.
+const accounts = env('COINPAY_OAUTH_CLIENT_ID') && env('COINPAY_OAUTH_CLIENT_SECRET') && env('WARDROBE_SESSION_SECRET')
+  ? {clientId: env('COINPAY_OAUTH_CLIENT_ID')!, clientSecret: env('COINPAY_OAUTH_CLIENT_SECRET')!, secret: env('WARDROBE_SESSION_SECRET')!, house: (env('WARDROBE_HOUSE_HANDLES') || 'starter_looks').split(',').map(s => s.trim()).filter(Boolean)} : undefined
+console.log('accounts:', accounts ? 'Sign in with CoinPay' : 'closet keys only')
+const app = build(db, {origin, house, ai, footer, accounts, catalog, similar: async q => [...(await seenAtStores(q)), ...(await similar(q, ebayKeys))].sort((a, b) => a.price - b.price).slice(0, 12), adminKey: env('WARDROBE_ADMIN_KEY')})
 createServer(async (req, res) => {
   try {
     let n = 0; const chunks: Buffer[] = []

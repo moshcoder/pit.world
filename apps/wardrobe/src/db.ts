@@ -28,7 +28,7 @@ export function gateway(endpoint: string, token: string): Run {
   }
 }
 
-const CLOSET = 'id, handle, name, bio, link, amazon_tag, created_at'
+const CLOSET = 'id, handle, name, bio, link, amazon_tag, created_at, coinpay_sub'
 const ITEM = 'id, store, url, title, brand, price::float8 AS price, currency, image, category, size, color, note, position, clicks, created_at, kind, swatch'
 const MAX_WARDROBES = 100, MAX_ITEMS = 200
 
@@ -55,6 +55,11 @@ export class Db {
       slug text NOT NULL UNIQUE, title text NOT NULL, description text, visibility text NOT NULL DEFAULT 'public', views int NOT NULL DEFAULT 0,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`)
     await this.run('CREATE INDEX IF NOT EXISTS wd_wardrobes_closet ON wd_wardrobes(closet)')
+    // Accounts: a closet signed in with CoinPay is bound to that account's `sub`, and to nothing else (never an email).
+    await this.run('ALTER TABLE wd_closets ADD COLUMN IF NOT EXISTS coinpay_sub text')
+    await this.run('CREATE UNIQUE INDEX IF NOT EXISTS wd_closets_sub ON wd_closets(coinpay_sub) WHERE coinpay_sub IS NOT NULL')
+    await this.run(`CREATE TABLE IF NOT EXISTS wd_sessions (hash text PRIMARY KEY, closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE,
+      at timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL)`)
     await this.run(`CREATE TABLE IF NOT EXISTS wd_items (id uuid PRIMARY KEY, wardrobe uuid NOT NULL REFERENCES wd_wardrobes(id) ON DELETE CASCADE,
       closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE, store text NOT NULL, url text NOT NULL, title text NOT NULL, brand text,
       price numeric(10,2), currency text NOT NULL DEFAULT 'USD', image text, category text NOT NULL DEFAULT 'other', size text, color text, note text,
@@ -97,12 +102,17 @@ export class Db {
   }
 
   // Closets. The key is shown once; only its hash is kept.
-  async createCloset(a: {handle?: unknown; name?: unknown}) {
+  /** With `sub` the closet belongs to a CoinPay account and has no key: its owner signs in instead. */
+  async createCloset(a: {handle?: unknown; name?: unknown}, sub?: string) {
     const handle = handleOf(a.handle), name = text(a.name, 'name', 60) ?? handle
     const key = newKey(), id = uid()
-    const rows = await this.run('INSERT INTO wd_closets(id, handle, name, key_hash) VALUES ($1, $2, $3, $4) ON CONFLICT (handle) DO NOTHING RETURNING id', [id, handle, name, sha(key)])
+    const rows = await this.run('INSERT INTO wd_closets(id, handle, name, key_hash, coinpay_sub) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (handle) DO NOTHING RETURNING id', [id, handle, name, sha(key), sub ?? null])
     if (!rows.length) throw new Fault(409, 'That handle is taken. Try another.')
-    return {id, handle, name, key}
+    return {id, handle, name, key: sub ? undefined : key}
+  }
+  async closetBySession(token: string) {
+    const [row] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE id = (SELECT closet FROM wd_sessions WHERE hash = $1 AND expires > now())`, [sha(token)])
+    return row ?? null
   }
   async closetByKey(key: string) {
     const [row] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE key_hash = $1`, [sha(key)])
@@ -272,7 +282,7 @@ export class Db {
     const [c] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE handle = $1 AND NOT hidden`, [handle.toLowerCase()])
     if (!c) return null
     const wardrobes = await this.run("SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 AND visibility = 'public' ORDER BY updated_at DESC", [c.id])
-    const {amazon_tag, ...rest} = c
+    const {amazon_tag, coinpay_sub, ...rest} = c
     return {...rest, wardrobes: wardrobes.filter(w => w.items > 0)}
   }
   async explore(a: {q?: unknown; sort?: unknown; limit?: unknown} = {}) {

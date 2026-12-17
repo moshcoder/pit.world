@@ -88,10 +88,10 @@ ${list.length ? `<ul class="subgrid-cards pieces" role="list" style="--card-rows
 ${disclosure(w, o.house)}
 <section class="stack" id="comments" aria-labelledby="comments-h"><h2 id="comments-h">Comments${comments.length ? ` (${comments.length})` : ''}</h2>
 <form class="stack" data-comment="${esc(w.slug)}" data-space="sm" hidden><label class="sr" for="comment-text">Your comment</label><textarea id="comment-text" name="text" rows="2" maxlength="500" required placeholder="Say something nice, or ask where the boots are from"></textarea><button data-size="sm">Post comment</button></form>
-<p class="muted" data-guest><a href="/closet">Open your closet</a> to vote and comment. It is free and takes a handle, nothing else.</p>
+<p class="muted" data-guest><a href="/closet">Open your closet</a> to vote and comment. It is free: sign in with CoinPay and pick a handle.</p>
 <ul class="comments stack" role="list" data-comments>${comments.map(commentItem).join('')}</ul>${comments.length ? '' : '<p class="muted small" data-empty>No comments yet. Be the first.</p>'}</section>
 <p class="muted small"><a href="mailto:abuse@profullstack.com?subject=${encodeURIComponent('Report: ' + url)}">Report this page</a></p>
-<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free, and there is no account to make.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
+<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free: sign in with CoinPay and pick a handle.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
 ${ld({'@context': 'https://schema.org', '@type': 'ItemList', name: w.title, description, url, numberOfItems: list.length, author: {'@type': 'Person', name: w.curator, url: `${o.origin}/u/${w.handle}`},
     itemListElement: list.slice(0, 100).map((i, n) => ({'@type': 'ListItem', position: n + 1, item: i.kind === 'idea' ? {'@type': 'Thing', name: i.title} : {'@type': 'Product', name: i.title, ...(i.image ? {image: i.image} : {}), ...(i.brand ? {brand: {'@type': 'Brand', name: i.brand}} : {}),
       ...(i.price != null ? {offers: {'@type': 'Offer', price: i.price, priceCurrency: i.currency, url: `${o.origin}/go/${i.id}`}} : {})}}))})}`
@@ -158,7 +158,7 @@ ${d.wardrobes.map((w: any) => `<tr><td class="rank">${medal(w.rank)}</td><th sco
 export function homePage(latest: any[], o: {origin: string; footer: string}) {
   const step = (n: number, h: string, p: string) => `<li class="subgrid-card card"><p class="num" aria-hidden="true">${n}</p><h3>${h}</h3><p class="muted">${p}</p></li>`
   const faq: [string, string][] = [
-    ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing, and there is no account or password. You get one key that opens your closet.'],
+    ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing. You sign in with a CoinPay account, which is also free; there is no separate password here.'],
     ['Which stores can I add clothes from?', 'Amazon, Walmart, Target and eBay. Paste a product link, share it from the store app, or use the Add to Wardrobe browser button while you shop.'],
     ['How do people buy what I picked?', 'Your wardrobe has its own page. Every piece has a Buy button that opens that exact product at the store, where the shopper checks out as usual.'],
     ['Can I earn from my wardrobes?', 'If you are an Amazon Associate, add your tracking ID in your closet settings and every Amazon Buy button on your wardrobes carries your tag. Without one, buttons are plain store links, or site affiliate links where the site has them.'],
@@ -172,8 +172,8 @@ export function homePage(latest: any[], o: {origin: string; footer: string}) {
     body: `<main class="stack" data-space="lg">
 <section class="hero container section stack"><p class="eyebrow">Amazon · Walmart · Target · eBay</p><h1 class="text-balance">Build a wardrobe. Share one link. Let people shop it.</h1>
 <p class="lede prose">Pick the clothes you love, put them together as a wardrobe, and send people to a page where every piece has a Buy button.</p>
-<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. No account, no password.</p></section>
-<section class="container stack" aria-labelledby="vibe"><h2 id="vibe">Start with a vibe</h2><p class="muted">Pick one and the AI stylist drafts a wardrobe of ideas you can edit. No email or password.</p><ul class="subgrid-cards vibes" role="list" style="--card-rows:2">
+<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. Sign in with CoinPay, no extra password.</p></section>
+<section class="container stack" aria-labelledby="vibe"><h2 id="vibe">Start with a vibe</h2><p class="muted">Pick one and the AI stylist drafts a wardrobe of ideas you can edit.</p><ul class="subgrid-cards vibes" role="list" style="--card-rows:2">
 ${[['low-key', 'Low key', 'Clean basics, quiet colors, nothing loud.'], ['stand-out', 'Stand out', 'Color, pattern and one piece people ask about.'], ['classic', 'Classic', 'Timeless shapes that still work in five years.'], ['sporty', 'Sporty', 'Built to move, fine to wear all day.'], ['streetwear', 'Streetwear', 'Relaxed fits, sneakers, layers.']].map(([id, name, line]) => `<li class="subgrid-card card"><h3><a href="/closet?vibe=${id}">${name}</a></h3><p class="muted">${line}</p></li>`).join('')}</ul></section>
 <section class="container stack" aria-labelledby="how"><h2 id="how">How it works</h2><ol class="subgrid-cards how" role="list" style="--card-rows:3">
 ${step(1, 'Choose your clothes', 'Shop Amazon, Walmart, Target or eBay the way you always do. When you find a piece, paste its link or tap Share.')}
@@ -198,7 +198,7 @@ export function helpPage(o: {origin: string; footer: string}) {
   return shell({title: `How ${NAME} works`, description: 'How to add clothes from Amazon, Walmart, Target and eBay, share a wardrobe, earn with your own Amazon tag, and use the command line, API and MCP server.', footer: o.footer, active: 'help', canonical: o.origin + '/help',
     body: `<main class="container section"><article class="prose stack" data-space="lg">
 <header class="stack" data-space="sm"><p class="eyebrow">Help</p><h1>How ${NAME} works</h1></header>
-<section class="stack" id="start"><h2>Start</h2><ol><li>Open <a href="/closet">My closet</a>, pick a handle and press <b>Create closet</b>.</li><li>Save the key you are shown (it starts with <code>wd_</code>). It is the only way into your closet: there is no password and no email. Paste it on another device to open the same closet there.</li><li>Press <b>New wardrobe</b> and give it a name.</li></ol></section>
+<section class="stack" id="start"><h2>Start</h2><ol><li>Open <a href="/closet">My closet</a> and press <b>Sign in with CoinPay</b>. CoinPay is the account: there is no separate password here. No CoinPay account yet? You can make one on that screen.</li><li>Pick a handle. It is your public name and the address of your page.</li><li>Press <b>New wardrobe</b> and give it a name.</li></ol><p>Closets made before accounts existed open with their key (it starts with <code>wd_</code>). They keep working; to make new wardrobes, open the closet and press <b>Connect CoinPay</b> once. We use only your CoinPay account id to recognise you, never your email.</p></section>
 <section class="stack" id="links"><h2>Adding clothes</h2><p>Three ways, all of them start at the store:</p><ul>
 <li><b>Paste the link.</b> Open the product at Amazon, Walmart, Target or eBay, copy the address, paste it into your wardrobe.</li>
 <li><b>Share from your phone.</b> Install ${NAME} (browser menu, <i>Add to Home screen</i>). Then in the store app tap Share and choose ${NAME}.</li>
@@ -210,14 +210,14 @@ export function helpPage(o: {origin: string; footer: string}) {
 <section class="stack" id="compare"><h2>Comparing prices</h2><p>Found the same piece cheaper somewhere else? On a piece, open <b>Prices</b> and paste that store's link with the price you saw. Your wardrobe page then shows the lowest price, and the piece's compare page lists every store, cheapest first. Shoppers also get a search for the piece at all four stores. We cannot read live prices from the stores, so a listed price is the one you saw; the page says so.</p></section>
 <section class="stack" id="earn"><h2>Affiliate links</h2><p>If you are an <a href="https://affiliate-program.amazon.com/" rel="noopener">Amazon Associate</a>, put your tracking ID (like <code>yourname-20</code>) in closet settings. Amazon Buy buttons on your wardrobes then carry your tag, and Amazon pays you. Follow the Associates rules: your page already shows the required disclosure.</p><p>Without your own tag, a Buy button is a plain store link, or carries the site's affiliate tag where the site has one. Either way the shopper pays the same, and the page says so.</p></section>
 <section class="stack" id="cli"><h2>Command line</h2><pre><code>npm install -g ${o.origin}/wardrobe-cli.tgz
-wardrobe setup                      # make a closet, or paste your key
+wardrobe login                      # sign in with CoinPay: shows a code to approve in your browser
 wardrobe create-wardrobe --title "Fall capsule"
 wardrobe add-item --wardrobe fall-capsule-ab12c --url https://www.amazon.com/dp/B0EXAMPLE1 --title "Wool coat" --price 89
 wardrobe share-kit --wardrobe fall-capsule-ab12c
 wardrobe tui                        # live dashboard: views and clicks
 wardrobe tools                      # every command</code></pre></section>
-<section class="stack" id="mcp"><h2>AI agents (MCP)</h2><p>Point an MCP client at <code>${o.origin}/mcp</code> (streamable HTTP) with <code>Authorization: Bearer wd_…</code>, or run <code>wardrobe mcp</code> for stdio. Browsing public wardrobes needs no key.</p></section>
-<section class="stack" id="api"><h2>API</h2><p>Every action is a tool: <code>GET ${o.origin}/api/v1/tools</code> lists them, <code>POST /api/v1/tools/&lt;name&gt;</code> runs one with a JSON body. Make a closet with <code>POST /api/v1/closets {"handle":"you"}</code>.</p></section>
+<section class="stack" id="mcp"><h2>AI agents (MCP)</h2><p>Point an MCP client at <code>${o.origin}/mcp</code> (streamable HTTP) with <code>Authorization: Bearer &lt;your token&gt;</code> (closet settings, <b>Copy access token</b>), or run <code>wardrobe mcp</code> for stdio after <code>wardrobe login</code>. Browsing public wardrobes needs no key.</p></section>
+<section class="stack" id="api"><h2>API</h2><p>Every action is a tool: <code>GET ${o.origin}/api/v1/tools</code> lists them, <code>POST /api/v1/tools/&lt;name&gt;</code> runs one with a JSON body. Sign in from a script the way the CLI does: <code>POST /api/v1/cli/login</code>, approve the code at CoinPay, then <code>POST /api/v1/cli/token</code>.</p></section>
 <section class="stack" id="rules"><h2>Rules and removal</h2><p>Wardrobes link only to Amazon, Walmart, Target and eBay product pages. Product names, pictures and prices belong to the stores and brands. ${NAME} is not affiliated with or endorsed by Amazon, Walmart, Target or eBay. To delete your closet, open settings and choose <b>Delete closet</b>. To report a page, write to <a href="mailto:abuse@profullstack.com">abuse@profullstack.com</a> with its link.</p></section>
 </article></main>`})
 }

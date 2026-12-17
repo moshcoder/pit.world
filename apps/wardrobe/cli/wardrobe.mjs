@@ -6,7 +6,7 @@ import {homedir} from 'node:os'
 import {join, dirname} from 'node:path'
 import {createInterface} from 'node:readline'
 
-const VERSION = '0.3.0'
+const VERSION = '0.4.0'
 const file = process.env.WARDROBE_CONFIG || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wardrobe', 'config.json')
 const saved = await readFile(file, 'utf8').then(JSON.parse).catch(() => ({}))
 const base = (process.env.WARDROBE_URL || saved.url || 'https://wardrobe.pit.world').replace(/\/$/, '')
@@ -59,7 +59,8 @@ function print(v) {
 const HELP = `wardrobe ${VERSION}: build and share wardrobes from the terminal (${base})
 
 First time:
-  wardrobe setup                       make a closet, or paste the key from the web app
+  wardrobe login                       sign in with CoinPay (shows a code to approve in your browser)
+  wardrobe setup --key wd_…            use an older closet's key instead
 Every day:
   wardrobe my-closet                   your wardrobes, views and buy clicks
   wardrobe create-wardrobe --title "Fall capsule"
@@ -72,13 +73,43 @@ Every day:
 More:
   wardrobe tools                       every command, with what it takes
   wardrobe <command> --help            the flags of one command
-  wardrobe key                         print the saved closet key
+  wardrobe key                         print the saved token or key
+  wardrobe logout                      sign out and forget the saved token
   wardrobe mcp                         MCP server on stdio, for AI agents
 Add --json to any command for raw JSON. Config: ${file}`
 
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') console.log(HELP)
 else if (cmd === '--version' || cmd === '-v') console.log(VERSION)
-else if (cmd === 'key') key ? console.log(key) : die('No key saved yet. Run: wardrobe setup')
+else if (cmd === 'key') key ? console.log(key) : die('Not signed in yet. Run: wardrobe login')
+else if (cmd === 'login') {
+  // The device flow: this prints a code, you approve it at CoinPay in any browser, and the CLI gets a token for your closet.
+  const f = flags(rest)
+  const start = await http('/api/v1/cli/login', {}, false)
+  console.log(`Open ${start.verification_uri}\nand enter the code:  ${start.user_code}\n\nWaiting for you to approve…`)
+  let wait = (start.interval || 5) * 1000, out = null
+  for (const until = Date.now() + (start.expires_in || 600) * 1000; Date.now() < until && !out;) {
+    await new Promise(ok => setTimeout(ok, wait))
+    const r = await fetch(base + '/api/v1/cli/token', {method: 'POST', signal: AbortSignal.timeout(30000), headers: {'content-type': 'application/json'}, body: JSON.stringify({ticket: start.ticket})}).catch(() => null)
+    if (!r) continue
+    const body = await r.json().catch(() => ({}))
+    if (r.status === 202) { if (body.slower) wait += 5000; continue }
+    if (!r.ok) die(body.error || 'The sign-in did not work. Run "wardrobe login" again.')
+    out = body
+  }
+  if (!out) die('The code expired before it was approved. Run "wardrobe login" again.')
+  if (out.need_handle) {
+    // First time: this CoinPay account has no closet yet.
+    let handle = typeof f.handle === 'string' ? f.handle : ''
+    if (!handle && process.stdin.isTTY) { const rl = createInterface({input: process.stdin, output: process.stdout}); handle = (await new Promise(ok => rl.question('Signed in. Pick a handle for your closet (3 to 24 letters, numbers or underscores): ', ok))).trim(); rl.close() }
+    if (!handle) die('This CoinPay account has no closet yet. Run again with --handle your_handle to make one.')
+    out = await http('/api/v1/closets', {handle, name: typeof f.name === 'string' ? f.name : undefined, ticket: out.ticket}, false)
+  }
+  await save({key: out.key, ...(typeof f.url === 'string' ? {url: f.url} : {})})
+  console.log(`Signed in as @${out.handle}. Saved to ${file}. Try: wardrobe my-closet`)
+} else if (cmd === 'logout') {
+  if (/^wds_/.test(key)) await fetch(base + '/api/v1/signout', {method: 'POST', headers: {'content-type': 'application/json', authorization: 'Bearer ' + key}, body: '{}'}).catch(() => {})
+  await save({key: ''}); console.log('Signed out.')
+}
 else if (cmd === 'setup') {
   const f = flags(rest)
   let k = typeof f.key === 'string' ? f.key : ''
@@ -94,7 +125,7 @@ else if (cmd === 'setup') {
     const w = await http('/api/v1/closets', {handle: f.handle, name: typeof f.name === 'string' ? f.name : undefined}, false)
     k = w.key
     console.log(`Made closet @${w.handle} (${w.url}).\nYour key (the only way in; save it in your password manager):\n  ${k}`)
-  } else if (!/^wd_[\w-]{43}$/.test(k)) die('That is not a closet key. Keys start with wd_ and are 46 characters.')
+  } else if (!/^wds?_[\w-]{43}$/.test(k)) die('That is not a closet key. Keys start with wd_ and are 46 characters.')
   await save({key: k, ...(typeof f.url === 'string' ? {url: f.url} : {})})
   console.log(`Saved to ${file}. Try: wardrobe my-closet`)
 } else if (cmd === 'mcp') {
@@ -155,7 +186,7 @@ else if (cmd === 'setup') {
       for (const [k, s] of Object.entries(props)) console.log(`  --${k.replace(/_/g, '-')}${t.inputSchema.required.includes(k) ? ' (required)' : ''}\n      ${s.description}${s.enum ? ' [' + s.enum.join(', ') + ']' : ''}`)
       if (!Object.keys(props).length) console.log('  (takes no flags)')
     } else {
-      if (t.needsKey && !key) die('This needs your closet key. Run: wardrobe setup', 2)
+      if (t.needsKey && !key) die('This needs you signed in. Run: wardrobe login', 2)
       for (const [k, v] of Object.entries(f)) {
         if (!props[k]) die(`${cmd} has no --${k.replace(/_/g, '-')}. Run: wardrobe ${cmd} --help`)
         if (v === true) die(`--${k.replace(/_/g, '-')} needs a value.`)

@@ -3,6 +3,11 @@ const root = document.getElementById('app'), adding = location.pathname === '/ad
 const store = {get key() { try { return localStorage.getItem('wardrobe.key') || '' } catch { return '' } }, set key(v) { try { v ? localStorage.setItem('wardrobe.key', v) : localStorage.removeItem('wardrobe.key') } catch {} }}
 const CATEGORIES = ['tops', 'bottoms', 'dresses', 'outerwear', 'shoes', 'bags', 'accessories', 'jewelry', 'activewear', 'swim', 'sleepwear', 'underwear', 'beauty', 'other']
 const STORE = {amazon: 'Amazon', walmart: 'Walmart', target: 'Target', ebay: 'eBay'}
+const isToken = k => /^wds?_[\w-]{43}$/.test(k)
+// Coming back from CoinPay: the result is in the URL fragment, which no server sees. Take it and clean the address bar.
+const arrived = Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
+if (arrived.session || arrived.signup || arrived.linked || arrived.error) history.replaceState(null, '', location.pathname + location.search)
+if (arrived.session && isToken(arrived.session)) store.key = arrived.session
 const usd = n => n == null || n === '' ? '' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2})
 
 /** h('button.small', {onclick}, 'Text', child…): an element with classes, attributes and children. */
@@ -69,7 +74,23 @@ const show = (...nodes) => { root.replaceChildren(...nodes.flat().filter(Boolean
 
 // ---------------------------------------------------------------- signed out
 
-function welcome() {
+async function welcome() {
+  const site = await fetch('/api/v1').then(r => r.json()).catch(() => ({}))
+  if (site.sign_in === 'coinpay') {
+    if (arrived.signup) return pickHandle(arrived.signup)
+    const old = submit(h('form.card.stack', h('h2', 'I have a closet key'), h('p.muted.small', 'For closets made before accounts. Keys start with wd_.'),
+      field('Closet key', h('input', {name: 'key', required: true, placeholder: 'wd_…', autocomplete: 'off', spellcheck: false})), h('button', {'data-variant': 'secondary'}, 'Open my closet')), async v => {
+      const k = v.key.trim()
+      if (!isToken(k)) throw Error('That is not a closet key. Keys start with wd_ and are 46 characters long.')
+      store.key = k
+      try { await tool('my_closet') } catch (e) { store.key = ''; throw e }
+      render()
+    })
+    return show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', adding ? 'Add to Wardrobe' : 'My closet'), h('h1', 'Your wardrobes live here.'), h('p.lede', 'Sign in, add clothes from Amazon, Walmart, Target and eBay, and share a page people can shop.')),
+      arrived.error && h('p.alert', {'data-tone': 'danger', role: 'alert'}, arrived.error),
+      h('div.grid', {'data-columns': '2'}, h('section.card.stack', h('h2', 'Sign in'), h('p', 'Your closet, votes, points and badges belong to your CoinPay account. It is free, and there is no extra password to remember.'),
+        h('p', h('a.button', {href: '/auth/coinpay'}, 'Sign in with CoinPay')), h('p.muted.small', 'New here? The same button makes your closet: you pick a handle after signing in. We use only your CoinPay account id, never your email.')), old))
+  }
   const create = submit(h('form.card.stack', h('h2', 'Start your closet'),
     field('Pick a handle', h('input', {name: 'handle', required: true, minLength: 3, maxLength: 24, pattern: '[A-Za-z0-9_]+', placeholder: 'maya_styles', autocomplete: 'username', autocapitalize: 'none', spellcheck: false}), 'Your page will be /u/your_handle. Letters, numbers and underscores.'),
     field('Your name', h('input', {name: 'name', maxLength: 60, placeholder: 'Maya', autocomplete: 'name'})),
@@ -80,12 +101,22 @@ function welcome() {
   const open = submit(h('form.card.stack', h('h2', 'I have a key'),
     field('Closet key', h('input', {name: 'key', required: true, placeholder: 'wd_…', autocomplete: 'off', spellcheck: false})), h('button', {'data-variant': 'secondary'}, 'Open my closet')), async v => {
     const k = v.key.trim()
-    if (!/^wd_[\w-]{43}$/.test(k)) throw Error('That is not a closet key. Keys start with wd_ and are 46 characters long.')
+    if (!isToken(k)) throw Error('That is not a closet key. Keys start with wd_ and are 46 characters long.')
     store.key = k
     try { await tool('my_closet') } catch (e) { store.key = ''; throw e }
     render()
   })
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', adding ? 'Add to Wardrobe' : 'My closet'), h('h1', 'Your wardrobes live here.'), h('p.lede', 'Make a closet, add clothes from Amazon, Walmart, Target and eBay, and share a page people can shop.')), h('div.grid', {'data-columns': '2'}, create, open))
+}
+
+/** First sign-in: the CoinPay account has no closet yet, so pick the public handle. */
+function pickHandle(ticket) {
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', 'Almost there'), h('h1', 'Pick your handle')), submit(h('form.card.stack',
+    field('Handle', h('input', {name: 'handle', required: true, minLength: 3, maxLength: 24, pattern: '[A-Za-z0-9_]+', placeholder: 'maya_styles', autocomplete: 'username', autocapitalize: 'none', spellcheck: false}), 'Your page will be /u/your_handle. Letters, numbers and underscores.'),
+    field('Your name', h('input', {name: 'name', maxLength: 60, placeholder: 'Maya', autocomplete: 'name'})), h('button', 'Create my closet')), async v => {
+    const made = await api('/api/v1/closets', {handle: v.handle, name: v.name || undefined, ticket})
+    store.key = made.key; toast('Welcome. +10 points'); render()
+  }))
 }
 
 function keyScreen(made) {
@@ -120,6 +151,12 @@ async function closetView() {
     h('div.acts', h('a.button', {href: '#w/' + w.slug, 'data-size': 'sm'}, 'Open'), w.visibility !== 'private' && h('a.button', {href: w.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'View page'))))
   const s = me.stats
   const p = me.progress
+  if (arrived.linked) { arrived.linked = ''; setTimeout(() => toast('CoinPay connected. You can make wardrobes now.'), 300) }
+  if (arrived.error) { const msg = arrived.error; arrived.error = ''; setTimeout(() => toast(msg), 300) }
+  // A closet opened with a key, on a site with accounts: everything works except making wardrobes, until CoinPay is connected.
+  const connect = !me.can_build && h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Connect CoinPay to make wardrobes'),
+    h('p', 'Wardrobes now belong to accounts. Connect your CoinPay account once: your closet, wardrobes, votes and points stay exactly as they are, and from then on you sign in with CoinPay instead of the key.'),
+    h('div.cluster', button('Connect CoinPay', guard(async () => { const r = await tool('connect_coinpay'); if (r.url) location.href = r.url; else render() }), undefined)))
   if (p.earned_today) setTimeout(() => toast(`Welcome back. +${p.earned_today} points${p.streak > 1 ? `, ${p.streak} days in a row` : ''}`), 400)
   const game = h('section.card.stack', {'data-space': 'sm'},
     h('div.cluster', {'data-justify': 'between'}, h('p', h('span.badge.level', `Level ${p.level} · ${p.title}`), ' ', h('strong', p.points.toLocaleString('en-US') + ' points')),
@@ -133,7 +170,7 @@ async function closetView() {
       h('p.facts', '@' + me.handle, ' · ', h('a', {href: me.url, target: '_blank'}, 'public page'), ' · ', h('a', {href: '#settings'}, 'settings'))), game,
     h('div.grid', {'data-columns': '4'}, ...[['Wardrobes', s.wardrobes], ['Pieces', s.items], ['Page views', s.views], ['Buy clicks', s.clicks]].map(([k, v]) => h('div.card', h('p.stat', String(v)), h('p.muted.small', k)))),
     me.wardrobes.length ? h('section.stack', h('h2', 'Wardrobes'), h('ul.tiles', tiles)) : h('p.alert', 'You have no wardrobes yet. Make your first one below.'),
-    h('div.grid', {'data-columns': '2'}, create, draft),
+    connect || h('div.grid', {'data-columns': '2'}, create, draft),
     s.most_clicked?.length ? h('section.stack', h('h2', 'Most clicked'), h('table', h('thead', h('tr', h('th', {scope: 'col'}, 'Piece'), h('th', {scope: 'col'}, 'Store'), h('th', {scope: 'col'}, 'Buy clicks'))), h('tbody', s.most_clicked.map(i => h('tr', h('td', h('a', {href: '#w/' + i.wardrobe}, i.title)), h('td', STORE[i.store] || i.store), h('td', String(i.clicks))))))) : null)
 }
 
@@ -282,8 +319,11 @@ async function settingsView() {
     h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Add clothes faster'), h('p', 'Drag this button to your bookmarks bar. On any product page at Amazon, Walmart, Target or eBay, click it and the piece comes here with its name, price and picture.'),
       book && h('p', h('a.button', {href: book.href, 'data-variant': 'secondary', onclick: e => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking it here.') }}, 'Add to Wardrobe')),
       h('p.muted.small', 'On a phone: install Wardrobe from your browser menu (Add to Home screen), then use Share in the store app.')),
-    h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Your key'), h('p', 'The key opens this closet on any device, in the command line and for AI agents. Anyone who has it can edit your closet.'),
-      h('div.cluster', button('Copy key', () => navigator.clipboard.writeText(store.key).then(() => toast('Key copied.'))), button('Sign out on this device', () => { if (confirm('Sign out? You need your key to get back in.')) { store.key = ''; location.hash = ''; render() } }, 'secondary'))),
+    me.account === 'coinpay'
+      ? h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Signed in with CoinPay'), h('p', 'This closet belongs to your CoinPay account. From a terminal, sign in with "wardrobe login". MCP clients use the access token below, which works for 90 days. Anyone who has it can edit your closet.'),
+        h('div.cluster', button('Copy access token', () => navigator.clipboard.writeText(store.key).then(() => toast('Token copied.')), 'secondary'), button('Sign out', guard(async () => { await api('/api/v1/signout', {}).catch(() => {}); store.key = ''; location.hash = ''; render() }), 'secondary')))
+      : h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Your key'), h('p', 'The key opens this closet on any device, in the command line and for AI agents. Anyone who has it can edit your closet.'),
+        h('div.cluster', button('Copy key', () => navigator.clipboard.writeText(store.key).then(() => toast('Key copied.'))), button('Sign out on this device', () => { if (confirm('Sign out? You need your key to get back in.')) { store.key = ''; location.hash = ''; render() } }, 'secondary'))),
     h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Delete closet'), h('p', 'Removes your profile, every wardrobe and every public page for good.'),
       h('div.cluster', button('Delete closet', guard(async () => { if (prompt(`Type your handle (${me.handle}) to delete everything:`) === me.handle) { await api('/api/v1/closet', {confirm: me.handle}, 'DELETE'); store.key = ''; location.href = '/' } }), 'danger'))))
 }

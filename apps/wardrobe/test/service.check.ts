@@ -373,6 +373,107 @@ test('the game: votes rank wardrobes, comments, photos, and points that add up t
   assert.equal((await req('/photo/' + ph.id, {key: null})).status, 404, 'a deleted closet takes its photos with it')
 })
 
+test('accounts: Sign in with CoinPay binds a closet to the CoinPay account, the CLI signs in by device code, and wardrobes need an account', async () => {
+  // A second copy of the app with accounts switched on, over the same database. CoinPay itself is stubbed.
+  const cfg = {clientId: 'cp_test', clientSecret: 'shh', secret: 'x'.repeat(40), house: ['house_looks']}
+  const site = build(db, {origin, house, accounts: cfg, footer: async () => '', ai: async () => ({text: 'x', provider: 'test'})})
+  const hit = (path: string, init: {body?: unknown; key?: string; cookie?: string; method?: string} = {}) => site.fetch(new Request(origin + path, {method: init.method ?? (init.body === undefined ? 'GET' : 'POST'), redirect: 'manual',
+    headers: {'user-agent': 'Mozilla/5.0 test', ...(init.body === undefined ? {} : {'content-type': 'application/json'}), ...(init.key ? {authorization: 'Bearer ' + init.key} : {}), ...(init.cookie ? {cookie: init.cookie} : {})}, body: init.body === undefined ? undefined : JSON.stringify(init.body)}))
+  const run = async (name: string, args: unknown, key?: string) => { const r = await hit('/api/v1/tools/' + name, {body: args, key}); return {status: r.status, ...(await r.json() as any)} }
+  const jwt = (claims: object) => ['x', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'x'].join('.')
+  let person = {sub: 'sub-maya', name: 'Maya O'}, nonce = '', approved = false
+  const outer = globalThis.fetch
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const u = String(input instanceof Request ? input.url : input)
+    if (!u.startsWith('https://coinpayportal.com/')) return outer(input, init)
+    const form = new URLSearchParams(String(init?.body ?? ''))
+    if (u.endsWith('/api/oauth/device_authorization')) return Response.json(form.get('client_secret') === 'shh' ? {device_code: 'dev-123', user_code: 'WDRB-1234', verification_uri: 'https://coinpayportal.com/oauth/device', expires_in: 600, interval: 5} : {error: 'invalid_client'}, {status: form.get('client_secret') === 'shh' ? 200 : 401})
+    if (u.endsWith('/api/oauth/token')) {
+      if (form.get('client_secret') !== 'shh') return Response.json({error: 'invalid_client'}, {status: 401})
+      if (form.get('grant_type')?.endsWith('device_code')) return approved && form.get('device_code') === 'dev-123' ? Response.json({access_token: 'at-' + person.sub, token_type: 'Bearer', expires_in: 3600}) : Response.json({error: 'authorization_pending'}, {status: 400})
+      if (form.get('code') !== 'good-code' || !form.get('code_verifier')) return Response.json({error: 'invalid_grant'}, {status: 400})
+      return Response.json({access_token: 'at-' + person.sub, token_type: 'Bearer', expires_in: 3600, scope: 'openid profile', id_token: jwt({iss: 'https://coinpayportal.com', aud: 'cp_test', sub: person.sub, nonce, exp: Math.floor(Date.now() / 1000) + 600, email: 'victim@example.com'})})
+    }
+    if (u.endsWith('/api/oauth/userinfo')) { const at = String(new Headers(init?.headers).get('authorization') ?? '').replace('Bearer at-', ''); return Response.json({sub: at, name: person.name, email: 'victim@example.com', email_verified: false}) }
+    return new Response('nope', {status: 404})
+  }) as typeof fetch
+  /** Walk the browser flow: start, "approve" at CoinPay, come back. Returns where the app sends the browser. */
+  const signIn = async (link = '') => {
+    const start = await hit('/auth/coinpay' + link)
+    const to = new URL(start.headers.get('location')!), cookie = start.headers.get('set-cookie')!.split(';')[0]
+    assert.equal(to.origin + to.pathname, 'https://coinpayportal.com/api/oauth/authorize'); assert.equal(to.searchParams.get('client_id'), 'cp_test'); assert.equal(to.searchParams.get('code_challenge_method'), 'S256')
+    assert.equal(to.searchParams.get('redirect_uri'), origin + '/api/v1/coinpay/oauth/callback'); assert.equal(to.searchParams.get('scope'), 'openid profile'); assert.match(start.headers.get('set-cookie')!, /HttpOnly; Secure; SameSite=Lax/)
+    nonce = to.searchParams.get('nonce')!
+    return {state: to.searchParams.get('state')!, cookie, back: async (q: string) => new URLSearchParams(new URL((await hit('/api/v1/coinpay/oauth/callback?' + q, {cookie})).headers.get('location')!, origin).hash.slice(1))}
+  }
+  try {
+    assert.equal((await (await hit('/api/v1')).json() as any).sign_in, 'coinpay')
+    assert.equal((await hit('/api/v1/closets', {body: {handle: 'no_ticket'}})).status, 401, 'no anonymous closets once accounts are on')
+    assert.equal((await hit('/api/v1/closets', {body: {handle: 'forged', ticket: 'eyJzdWIiOiJ4In0.AAAA'}})).status, 401)
+
+    // First sign-in: no closet yet, so the browser gets a ticket to pick a handle with.
+    let s = await signIn()
+    assert.match((await s.back('code=good-code&state=wrong')).get('error')!, /expired/, 'a state that does not match is refused')
+    s = await signIn()
+    const first = await s.back('code=good-code&state=' + s.state)
+    const made = await (await hit('/api/v1/closets', {body: {handle: 'maya_o', name: 'Maya', ticket: first.get('signup')}})).json() as any
+    assert.match(made.key, /^wds_[\w-]{43}$/); assert.equal(made.account, 'coinpay')
+    assert.equal((await hit('/api/v1/closets', {body: {handle: 'maya_two', ticket: first.get('signup')}})).status, 409, 'one closet per CoinPay account')
+    const mine = (await run('my_closet', {}, made.key)).result
+    assert.equal(mine.account, 'coinpay'); assert.equal(mine.can_build, true); assert.equal(mine.coinpay_sub, undefined, 'the CoinPay id is never shown'); assert.equal(mine.progress.points, 15)
+    assert.equal((await run('create_wardrobe', {title: 'Signed-in wardrobe'}, made.key)).status, 200)
+
+    // Signing in again finds the same closet by sub, and gives a new session.
+    s = await signIn()
+    const again = (await s.back('code=good-code&state=' + s.state)).get('session')!
+    assert.match(again, /^wds_/); assert.notEqual(again, made.key); assert.equal((await run('my_closet', {}, again)).result.handle, 'maya_o')
+    assert.equal((await hit('/api/v1/signout', {body: {}, key: again})).status, 200); assert.equal((await run('my_closet', {}, again)).status, 401)
+    assert.equal((await run('my_closet', {}, 'wds_' + 'a'.repeat(43))).status, 401)
+
+    // A different CoinPay account that reports the SAME email gets its own closet, never maya's.
+    person = {sub: 'sub-attacker', name: 'Mallory'}
+    s = await signIn()
+    const other = await s.back('code=good-code&state=' + s.state)
+    assert.ok(other.get('signup') && !other.get('session'), 'a matching email does not sign anyone into an existing closet')
+
+    // An older closet opened with a key: it still works, but making a wardrobe needs CoinPay connected.
+    const old = (await db.createCloset({handle: 'old_timer'})).key! // made before accounts existed
+    assert.equal((await run('my_closet', {}, old)).result.can_build, false)
+    const refused = await run('create_wardrobe', {title: 'Nope'}, old)
+    assert.equal(refused.status, 403); assert.match(refused.error, /CoinPay account/); assert.equal((await run('draft_wardrobe', {theme: 'anything'}, old)).status, 403)
+    assert.equal((await run('vote', {wardrobe: 'missing'}, old)).status, 404, 'everything else still answers')
+    const link = (await run('connect_coinpay', {}, old)).result
+    assert.equal(link.connected, false)
+    person = {sub: 'sub-maya', name: 'Maya O'}
+    s = await signIn(new URL(link.url).search)
+    assert.match((await s.back('code=good-code&state=' + s.state)).get('error')!, /already has a closet/, 'a CoinPay account cannot be connected to a second closet')
+    person = {sub: 'sub-old', name: 'Old Timer'}
+    s = await signIn(new URL(link.url).search)
+    assert.equal((await s.back('code=good-code&state=' + s.state)).get('linked'), '1')
+    assert.equal((await run('create_wardrobe', {title: 'Now I can'}, old)).status, 200); assert.equal((await run('connect_coinpay', {}, old)).result.connected, true)
+
+    // The house closet builds without an account.
+    const housek = (await db.createCloset({handle: 'house_looks'})).key!
+    assert.equal((await run('create_wardrobe', {title: 'House look'}, housek)).status, 200)
+
+    // The command line: a code to approve, polled until done.
+    const dev = await (await hit('/api/v1/cli/login', {body: {}})).json() as any
+    assert.equal(dev.user_code, 'WDRB-1234'); assert.equal(dev.device_code, undefined, 'the polling secret stays on the server, inside a signed ticket')
+    assert.equal((await hit('/api/v1/cli/token', {body: {ticket: dev.ticket}})).status, 202)
+    assert.equal((await hit('/api/v1/cli/token', {body: {ticket: dev.ticket + 'x'}})).status, 400)
+    approved = true
+    const cli = await (await hit('/api/v1/cli/token', {body: {ticket: dev.ticket}})).json() as any
+    assert.equal(cli.handle, 'old_timer'); assert.equal((await run('my_closet', {}, cli.key)).result.handle, 'old_timer')
+    person = {sub: 'sub-newcomer', name: 'New'}
+    const fresh = await (await hit('/api/v1/cli/token', {body: {ticket: dev.ticket}})).json() as any
+    assert.equal(fresh.need_handle, true)
+    assert.match((await (await hit('/api/v1/closets', {body: {handle: 'cli_newcomer', ticket: fresh.ticket}})).json() as any).key, /^wds_/)
+  } finally {
+    globalThis.fetch = outer
+    for (const h of ['maya_o', 'old_timer', 'house_looks', 'cli_newcomer']) await pg.query('DELETE FROM wd_closets WHERE handle = $1', [h])
+  }
+})
+
 test('MCP speaks the same tools', async () => {
   assert.equal((await mcp('initialize', {protocolVersion: '2025-06-18'})).result.serverInfo.name, 'wardrobe')
   const list = (await mcp('tools/list', undefined, null)).result.tools

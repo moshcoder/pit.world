@@ -2,6 +2,7 @@ import {Fault, money, uuid, CATEGORIES, VISIBILITY} from './core.ts'
 import type {Seen} from './market.ts'
 import type {Catalog, Product} from './catalog.ts'
 import {EARN, POINTS, type Social} from './social.ts'
+import type {Accounts} from './auth.ts'
 import type {Db} from './db.ts'
 import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type Affiliates, type Parsed} from './stores.ts'
 
@@ -9,8 +10,8 @@ import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type A
  * Every action the app can take, defined once. The HTTP API, the MCP endpoint, the CLI and the web app
  * all call these by name, so they cannot drift apart.
  */
-export type Closet = {id: string; handle: string; name: string; bio: string | null; link: string | null; amazon_tag: string | null}
-export type Ctx = {db: Db; social: Social; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>; catalog?: Catalog}
+export type Closet = {id: string; handle: string; name: string; bio: string | null; link: string | null; amazon_tag: string | null; coinpay_sub?: string | null}
+export type Ctx = {db: Db; social: Social; accounts?: Accounts; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>; catalog?: Catalog}
 export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
 
 const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
@@ -52,6 +53,11 @@ export function shareKit(origin: string, w: {slug: string; title: string; items:
 async function details(c: Ctx, p: Parsed) {
   if (c.catalog?.has(p.store)) { const d = await c.catalog.product(p); if (d) return {title: d.title, image: d.image, price: d.price, currency: d.currency, brand: d.brand} }
   return lookup(p)
+}
+/** Where accounts are on, making a wardrobe takes a closet signed in with CoinPay. Older key-only closets connect one first. */
+const canBuild = (c: Ctx) => !c.accounts || Boolean(c.closet!.coinpay_sub) || c.accounts.exempt(c.closet!.handle)
+function needAccount(c: Ctx) {
+  if (!canBuild(c)) throw new Fault(403, `Making a wardrobe needs a CoinPay account. Open ${c.origin}/closet and press Connect CoinPay (or run "wardrobe login"). Your closet, votes and points stay as they are.`)
 }
 /** Points for a new piece, and for the wardrobe itself the first time it is public with five pieces. */
 async function pieceAdded(c: Ctx, closet: string, wardrobe: string, item: string) {
@@ -155,16 +161,16 @@ export const tools: Tool[] = [
     name: 'my_closet', description: 'Your closet: profile, every wardrobe with its item count and total price, and how many views and buy clicks you have had.',
     properties: {}, required: [],
     run: async c => {
-      const {id, ...profile} = c.closet!
+      const {id, coinpay_sub, ...profile} = c.closet!
       const day = await c.social.checkIn(me(c))
-      return {...profile, url: `${c.origin}/u/${c.closet!.handle}`, progress: {...(await c.social.progress(me(c), day.streak)), earned_today: day.earned}, stats: await c.db.stats(me(c)), wardrobes: (await c.db.wardrobes(me(c))).map(w => shape(c, w))}
+      return {...profile, account: coinpay_sub ? 'coinpay' : 'key', can_build: canBuild(c), url: `${c.origin}/u/${c.closet!.handle}`, progress: {...(await c.social.progress(me(c), day.streak)), earned_today: day.earned}, stats: await c.db.stats(me(c)), wardrobes: (await c.db.wardrobes(me(c))).map(w => shape(c, w))}
     },
   },
   {
     name: 'update_closet', description: 'Change your public profile. Send only what changes; an empty value clears a field.',
     properties: {name: S('Display name'), bio: S('A line about your style, up to 300 characters'), link: S('Your own https:// link (site or social profile)'),
       amazon_tag: S('Your Amazon Associates tracking ID, e.g. yourname-20. With it, Amazon buy links on your wardrobes carry your tag and you earn the commission.')}, required: [],
-    run: async (c, a) => { const {id, ...row} = await c.db.updateCloset(me(c), a); return row },
+    run: async (c, a) => { const {id, coinpay_sub, ...row} = await c.db.updateCloset(me(c), a); return row },
   },
   {
     name: 'list_wardrobes', description: 'Your wardrobes, most recently changed first.', properties: {}, required: [],
@@ -173,7 +179,7 @@ export const tools: Tool[] = [
   {
     name: 'create_wardrobe', description: 'Start a wardrobe: a named collection of clothes people can shop, e.g. "Fall capsule" or "Wedding guest under $150".',
     properties: {title: S('Its name, up to 80 characters'), description: S('What it is for, up to 600 characters'), visibility: S('public (listed on Explore), unlisted (only people with the link) or private (only you). Default public.', {enum: [...VISIBILITY]})}, required: ['title'],
-    run: async (c, a) => shape(c, await c.db.createWardrobe(me(c), a)),
+    run: async (c, a) => { needAccount(c); return shape(c, await c.db.createWardrobe(me(c), a)) },
   },
   {
     name: 'update_wardrobe', description: 'Rename a wardrobe, change its description, or change who can see it.',
@@ -212,6 +218,7 @@ export const tools: Tool[] = [
       budget: S('How much to spend', {enum: ['thrifty', 'mid-range', 'splurge']}), pieces: N('How many pieces, 4 to 12; default 8'), visibility: S('public (default), unlisted or private', {enum: [...VISIBILITY]})}, required: ['theme'],
     run: async (c, a) => {
       if (typeof a.theme !== 'string' || !a.theme.trim() || a.theme.length > 120) throw new Fault(400, 'Say what the wardrobe is for, in up to 120 characters.')
+      needAccount(c)
       if (!c.ai) throw new Fault(503, 'The AI stylist is not available right now. Start the wardrobe yourself with create_wardrobe.')
       const want = Math.min(Math.max(Math.round(Number(a.pieces)) || 8, 4), 12)
       // The model takes longer than the proxies in front of the app allow one request, so the wardrobe is made
@@ -354,6 +361,15 @@ export const tools: Tool[] = [
   {
     name: 'leaderboard', open: true, description: 'Who is on top: curators by points and wardrobes by votes, this week or all time.',
     properties: {period: S('week (default) or all', {enum: ['week', 'all']})}, required: [], run: (c, a) => c.social.leaderboard(a.period),
+  },
+  {
+    name: 'connect_coinpay', description: 'For a closet that was opened with a key: get the link that connects it to your CoinPay account. Open the link in a browser and approve; after that you sign in with CoinPay and can make wardrobes.',
+    properties: {}, required: [],
+    run: async c => {
+      if (!c.accounts) throw new Fault(404, 'CoinPay sign-in is not switched on here.')
+      if (c.closet!.coinpay_sub) return {connected: true}
+      return {connected: false, url: c.accounts.linkUrl(me(c)), expires_in: 900}
+    },
   },
   {
     name: 'stats', description: 'How your wardrobes are doing: page views, buy clicks, and the items people click most.', properties: {}, required: [],
