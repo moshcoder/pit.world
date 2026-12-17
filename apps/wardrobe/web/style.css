@@ -63,6 +63,8 @@ details.accordion summary { font-weight: 600; cursor: pointer; }
 .collage, .shot { transition: box-shadow var(--pf-transition-normal); }
 .noimg { display: grid; place-items: center; width: 100%; height: 100%; color: var(--pf-color-border); }
 .noimg svg { width: 38%; height: auto; }
+.sw { display: block; width: 100%; height: 100%; }
+.shot .noimg.sw { position: absolute; inset: 0; display: grid; }
 
 /* Pieces: the things you can buy */
 .pieces { --card-min: 13rem; --cards-gap: 2rem 1.25rem; padding: 0; }

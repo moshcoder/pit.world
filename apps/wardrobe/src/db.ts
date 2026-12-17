@@ -28,7 +28,7 @@ export function gateway(endpoint: string, token: string): Run {
 }
 
 const CLOSET = 'id, handle, name, bio, link, amazon_tag, created_at'
-const ITEM = 'id, store, url, title, brand, price::float8 AS price, currency, image, category, size, color, note, position, clicks, created_at'
+const ITEM = 'id, store, url, title, brand, price::float8 AS price, currency, image, category, size, color, note, position, clicks, created_at, kind, swatch'
 const MAX_WARDROBES = 100, MAX_ITEMS = 200
 
 function handleOf(v: unknown) {
@@ -59,12 +59,15 @@ export class Db {
       price numeric(10,2), currency text NOT NULL DEFAULT 'USD', image text, category text NOT NULL DEFAULT 'other', size text, color text, note text,
       position int NOT NULL DEFAULT 0, clicks int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now())`)
     await this.run('CREATE INDEX IF NOT EXISTS wd_items_wardrobe ON wd_items(wardrobe, position)')
+    // An idea is a piece without an exact product yet: it opens a store search and shows a color swatch instead of a photo.
+    await this.run("ALTER TABLE wd_items ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'product'")
+    await this.run('ALTER TABLE wd_items ADD COLUMN IF NOT EXISTS swatch text')
     // A wardrobe as every page and tool reads it: its own columns, its counts, its first four pictures, and who made it.
     await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_list AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
       (SELECT count(*) FROM wd_items i WHERE i.wardrobe = w.id)::int AS items,
       (SELECT coalesce(sum(i.price), 0) FROM wd_items i WHERE i.wardrobe = w.id)::float8 AS total,
       (SELECT coalesce(sum(i.clicks), 0) FROM wd_items i WHERE i.wardrobe = w.id)::int AS clicks,
-      (SELECT string_agg(x.image, ' ') FROM (SELECT i.image FROM wd_items i WHERE i.wardrobe = w.id AND i.image IS NOT NULL ORDER BY i.position, i.created_at LIMIT 4) x) AS covers,
+      (SELECT string_agg(x.shot, ' ') FROM (SELECT coalesce(i.image, i.swatch) AS shot FROM wd_items i WHERE i.wardrobe = w.id AND coalesce(i.image, i.swatch) IS NOT NULL ORDER BY i.position, i.created_at LIMIT 4) x) AS covers,
       c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden
       FROM wd_wardrobes w JOIN wd_closets c ON c.id = w.closet`)
   }
@@ -152,6 +155,20 @@ export class Db {
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, (SELECT coalesce(max(position), 0) + 1 FROM wd_items WHERE wardrobe = $2))`,
       [id, w.id, closet, p.store, p.url, f.title, f.brand ?? null, f.price ?? null, typeof a.currency === 'string' && /^[A-Z]{3}$/.test(a.currency) ? a.currency : 'USD',
         f.image ?? null, f.category ?? 'other', f.size ?? null, f.color ?? null, f.note ?? null])
+    await this.run('UPDATE wd_wardrobes SET updated_at = now() WHERE id = $1', [w.id])
+    return (await this.run(`SELECT ${ITEM} FROM wd_items WHERE id = $1`, [id]))[0]
+  }
+  /** A piece that is an idea, not yet an exact product: its link is a store search. */
+  async addIdea(closet: string, ref: unknown, a: {store: string; url: string; swatch?: string | null} & Record<string, unknown>) {
+    const w = await this.mine(closet, ref), f = this.fields(a)
+    if (!f.title) throw new Fault(400, 'Say what the piece is, e.g. "Camel wool coat".')
+    if (w.items >= MAX_ITEMS) throw new Fault(409, `A wardrobe holds up to ${MAX_ITEMS} items. Start another wardrobe for the rest.`)
+    const [dup] = await this.run('SELECT id FROM wd_items WHERE wardrobe = $1 AND url = $2', [w.id, a.url])
+    if (dup) throw new Fault(409, 'That idea is already in this wardrobe.')
+    const id = uid()
+    await this.run(`INSERT INTO wd_items(id, wardrobe, closet, store, url, title, category, color, note, kind, swatch, position)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'idea', $10, (SELECT coalesce(max(position), 0) + 1 FROM wd_items WHERE wardrobe = $2))`,
+      [id, w.id, closet, a.store, a.url, f.title, f.category ?? 'other', f.color ?? null, f.note ?? null, a.swatch ?? null])
     await this.run('UPDATE wd_wardrobes SET updated_at = now() WHERE id = $1', [w.id])
     return (await this.run(`SELECT ${ITEM} FROM wd_items WHERE id = $1`, [id]))[0]
   }

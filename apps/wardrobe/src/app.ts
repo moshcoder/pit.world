@@ -99,7 +99,7 @@ export function build(db: Db, o: Options) {
   app.post('/api/v1/tools/:name', async c => {
     const name = c.req.param('name')
     if ((name === 'preview_link' || name === 'add_item') && !allowLookup(ip(c))) throw new Fault(429, 'That is a lot of links in one hour. Give it a little while.')
-    if (name === 'write_caption' && !allowAi(ip(c))) throw new Fault(429, 'That is a lot of captions in one hour. Give it a little while.')
+    if ((name === 'write_caption' || name === 'draft_wardrobe') && !allowAi(ip(c))) throw new Fault(429, 'That is a lot of AI drafts in one hour. Give it a little while.')
     const x = await ctx(c), result = await call(x, name, await body(c))
     if (name === 'update_closet') seen.clear()
     return c.json({result})

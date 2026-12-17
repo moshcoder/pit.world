@@ -21,7 +21,7 @@ function h(spec, ...rest) {
 }
 const field = (label, input, hint) => h('label', label, input, hint && h('small.muted', hint))
 const button = (text, onclick, variant, extra = {}) => h('button', {type: 'button', onclick, 'data-variant': variant, 'data-size': 'sm', ...extra}, text)
-const img = src => src ? h('img', {src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'}) : null
+const img = src => !src ? null : src.startsWith('#') ? h('span.sw', {style: 'background:' + src}) : h('img', {src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'})
 
 async function api(path, body, method) {
   let r
@@ -87,6 +87,12 @@ async function closetView() {
     const w = await tool('create_wardrobe', {title: v.title, description: v.description || undefined})
     location.hash = 'w/' + w.slug
   })
+  const draft = submit(h('form.card.stack', {'data-space': 'sm'}, h('h2', 'Or let the AI start one'),
+    field('What is it for?', h('input', {name: 'theme', required: true, maxLength: 120, placeholder: 'Fall office capsule, beach wedding guest, gym bag basics…'}), 'You get a wardrobe of ideas: each piece is a color and a store search, not an exact product. Swap in your own picks.'),
+    h('button', {'data-variant': 'secondary'}, 'Draft with AI')), async v => {
+    const b = draft.querySelector('button'); b.textContent = 'Drafting… this can take a minute'
+    try { location.hash = 'w/' + (await tool('draft_wardrobe', {theme: v.theme, visibility: 'unlisted'})).slug } finally { b.textContent = 'Draft with AI' }
+  })
   const tiles = me.wardrobes.map(w => h('li.tile', h('a.thumb', {href: '#w/' + w.slug}, img((w.covers || '').split(' ')[0])),
     h('div.stack', {'data-space': 'sm'}, h('h3', h('a', {href: '#w/' + w.slug}, w.title)), h('p.muted.small', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
     h('div.acts', h('a.button', {href: '#w/' + w.slug, 'data-size': 'sm'}, 'Open'), w.visibility !== 'private' && h('a.button', {href: w.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'View page'))))
@@ -95,7 +101,7 @@ async function closetView() {
       h('p.facts', '@' + me.handle, ' · ', h('a', {href: me.url, target: '_blank'}, 'public page'), ' · ', h('a', {href: '#settings'}, 'settings'))),
     h('div.grid', {'data-columns': '4'}, ...[['Wardrobes', s.wardrobes], ['Pieces', s.items], ['Page views', s.views], ['Buy clicks', s.clicks]].map(([k, v]) => h('div.card', h('p.stat', String(v)), h('p.muted.small', k)))),
     me.wardrobes.length ? h('section.stack', h('h2', 'Wardrobes'), h('ul.tiles', tiles)) : h('p.alert', 'You have no wardrobes yet. Make your first one below.'),
-    create,
+    h('div.grid', {'data-columns': '2'}, create, draft),
     s.most_clicked?.length ? h('section.stack', h('h2', 'Most clicked'), h('table', h('thead', h('tr', h('th', {scope: 'col'}, 'Piece'), h('th', {scope: 'col'}, 'Store'), h('th', {scope: 'col'}, 'Buy clicks'))), h('tbody', s.most_clicked.map(i => h('tr', h('td', h('a', {href: '#w/' + i.wardrobe}, i.title)), h('td', STORE[i.store] || i.store), h('td', String(i.clicks))))))) : null)
 }
 
@@ -159,9 +165,9 @@ async function wardrobeView(slug, tab = 'pieces') {
     })
     dlg.append(form); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal()
   }
-  const tiles = w.list.map((i, n) => h('li.tile', h('a.thumb', {href: i.url, target: '_blank', rel: 'noopener'}, img(i.image)),
-    h('div.stack', {'data-space': 'sm'}, h('h3', i.title), h('p.muted.small', [STORE[i.store], usd(i.price), i.brand, i.color, i.size && 'Size ' + i.size, `${i.clicks} click${i.clicks === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
-      (!i.image || i.price == null) && h('p.small', h('span.badge', {'data-tone': 'warning'}, !i.image ? 'No picture yet' : 'No price yet'))),
+  const tiles = w.list.map((i, n) => h('li.tile', h('a.thumb', {href: i.url, target: '_blank', rel: 'noopener'}, img(i.image || i.swatch)),
+    h('div.stack', {'data-space': 'sm'}, h('h3', i.title), h('p.muted.small', [i.kind === 'idea' ? 'Idea · ' + STORE[i.store] + ' search' : STORE[i.store], usd(i.price), i.brand, i.color, i.size && 'Size ' + i.size, `${i.clicks} click${i.clicks === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+      i.kind !== 'idea' && (!i.image || i.price == null) && h('p.small', h('span.badge', {'data-tone': 'warning'}, !i.image ? 'No picture yet' : 'No price yet'))),
     h('div.acts', button('↑', move(n, -1), 'ghost', {'aria-label': 'Move up', disabled: n === 0}), button('↓', move(n, 1), 'ghost', {'aria-label': 'Move down', disabled: n === w.list.length - 1}), button('Edit', () => edit(i), 'secondary'),
       button('Remove', guard(async () => { if (confirm(`Remove "${i.title}" from this wardrobe?`)) { await tool('remove_item', {item_id: i.id}); again('pieces') } }), 'ghost'))))
 

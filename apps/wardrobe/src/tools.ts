@@ -45,6 +45,26 @@ export function shareKit(origin: string, w: {slug: string; title: string; items:
   }
 }
 
+const STORE_IDS = Object.keys(STORES) as (keyof typeof STORES)[]
+export const hex = (v: unknown) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : null
+async function addIdea(c: Ctx, wardrobe: unknown, a: any) {
+  if (!STORE_IDS.includes(a.store)) throw new Fault(400, 'store must be amazon, walmart or target.')
+  const q = typeof a.search === 'string' && a.search.trim() ? a.search.trim() : typeof a.title === 'string' ? a.title.trim() : ''
+  if (!q || q.length > 120) throw new Fault(400, 'Give the idea a title of up to 120 characters.')
+  const item = await c.db.addIdea(c.closet!.id, wardrobe, {store: a.store, url: STORES[a.store as keyof typeof STORES].search(q), title: a.title, category: a.category, color: a.color, note: a.note, swatch: hex(a.swatch)})
+  return {...item, buy_url: `${c.origin}/go/${item.id}`}
+}
+
+/** Read the model's JSON even when it wraps it in prose or a code fence. */
+function draftOf(text: string, want: number) {
+  const a = text.indexOf('{'), b = text.lastIndexOf('}')
+  let d: any; try { d = JSON.parse(text.slice(a, b + 1)) } catch { return null }
+  const str = (v: unknown, max: number) => typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, max) : undefined
+  const pieces = (Array.isArray(d?.pieces) ? d.pieces : []).map((p: any) => ({title: str(p?.title, 80), category: (CATEGORIES as readonly string[]).includes(p?.category) ? p.category : 'other',
+    color: str(p?.color, 30), swatch: hex(p?.hex), search: str(p?.search, 80), note: str(p?.note, 160)})).filter((p: any) => p.title).slice(0, want)
+  return pieces.length >= 3 ? {title: str(d.title, 70), description: str(d.description, 300), pieces} : null
+}
+
 export const tools: Tool[] = [
   {
     name: 'explore', open: true, description: 'Public wardrobes other people have put together, newest first. Each has a link to its shop page.',
@@ -122,6 +142,34 @@ export const tools: Tool[] = [
       const d = given.title && given.image && given.price !== undefined ? null : await lookup(p)
       const item = await c.db.addItem(me(c), wardrobe, p, {title: d?.title, brand: d?.brand, price: d?.price, image: d?.image, currency: d?.currency, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== ''))})
       return {...item, buy_url: `${c.origin}/go/${item.id}`, missing: ['image', 'price'].filter(k => item[k] == null)}
+    },
+  },
+  {
+    name: 'add_idea', description: 'Add a piece as an idea rather than an exact product: it shows a color swatch and opens a search for it at the store. Use it to sketch a wardrobe first; add exact products with add_item when you have chosen them.',
+    properties: {wardrobe: WARDROBE, title: S('What the piece is, e.g. "Camel wool wrap coat"'), store: S('Where its search opens', {enum: ['amazon', 'walmart', 'target']}), search: S('Store search words; the title when left out'),
+      category: S('Kind of item', {enum: [...CATEGORIES]}), color: S('Color name'), swatch: S('The color as #rrggbb, shown in place of a photo'), note: S('Styling note')}, required: ['wardrobe', 'title', 'store'],
+    run: (c, {wardrobe, ...a}) => addIdea(c, wardrobe, a),
+  },
+  {
+    name: 'draft_wardrobe', description: 'Have the AI start a wardrobe from a theme, e.g. "fall office capsule" or "beach wedding guest". It names the wardrobe and adds pieces as ideas (a color swatch and a store search each, spread over Amazon, Walmart and Target). No products, brands or prices are invented. Edit it afterwards like any wardrobe.',
+    properties: {theme: S('What the wardrobe is for, up to 120 characters'), pieces: N('How many pieces, 4 to 12; default 8'), visibility: S('public (default), unlisted or private', {enum: [...VISIBILITY]})}, required: ['theme'],
+    run: async (c, a) => {
+      if (typeof a.theme !== 'string' || !a.theme.trim() || a.theme.length > 120) throw new Fault(400, 'Say what the wardrobe is for, in up to 120 characters.')
+      if (!c.ai) throw new Fault(503, 'The AI stylist is not available right now. Start the wardrobe yourself with create_wardrobe.')
+      const want = Math.min(Math.max(Math.round(Number(a.pieces)) || 8, 4), 12)
+      let d = null
+      for (let attempt = 0; attempt < 2 && !d; attempt++) {
+        try {
+          const r = await c.ai(`You are a fashion stylist. Answer with one JSON object and nothing else, in this shape: {"title": "name of the wardrobe, up to 50 characters", "description": "one sentence on what it is for", "pieces": [{"title": "plain name of one garment or accessory, up to 50 characters", "category": "one of ${CATEGORIES.join(', ')}", "color": "color name", "hex": "#rrggbb of that color", "search": "3 to 6 words to search a store for it, with women's or men's when it matters", "note": "one short styling tip"}]}. Give exactly ${want} pieces that can be worn together as several outfits. Never name a brand, a store or a price.`, `Theme: ${a.theme.trim()}`, 1400)
+          d = draftOf(r.text, want)
+        } catch (e) { console.error('draft failed', e) }
+      }
+      if (!d) throw new Fault(503, 'The AI stylist did not come back with a usable draft. Try again, or start the wardrobe yourself.')
+      const w = await c.db.createWardrobe(me(c), {title: d.title ?? a.theme.trim().slice(0, 70), description: d.description, visibility: a.visibility})
+      let n = 0
+      for (const p of d.pieces) { try { await addIdea(c, w.id, {...p, store: STORE_IDS[n % STORE_IDS.length]}); n++ } catch (e) { if (!(e instanceof Fault)) throw e } }
+      const made = await c.db.mine(me(c), w.id)
+      return shape(c, {...made, list: await c.db.items(made.id)})
     },
   },
   {

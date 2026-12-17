@@ -10,7 +10,12 @@ const pg = new PGlite()
 const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, params)).rows)))
 const origin = 'https://wardrobe.test'
 const house = {amazonTag: 'house-20', walmartLink: 'https://goto.walmart.com/c/1/2/9383?u={url}'}
-const app = build(db, {origin, house, adminKey: 'admin-secret', footer: async () => '<footer>ring</footer>', ai: async () => ({text: '"A wool coat and black boots carry this whole look."', provider: 'test'})})
+const app = build(db, {origin, house, adminKey: 'admin-secret', footer: async () => '<footer>ring</footer>', ai: async (system: string) => system.includes('JSON') ? {provider: 'test', text: 'Here you go:\n```json\n' + JSON.stringify({title: 'Beach wedding guest', description: 'Light pieces for a ceremony on the sand.', pieces: [
+    {title: 'Sage satin midi dress', category: 'dresses', color: 'sage', hex: '#9CAF88', search: "women's sage satin midi dress", note: 'Steam it the night before.'},
+    {title: 'Block heel sandals', category: 'shoes', color: 'tan', hex: '#C8A27A', search: "women's tan block heel sandals"},
+    {title: 'Woven clutch <b>', category: 'bags', color: 'natural', hex: 'not-a-color'},
+    {title: 'Gold hoop earrings', category: 'spaceships', color: 'gold', hex: '#D4AF37'},
+    {category: 'tops'}]}) + '\n```'} : {text: '"A wool coat and black boots carry this whole look."', provider: 'test'}})
 
 // Stores are stubbed: the tests never touch the network.
 const PRODUCT = `<html><head><title>Amazon.com: Levi's Women's Trucker Jacket : Clothing, Shoes &amp; Jewelry</title><meta property="og:image" content="https://m.media-amazon.com/images/I/jacket.jpg">
@@ -189,6 +194,20 @@ test('the share kit and caption give a curator what they need to promote', async
   const links = (await tool('find_clothes', {q: "women's black boots"}, null)).result.stores
   assert.deepEqual(links.map((s: any) => s.store), ['amazon', 'walmart', 'target']); assert.match(links[0].href, /amazon\.com\/s\?k=women%27s\+black\+boots&i=fashion&tag=house-20$/)
   assert.match((await tool('find_clothes', {q: 'boots'})).result.stores[0].href, /tag=maya-20$/, 'a signed-in curator searches with their own tag')
+})
+
+test('the AI drafts a wardrobe of ideas: swatches and store searches, never invented products', async () => {
+  const w = (await tool('draft_wardrobe', {theme: 'beach wedding guest', pieces: 5, visibility: 'unlisted'})).result
+  assert.equal(w.title, 'Beach wedding guest'); assert.equal(w.visibility, 'unlisted'); assert.equal(w.items, 4, 'the piece with no title is dropped'); assert.equal(w.total, 0)
+  assert.deepEqual(w.list.map((i: any) => [i.kind, i.store, i.category, i.swatch]), [['idea', 'amazon', 'dresses', '#9caf88'], ['idea', 'walmart', 'shoes', '#c8a27a'], ['idea', 'target', 'bags', null], ['idea', 'amazon', 'other', '#d4af37']])
+  assert.equal(w.list[0].url, "https://www.amazon.com/s?k=women's%20sage%20satin%20midi%20dress&i=fashion"); assert.equal(w.list[0].price, null); assert.equal(w.covers, '#9caf88 #c8a27a #d4af37')
+  const html = await (await req('/w/' + w.slug, {key: null})).text()
+  assert.match(html, /Find at Walmart/); assert.match(html, /style="background:#9caf88/); assert.match(html, /Pieces marked Idea are suggestions/); assert.ok(html.includes('Woven clutch &lt;b&gt;') && !html.includes('"@type":"Product"'))
+  assert.match((await req('/go/' + w.list[1].id, {key: null})).headers.get('location')!, /^https:\/\/goto\.walmart\.com\/c\/1\/2\/9383\?u=https%3A%2F%2Fwww\.walmart\.com%2Fsearch/)
+  const one = await tool('add_idea', {wardrobe: w.slug, title: 'Linen shirt', store: 'target', swatch: '#FFFFFF'})
+  assert.equal(one.result.url, 'https://www.target.com/s?searchTerm=Linen%20shirt&category=5xtd3'); assert.equal((await tool('add_idea', {wardrobe: w.slug, title: 'Linen shirt', store: 'ebay'})).status, 400)
+  assert.equal((await tool('draft_wardrobe', {theme: ''})).status, 400)
+  await tool('delete_wardrobe', {wardrobe: w.slug})
 })
 
 test('MCP speaks the same tools', async () => {
