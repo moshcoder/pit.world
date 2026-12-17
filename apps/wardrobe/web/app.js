@@ -45,6 +45,25 @@ function submit(form, fn) {
   })
   return form
 }
+/** Shrink a photo in the browser before sending it: the longest side to 1200 px, JPEG, small enough to store. */
+async function shrink(file) {
+  const bmp = await createImageBitmap(file).catch(() => { throw Error('That file is not a picture this browser can read.') })
+  const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height)), cv = Object.assign(document.createElement('canvas'), {width: Math.round(bmp.width * k), height: Math.round(bmp.height * k)})
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height)
+  for (const q of [0.82, 0.7, 0.55, 0.4]) { const d = cv.toDataURL('image/jpeg', q); if (d.length < 580000) return d }
+  throw Error('That photo is too large even after shrinking. Try a smaller one.')
+}
+/** A button that opens the file picker and hands the shrunken photo to `send`. */
+function photoButton(label, send, variant = 'secondary') {
+  const input = h('input', {type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true}), btn = button(label, () => input.click(), variant)
+  input.addEventListener('change', guard(async () => {
+    if (!input.files[0]) return
+    btn.disabled = true; const old = btn.textContent; btn.textContent = 'Uploading…'
+    try { await send(await shrink(input.files[0])) } finally { btn.disabled = false; btn.textContent = old; input.value = '' }
+  }))
+  return h('span', btn, input)
+}
+const earned = (n, what = '') => toast(n ? `${what ? what + ' ' : ''}+${n} points` : what || 'Done.')
 const guard = fn => async (...a) => { try { await fn(...a) } catch (e) { toast(e.message) } }
 const show = (...nodes) => { root.replaceChildren(...nodes.flat().filter(Boolean)); window.scrollTo(0, 0) }
 
@@ -100,8 +119,18 @@ async function closetView() {
     h('div.stack', {'data-space': 'sm'}, h('h3', h('a', {href: '#w/' + w.slug}, w.title)), h('p.muted.small', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
     h('div.acts', h('a.button', {href: '#w/' + w.slug, 'data-size': 'sm'}, 'Open'), w.visibility !== 'private' && h('a.button', {href: w.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'View page'))))
   const s = me.stats
+  const p = me.progress
+  if (p.earned_today) setTimeout(() => toast(`Welcome back. +${p.earned_today} points${p.streak > 1 ? `, ${p.streak} days in a row` : ''}`), 400)
+  const game = h('section.card.stack', {'data-space': 'sm'},
+    h('div.cluster', {'data-justify': 'between'}, h('p', h('span.badge.level', `Level ${p.level} · ${p.title}`), ' ', h('strong', p.points.toLocaleString('en-US') + ' points')),
+      h('p.muted.small', `Rank #${p.rank} · ${p.streak}-day streak · ${p.votes_received} vote${p.votes_received === 1 ? '' : 's'} · `, h('a', {href: '/leaderboard'}, 'leaderboard'))),
+    p.next && h('div.stack', {'data-space': 'sm'}, h('div.meter', {role: 'progressbar', 'aria-valuenow': p.next.progress, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Progress to the next level'}, h('span', {style: `width:${p.next.progress}%`})),
+      h('p.muted.small', `${p.next.to_go.toLocaleString('en-US')} points to ${p.next.title}`)),
+    h('ul.cluster.badges', p.badges.map(b => h('li.badge', b.earned ? {'data-tone': 'success', title: 'Earned: ' + b.how} : {'data-locked': true, title: b.how}, (b.earned ? '✓ ' : '') + b.name))),
+    h('details', h('summary', 'How to earn points and badges'), h('ul', p.badges.filter(b => !b.earned).slice(0, 5).map(b => h('li', h('b', b.name), ': ' + b.how))),
+      h('p.muted.small', 'Votes from others earn the most (+10 each), then a public wardrobe with 5 pieces (+25), Buy clicks (+5), photos (+5) and opening your closet each day (+5). ', h('a', {href: '/leaderboard#earn'}, 'All the rules'))))
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', 'My closet'), h('h1', me.name),
-      h('p.facts', '@' + me.handle, ' · ', h('a', {href: me.url, target: '_blank'}, 'public page'), ' · ', h('a', {href: '#settings'}, 'settings'))),
+      h('p.facts', '@' + me.handle, ' · ', h('a', {href: me.url, target: '_blank'}, 'public page'), ' · ', h('a', {href: '#settings'}, 'settings'))), game,
     h('div.grid', {'data-columns': '4'}, ...[['Wardrobes', s.wardrobes], ['Pieces', s.items], ['Page views', s.views], ['Buy clicks', s.clicks]].map(([k, v]) => h('div.card', h('p.stat', String(v)), h('p.muted.small', k)))),
     me.wardrobes.length ? h('section.stack', h('h2', 'Wardrobes'), h('ul.tiles', tiles)) : h('p.alert', 'You have no wardrobes yet. Make your first one below.'),
     h('div.grid', {'data-columns': '2'}, create, draft),
@@ -174,7 +203,7 @@ async function wardrobeView(slug, tab = 'pieces') {
     await tool('reorder_items', {wardrobe: w.slug, item_ids: ids}); again('pieces')
   })
   const edit = item => {
-    const dlg = h('dialog', {closedby: 'any'}), form = submit(h('form.stack', h('h2', 'Edit piece'), itemFields(item), h('div.cluster', h('button', 'Save'), button('Cancel', () => dlg.close(), 'ghost'))), async v => {
+    const dlg = h('dialog', {closedby: 'any'}), form = submit(h('form.stack', h('h2', 'Edit piece'), itemFields(item), h('p', photoButton('Upload a photo of it', async data => { const r = await tool('add_photo', {wardrobe: w.slug, item_id: item.id, data}); form.querySelector('[name=image]').value = r.url; earned(r.earned, 'Photo added.') })), h('div.cluster', h('button', 'Save'), button('Cancel', () => dlg.close(), 'ghost'))), async v => {
       await tool('update_item', {item_id: item.id, ...clean(itemArgs({...v, _edit: true}), true)}); dlg.close(); again('pieces')
     })
     dlg.append(form); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal()
@@ -201,6 +230,12 @@ async function wardrobeView(slug, tab = 'pieces') {
       button('Remove', guard(async () => { if (confirm(`Remove "${i.title}" from this wardrobe?`)) { await tool('remove_item', {item_id: i.id}); again('pieces') } }), 'ghost'))))
 
   const panes = {
+    photos: () => [h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Outfit photos'), h('p.muted', 'Show the wardrobe worn or laid out. Photos sit at the top of its page and become its cover. Up to 8.'),
+      w.photos.length ? h('ul.photos', w.photos.map(ph => h('li', h('img', {src: ph.path, alt: 'Outfit photo', loading: 'lazy'}), button('Remove', guard(async () => { await tool('remove_photo', {photo_id: ph.id}); again('photos') }), 'secondary')))) : h('p.alert', 'No photos yet.'),
+      h('div.cluster', photoButton('Add a photo', async data => { const r = await tool('add_photo', {wardrobe: w.slug, data}); earned(r.earned, 'Photo added.'); again('photos') }, undefined)),
+      h('p.muted.small', 'Only post photos you took or have the right to use. Photos are shrunk in your browser before upload.'))],
+    comments: () => [w.comments.length ? h('ul.tiles', w.comments.map(m => h('li.tile.plain', h('div', h('p.small', h('strong', '@' + m.handle), h('span.muted', ' ' + new Date(m.at).toLocaleDateString())), h('p', m.text)),
+      button('Delete', guard(async () => { if (confirm('Delete this comment?')) { await tool('delete_comment', {comment_id: m.id}); again('comments') } }), 'ghost')))) : h('p.alert', 'No comments yet. Share the wardrobe to get the first one.')],
     pieces: () => [h('div.grid', {'data-columns': '2'}, h('section.card.stack', paste, slot), find), w.list.length ? h('ul.tiles', tiles) : h('p.alert', 'Nothing here yet. Paste your first product link above.')],
     share: () => {
       if (w.visibility === 'private') return [h('p.alert', {'data-tone': 'warning'}, 'This wardrobe is private, so nobody else can open it. Change it to public or unlisted under Settings to share it.')]
@@ -209,7 +244,7 @@ async function wardrobeView(slug, tab = 'pieces') {
         const k = await tool('share_kit', {wardrobe: w.slug}), caption = h('textarea', {rows: 4, readOnly: true, placeholder: 'Press the button for a caption written from your pieces.'})
         box.replaceChildren(
           h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Your link'), h('p.keybox', k.url), h('div.cluster', button('Copy link', () => navigator.clipboard.writeText(k.url).then(() => toast('Copied.'))), h('a.button', {href: k.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'Open page')), h('p.muted.small', k.tip)),
-          h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Post it'), h('div.cluster', Object.entries({pinterest: 'Pinterest', x: 'X', threads: 'Threads', bluesky: 'Bluesky', facebook: 'Facebook', reddit: 'Reddit', whatsapp: 'WhatsApp', email: 'Email'}).map(([id, label]) => h('a.button', {href: k.networks[id], target: '_blank', rel: 'noopener', 'data-variant': 'secondary', 'data-size': 'sm'}, label))),
+          h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Post it'), h('div.cluster', Object.entries({pinterest: 'Pinterest', x: 'X', threads: 'Threads', bluesky: 'Bluesky', facebook: 'Facebook', reddit: 'Reddit', whatsapp: 'WhatsApp', email: 'Email'}).map(([id, label]) => h('a.button', {href: k.networks[id], target: '_blank', rel: 'noopener', 'data-variant': 'secondary', 'data-size': 'sm', onclick: () => tool('shared', {wardrobe: w.slug, network: id}).then(r => r.earned && earned(r.earned, 'Shared.')).catch(() => {})}, label))),
             h('p.muted.small', 'Instagram and TikTok do not take links in posts: put the link in your bio and say "link in bio".')),
           h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Caption'), caption, h('div.cluster',
             button('Write a caption', guard(async e => { const b = e.currentTarget; b.disabled = true; caption.value = 'Writing…'; try { caption.value = (await tool('write_caption', {wardrobe: w.slug})).caption } catch (err) { caption.value = ''; throw err } finally { b.disabled = false; caption.readOnly = false } })),
@@ -227,9 +262,9 @@ async function wardrobeView(slug, tab = 'pieces') {
     })],
   }
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', w.title),
-      h('p.facts', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
+      h('p.facts', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ▲ ${w.votes} vote${w.votes === 1 ? '' : 's'} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
     w.drafting && h('p.alert', {role: 'status'}, 'The AI stylist is drafting this wardrobe. Pieces appear here as they are added, usually within a minute.'),
-    h('div.tabs.cluster', {role: 'tablist'}, [['pieces', 'Pieces'], ['share', 'Share'], ['settings', 'Settings']].map(([id, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => again(id)}, label))),
+    h('div.tabs.cluster', {role: 'tablist'}, [['pieces', 'Pieces'], ['photos', `Photos${w.photos.length ? ` (${w.photos.length})` : ''}`], ['share', 'Share'], ['comments', `Comments${w.comments.length ? ` (${w.comments.length})` : ''}`], ['settings', 'Settings']].map(([id, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => again(id)}, label))),
     panes[tab]())
 }
 

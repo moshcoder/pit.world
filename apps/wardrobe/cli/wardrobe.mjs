@@ -6,7 +6,7 @@ import {homedir} from 'node:os'
 import {join, dirname} from 'node:path'
 import {createInterface} from 'node:readline'
 
-const VERSION = '0.2.0'
+const VERSION = '0.3.0'
 const file = process.env.WARDROBE_CONFIG || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wardrobe', 'config.json')
 const saved = await readFile(file, 'utf8').then(JSON.parse).catch(() => ({}))
 const base = (process.env.WARDROBE_URL || saved.url || 'https://wardrobe.pit.world').replace(/\/$/, '')

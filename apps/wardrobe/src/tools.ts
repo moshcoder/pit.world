@@ -1,6 +1,7 @@
 import {Fault, money, uuid, CATEGORIES, VISIBILITY} from './core.ts'
 import type {Seen} from './market.ts'
 import type {Catalog, Product} from './catalog.ts'
+import {EARN, POINTS, type Social} from './social.ts'
 import type {Db} from './db.ts'
 import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type Affiliates, type Parsed} from './stores.ts'
 
@@ -9,7 +10,7 @@ import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type A
  * all call these by name, so they cannot drift apart.
  */
 export type Closet = {id: string; handle: string; name: string; bio: string | null; link: string | null; amazon_tag: string | null}
-export type Ctx = {db: Db; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>; catalog?: Catalog}
+export type Ctx = {db: Db; social: Social; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>; catalog?: Catalog}
 export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
 
 const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
@@ -52,6 +53,13 @@ async function details(c: Ctx, p: Parsed) {
   if (c.catalog?.has(p.store)) { const d = await c.catalog.product(p); if (d) return {title: d.title, image: d.image, price: d.price, currency: d.currency, brand: d.brand} }
   return lookup(p)
 }
+/** Points for a new piece, and for the wardrobe itself the first time it is public with five pieces. */
+async function pieceAdded(c: Ctx, closet: string, wardrobe: string, item: string) {
+  let earned = await c.social.award(closet, 'piece', item)
+  const w = await c.db.mine(closet, wardrobe)
+  if (w.visibility === 'public' && w.items >= 5) earned += await c.social.award(closet, 'wardrobe', w.id)
+  return earned
+}
 const STORE_IDS = Object.keys(STORES) as (keyof typeof STORES)[]
 export const hex = (v: unknown) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : null
 async function addIdea(c: Ctx, wardrobe: unknown, a: any) {
@@ -59,7 +67,7 @@ async function addIdea(c: Ctx, wardrobe: unknown, a: any) {
   const q = typeof a.search === 'string' && a.search.trim() ? a.search.trim() : typeof a.title === 'string' ? a.title.trim() : ''
   if (!q || q.length > 120) throw new Fault(400, 'Give the idea a title of up to 120 characters.')
   const item = await c.db.addIdea(c.closet!.id, wardrobe, {store: a.store, url: STORES[a.store as keyof typeof STORES].search(q), title: a.title, category: a.category, color: a.color, note: a.note, swatch: hex(a.swatch)})
-  return {...item, buy_url: `${c.origin}/go/${item.id}`}
+  return {...item, buy_url: `${c.origin}/go/${item.id}`, earned: await pieceAdded(c, c.closet!.id, String(wardrobe), item.id)}
 }
 
 /** Read the model's JSON even when it wraps it in prose or a code fence. */
@@ -99,7 +107,7 @@ const isDrafting = (id: string) => { const t = drafting.get(id); if (t && Date.n
 export const tools: Tool[] = [
   {
     name: 'explore', open: true, description: 'Public wardrobes other people have put together, newest first. Each has a link to its shop page.',
-    properties: {q: S('Words to look for in titles, curators, items or brands, e.g. "capsule" or "levi"'), sort: S('newest (default) or popular', {enum: ['newest', 'popular']}), limit: N('How many, up to 200')}, required: [],
+    properties: {q: S('Words to look for in titles, curators, items or brands, e.g. "capsule" or "levi"'), sort: S('hot (votes and comments, fresher first), top (most votes), newest (default) or popular (most viewed)', {enum: ['hot', 'top', 'newest', 'popular']}), limit: N('How many, up to 200')}, required: [],
     run: async (c, a) => (await c.db.explore(a)).map(w => shape(c, w)),
   },
   {
@@ -108,7 +116,7 @@ export const tools: Tool[] = [
     run: async (c, a) => {
       const w = typeof a.wardrobe === 'string' ? await c.db.publicWardrobe(a.wardrobe.trim().toLowerCase().split('/').pop()!) : null
       if (!w) throw new Fault(404, 'No public wardrobe with that slug.')
-      return shape(c, w)
+      return {...shape(c, w), photos: (await c.social.photos(w.id)).map(p => ({...p, url: c.origin + p.path})), comments: await c.social.comments(w.id)}
     },
   },
   {
@@ -148,7 +156,8 @@ export const tools: Tool[] = [
     properties: {}, required: [],
     run: async c => {
       const {id, ...profile} = c.closet!
-      return {...profile, url: `${c.origin}/u/${c.closet!.handle}`, stats: await c.db.stats(me(c)), wardrobes: (await c.db.wardrobes(me(c))).map(w => shape(c, w))}
+      const day = await c.social.checkIn(me(c))
+      return {...profile, url: `${c.origin}/u/${c.closet!.handle}`, progress: {...(await c.social.progress(me(c), day.streak)), earned_today: day.earned}, stats: await c.db.stats(me(c)), wardrobes: (await c.db.wardrobes(me(c))).map(w => shape(c, w))}
     },
   },
   {
@@ -178,7 +187,7 @@ export const tools: Tool[] = [
   {
     name: 'show_wardrobe', description: 'One of your wardrobes with every item, including private ones.',
     properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
-    run: async (c, a) => { const w = await c.db.mine(me(c), a.wardrobe); return {...shape(c, {...w, list: await c.db.items(w.id)}), drafting: isDrafting(w.id)} },
+    run: async (c, a) => { const w = await c.db.mine(me(c), a.wardrobe); return {...shape(c, {...w, list: await c.db.items(w.id)}), photos: await c.social.photos(w.id), comments: await c.social.comments(w.id), drafting: isDrafting(w.id)} },
   },
   {
     name: 'add_item', description: 'Add a piece of clothing to a wardrobe from its product page link at Amazon, Walmart, Target or eBay. The title, price and picture are read from the store when it allows; anything you pass wins.',
@@ -188,7 +197,7 @@ export const tools: Tool[] = [
       // Only ask the store when something is missing.
       const d = given.title && given.image && given.price !== undefined ? null : await details(c, p)
       const item = await c.db.addItem(me(c), wardrobe, p, {title: d?.title, brand: d?.brand, price: d?.price, image: d?.image, currency: d?.currency, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== ''))})
-      return {...item, buy_url: `${c.origin}/go/${item.id}`, missing: ['image', 'price'].filter(k => item[k] == null)}
+      return {...item, buy_url: `${c.origin}/go/${item.id}`, missing: ['image', 'price'].filter(k => item[k] == null), earned: await pieceAdded(c, me(c), wardrobe, item.id)}
     },
   },
   {
@@ -254,7 +263,7 @@ export const tools: Tool[] = [
   {
     name: 'add_store', description: 'List the same piece at another store, with the price you saw there, so shoppers can compare. Paste that store\'s product page link (Amazon, Walmart, Target or eBay).',
     properties: {item_id: S('The item id'), url: S('The product page link at the other store'), price: N('Price there in US dollars')}, required: ['item_id', 'url'],
-    run: async (c, a) => c.db.addOffer(me(c), a.item_id, await parse(a.url), a.price),
+    run: async (c, a) => { const o = await c.db.addOffer(me(c), a.item_id, await parse(a.url), a.price); return {...o, earned: await c.social.award(me(c), 'store', o.item_id)} },
   },
   {
     name: 'remove_store', description: 'Take one of the other stores off a piece.', properties: {offer_id: S('The id of the store link, from show_wardrobe (offers)')}, required: ['offer_id'],
@@ -299,13 +308,61 @@ export const tools: Tool[] = [
     },
   },
   {
+    name: 'vote', description: 'Vote for a wardrobe you like, or take your vote back (calling it again undoes it). One vote per wardrobe, and not for your own. Votes decide the ranking on Explore and the leaderboard.',
+    properties: {wardrobe: WARDROBE}, required: ['wardrobe'], run: (c, a) => c.social.vote(me(c), a.wardrobe),
+  },
+  {
+    name: 'my_vote', description: 'Whether you have voted for a wardrobe.', properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
+    run: async (c, a) => { const w = typeof a.wardrobe === 'string' ? await c.db.publicWardrobe(a.wardrobe.trim().toLowerCase()) : null; if (!w) throw new Fault(404, 'No public wardrobe with that slug.'); return {voted: await c.social.voted(me(c), w.id), votes: w.votes, yours: w.closet === me(c)} },
+  },
+  {
+    name: 'comment', description: 'Leave a comment on a public wardrobe, up to 500 characters. It shows your handle.',
+    properties: {wardrobe: WARDROBE, text: S('What you want to say')}, required: ['wardrobe', 'text'],
+    run: async (c, a) => ({...(await c.social.comment(me(c), a.wardrobe, a.text)), handle: c.closet!.handle, name: c.closet!.name}),
+  },
+  {
+    name: 'delete_comment', description: 'Delete a comment you wrote, or any comment on your own wardrobe.', properties: {comment_id: S('The comment id')}, required: ['comment_id'],
+    run: (c, a) => c.social.deleteComment(me(c), a.comment_id),
+  },
+  {
+    name: 'add_photo', description: 'Add a photo: an outfit photo on a wardrobe (shown at the top of its page, up to 8), or the picture of one piece when item_id is given. Send a JPEG, PNG or WebP as a data: link, under 450 KB.',
+    properties: {wardrobe: WARDROBE, data: S('The picture as a data:image/jpeg;base64,… link'), item_id: S('Use the photo as this piece\'s picture instead')}, required: ['wardrobe', 'data'],
+    run: async (c, a) => {
+      const w = await c.db.mine(me(c), a.wardrobe)
+      const p = await c.social.addPhoto(me(c), a.item_id ? null : w.id, a.data)
+      if (a.item_id) await c.db.updateItem(me(c), a.item_id, {image: c.origin + p.path})
+      return {...p, url: c.origin + p.path}
+    },
+  },
+  {
+    name: 'remove_photo', description: 'Remove one of your photos.', properties: {photo_id: S('The photo id')}, required: ['photo_id'], run: (c, a) => c.social.removePhoto(me(c), a.photo_id),
+  },
+  {
+    name: 'shared', description: 'Tell the site you shared a wardrobe on a network, to earn the share points (once per wardrobe per network).',
+    properties: {wardrobe: WARDROBE, network: S('Where', {enum: ['x', 'bluesky', 'threads', 'facebook', 'pinterest', 'reddit', 'whatsapp', 'email', 'link', 'embed']})}, required: ['wardrobe', 'network'],
+    run: async (c, a) => {
+      if (!['x', 'bluesky', 'threads', 'facebook', 'pinterest', 'reddit', 'whatsapp', 'email', 'link', 'embed'].includes(a.network)) throw new Fault(400, 'Unknown network.')
+      const w = await c.db.mine(me(c), a.wardrobe)
+      if (w.visibility === 'private') throw new Fault(409, 'This wardrobe is private.')
+      return {earned: await c.social.award(me(c), 'share', `${w.id}:${a.network}`)}
+    },
+  },
+  {
+    name: 'my_progress', description: 'Your points, level, what the next level needs, your streak, rank and badges (earned and still to earn), and what earns points.',
+    properties: {}, required: [], run: async c => ({...(await c.social.progress(me(c), (await c.social.checkIn(me(c))).streak)), earn: EARN.map(([k, how]) => ({points: POINTS[k], how}))}),
+  },
+  {
+    name: 'leaderboard', open: true, description: 'Who is on top: curators by points and wardrobes by votes, this week or all time.',
+    properties: {period: S('week (default) or all', {enum: ['week', 'all']})}, required: [], run: (c, a) => c.social.leaderboard(a.period),
+  },
+  {
     name: 'stats', description: 'How your wardrobes are doing: page views, buy clicks, and the items people click most.', properties: {}, required: [],
     run: c => c.db.stats(me(c)),
   },
 ]
 
 const byName = new Map(tools.map(t => [t.name, t]))
-export const READ_ONLY = /^(search_products|compare_prices|explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
+export const READ_ONLY = /^(leaderboard|my_progress|my_vote|search_products|compare_prices|explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
 export const describe = () => tools.map(t => ({name: t.name, description: t.description, needsKey: !t.open, inputSchema: {type: 'object', properties: t.properties, required: t.required, additionalProperties: false}}))
 
 export async function call(c: Ctx, name: unknown, args: unknown) {

@@ -294,6 +294,85 @@ test('store data APIs: real products to search and add, kept so a question is pa
   await req('/api/v1/closet', {method: 'DELETE', body: {confirm: 'data_fan'}, key: k})
 })
 
+test('the game: votes rank wardrobes, comments, photos, and points that add up to levels, badges and a leaderboard', async () => {
+  const mk = async (handle: string) => (await (await req('/api/v1/closets', {body: {handle}, key: null})).json() as any).key
+  const ana = await mk('ana_dresses'), ben = await mk('ben_votes'), cy = await mk('cy_lurker')
+  const w = (await tool('create_wardrobe', {title: 'Five piece weekend'}, ana)).result
+  let last: any
+  for (let i = 1; i <= 5; i++) last = (await tool('add_item', {wardrobe: w.slug, url: `https://www.walmart.com/ip/7770000${i}`, title: `Piece ${i}`, price: 10 * i}, ana)).result
+  assert.equal(last.earned, 27, 'the fifth piece: 2 for the piece, 25 for a public wardrobe of five')
+  assert.equal((await tool('add_item', {wardrobe: w.slug, url: 'https://www.walmart.com/ip/77700006', title: 'Piece 6'}, ana)).result.earned, 2, 'the wardrobe bonus is paid once')
+
+  // Votes: one each, not your own, and a second press takes it back.
+  assert.equal((await tool('vote', {wardrobe: w.slug}, null)).status, 401); assert.equal((await tool('vote', {wardrobe: w.slug}, ana)).status, 409)
+  assert.deepEqual((await tool('vote', {wardrobe: w.slug}, ben)).result, {wardrobe: w.slug, voted: true, votes: 1, earned: 1})
+  assert.equal((await tool('vote', {wardrobe: w.slug}, cy)).result.votes, 2)
+  assert.deepEqual((await tool('my_vote', {wardrobe: w.slug}, ben)).result, {voted: true, votes: 2, yours: false})
+  const back = (await tool('vote', {wardrobe: w.slug}, cy)).result
+  assert.equal(back.voted, false); assert.equal(back.votes, 1)
+  assert.equal((await tool('vote', {wardrobe: w.slug}, cy)).result.earned, 0, 'voting again after taking it back pays nothing more')
+
+  // Comments: escaped on the page; the author or the wardrobe's owner can delete.
+  const c1 = (await tool('comment', {wardrobe: w.slug, text: 'Love the <b>boots</b>'}, ben)).result
+  assert.equal(c1.earned, 2); assert.equal(c1.handle, 'ben_votes')
+  assert.equal((await tool('comment', {wardrobe: w.slug, text: ''}, ben)).status, 400); assert.equal((await tool('comment', {wardrobe: w.slug, text: 'x'.repeat(501)}, ben)).status, 400)
+  const c2 = (await tool('comment', {wardrobe: w.slug, text: 'spam spam'}, cy)).result
+  assert.equal((await tool('delete_comment', {comment_id: c1.id}, cy)).status, 404, 'not yours, not your wardrobe')
+  assert.equal((await tool('delete_comment', {comment_id: c2.id}, ana)).status, 200, 'the owner moderates their page')
+
+  // Photos: a real picture, shrunk by the app; it becomes the cover and can be a piece's picture.
+  const png = 'data:image/png;base64,' + Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82]).toString('base64')
+  assert.equal((await tool('add_photo', {wardrobe: w.slug, data: 'data:image/png;base64,' + Buffer.from('<script>alert(1)</script>').toString('base64')}, ana)).status, 400)
+  assert.equal((await tool('add_photo', {wardrobe: w.slug, data: 'data:text/html;base64,PGI+'}, ana)).status, 400)
+  assert.equal((await tool('add_photo', {wardrobe: w.slug, data: 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(460000)]).toString('base64')}, ana)).status, 413)
+  assert.equal((await tool('add_photo', {wardrobe: w.slug, data: png}, ben)).status, 404, 'not your wardrobe')
+  const ph = (await tool('add_photo', {wardrobe: w.slug, data: png}, ana)).result
+  assert.equal(ph.earned, 5); assert.equal(ph.url, `${origin}/photo/${ph.id}`)
+  const served = await req('/photo/' + ph.id, {key: null})
+  assert.equal(served.status, 200); assert.equal(served.headers.get('content-type'), 'image/png'); assert.match(served.headers.get('cache-control')!, /immutable/)
+  assert.equal((await req('/photo/' + last.id, {key: null})).status, 404)
+  const own = (await tool('add_photo', {wardrobe: w.slug, data: png, item_id: last.id}, ana)).result
+  const shown = (await tool('show_wardrobe', {wardrobe: w.slug}, ana)).result
+  assert.equal(shown.list.find((i: any) => i.id === last.id).image, own.url); assert.deepEqual(shown.photos, [{id: ph.id, path: '/photo/' + ph.id}]); assert.equal(shown.votes, 2); assert.equal(shown.comment_count, 1)
+  assert.ok(shown.covers.startsWith('/photo/' + ph.id + ' '), 'outfit photos lead the cover')
+
+  // The page shows it all.
+  const html = await (await req('/w/' + w.slug, {key: null})).text()
+  assert.match(html, /data-vote="five-piece-weekend-[0-9a-f]{5}"/); assert.match(html, /<span data-votes>2<\/span>/); assert.ok(html.includes('Love the &lt;b&gt;boots&lt;/b&gt;') && !html.includes('spam spam'))
+  assert.match(html, new RegExp(`<meta property="og:image" content="${origin}/photo/${ph.id}"`)); assert.match(html, /class="gallery"/); assert.match(html, /Report this page/)
+  const pub = (await tool('get_wardrobe', {wardrobe: w.slug}, null)).result
+  assert.equal(pub.comments.length, 1); assert.equal(pub.photos[0].url, ph.url)
+
+  // Points, level, badges, streak, rank.
+  assert.equal((await tool('shared', {wardrobe: w.slug, network: 'pinterest'}, ana)).result.earned, 3); assert.equal((await tool('shared', {wardrobe: w.slug, network: 'pinterest'}, ana)).result.earned, 0)
+  assert.equal((await tool('shared', {wardrobe: w.slug, network: 'myspace'}, ana)).status, 400)
+  await req('/go/' + last.id, {key: null, headers: {'x-forwarded-for': '7.7.7.7'}})
+  const me = (await tool('my_closet', {}, ana)).result.progress
+  // join 10 + six pieces 12 + wardrobe 25 + two votes received 20 + comment received 3 (cy's was counted when written) x2 = 6 + two photos 10 + share 3 + click 5 + today 5
+  assert.equal(me.points, 96); assert.equal(me.earned_today, 5); assert.equal(me.streak, 1); assert.equal(me.title, 'Thrifter'); assert.equal(me.level, 2); assert.equal(me.rank, 1)
+  assert.deepEqual(me.next, {title: 'Stylist', at: 150, to_go: 54, progress: 46})
+  assert.deepEqual(me.badges.filter((b: any) => b.earned).map((b: any) => b.id), ['first-look'])
+  assert.equal((await tool('my_closet', {}, ana)).result.progress.earned_today, 0, 'one check-in a day')
+  const prog = (await tool('my_progress', {}, ben)).result
+  assert.equal(prog.points, 10 + 1 + 2 + 5); assert.ok(prog.rank > me.rank, 'fewer points, lower rank'); assert.equal(prog.earn[0].points, 10)
+
+  // Ranking and the leaderboard.
+  const other = (await tool('create_wardrobe', {title: 'Unloved basics'}, ben)).result
+  await tool('add_item', {wardrobe: other.slug, url: 'https://www.walmart.com/ip/88800001', title: 'Sock'}, ben)
+  assert.equal((await tool('explore', {sort: 'top'}, null)).result[0].slug, w.slug); assert.equal((await tool('explore', {sort: 'hot'}, null)).result[0].slug, w.slug)
+  assert.equal((await tool('explore', {sort: 'newest'}, null)).result[0].slug, other.slug)
+  const lb = (await tool('leaderboard', {}, null)).result
+  assert.deepEqual([lb.curators[0].rank, lb.curators[0].handle], [1, 'ana_dresses']); assert.ok(lb.curators.findIndex((c: any) => c.handle === 'ben_votes') > 0); assert.deepEqual(lb.wardrobes.map((x: any) => [x.slug, x.votes]), [[w.slug, 2]])
+  assert.equal((await tool('leaderboard', {period: 'all'}, null)).result.curators[0].title, 'Thrifter')
+  const board = await (await req('/leaderboard', {key: null})).text()
+  assert.match(board, /🥇/); assert.match(board, /ana_dresses/); assert.match(board, /How points work/)
+  const profile = await (await req('/u/ana_dresses', {key: null})).text()
+  assert.match(profile, /Level 2 · Thrifter/); assert.match(profile, /First Look/); assert.match(profile, /rank #1/)
+  assert.match(await (await req('/explore', {key: null})).text(), /▲ 2/)
+  for (const k of [[ana, 'ana_dresses'], [ben, 'ben_votes'], [cy, 'cy_lurker']]) await req('/api/v1/closet', {method: 'DELETE', body: {confirm: k[1]}, key: k[0]})
+  assert.equal((await req('/photo/' + ph.id, {key: null})).status, 404, 'a deleted closet takes its photos with it')
+})
+
 test('MCP speaks the same tools', async () => {
   assert.equal((await mcp('initialize', {protocolVersion: '2025-06-18'})).result.serverInfo.name, 'wardrobe')
   const list = (await mcp('tools/list', undefined, null)).result.tools

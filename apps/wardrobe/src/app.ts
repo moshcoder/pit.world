@@ -2,7 +2,8 @@ import {Hono} from 'hono'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {timingSafeEqual} from 'node:crypto'
-import {Fault, isKey, isUuid, sha, VERSION, NAME} from './core.ts'
+import {Fault, isKey, isUuid, sha, uid, VERSION, NAME} from './core.ts'
+import {Social} from './social.ts'
 import type {Db} from './db.ts'
 import {call, describe, affiliates, compare, searchWords, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
@@ -24,7 +25,7 @@ const VENDOR: Record<string, Record<string, string>> = {
 export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; footer?: () => Promise<string>}
 
 export function build(db: Db, o: Options) {
-  const app = new Hono(), house = o.house ?? {}
+  const app = new Hono(), house = o.house ?? {}, social = new Social(db.run)
   const footer = async () => { try { return (await o.footer?.()) ?? '' } catch { return '' } }
   // Closet lookups are cached briefly so the editor is not one extra query per request.
   const seen = new Map<string, {at: number; closet: any}>()
@@ -40,7 +41,7 @@ export function build(db: Db, o: Options) {
     seen.set(key, {at: Date.now(), closet})
     return closet
   }
-  const ctx = async (c: any): Promise<Ctx> => ({db, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: await closetOf(c.req.header('authorization'))})
+  const ctx = async (c: any): Promise<Ctx> => ({db, social, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: await closetOf(c.req.header('authorization'))})
   const body = async (c: any) => {
     if (!c.req.header('content-type')?.toLowerCase().startsWith('application/json')) throw new Fault(415, 'Send application/json.')
     try { const v = await c.req.json(); if (!v || typeof v !== 'object' || Array.isArray(v)) throw 0; return v } catch { throw new Fault(400, 'Send a JSON object.') }
@@ -85,6 +86,7 @@ export function build(db: Db, o: Options) {
   app.post('/api/v1/closets', async c => {
     if (!allowCreate(ip(c))) throw new Fault(429, 'Too many new closets from this address today. Use one you already made, or try tomorrow.')
     const made = await db.createCloset(await body(c))
+    await social.award(made.id, 'join', 'join')
     return c.json({...made, url: `${o.origin}/u/${made.handle}`, note: 'Keep this key. It is the only way into the closet and it is not shown again.'}, 201)
   })
   app.delete('/api/v1/closet', async c => {
@@ -104,7 +106,7 @@ export function build(db: Db, o: Options) {
     if (name === 'update_closet') seen.clear()
     return c.json({result})
   })
-  app.get('/api/v1/explore', async c => c.json(await call(await ctx(c), 'explore', {q: c.req.query('q'), sort: c.req.query('sort') === 'popular' ? 'popular' : undefined})))
+  app.get('/api/v1/explore', async c => c.json(await call(await ctx(c), 'explore', {q: c.req.query('q'), sort: c.req.query('sort')})))
   app.get('/api/v1/wardrobes/:slug', async c => c.json(await call(await ctx(c), 'get_wardrobe', {wardrobe: c.req.param('slug')})))
   app.get('/api/v1/bookmarklet', c => c.json({href: pages.bookmarklet(o.origin)}))
   app.post('/api/v1/admin/hide', async c => {
@@ -130,7 +132,9 @@ export function build(db: Db, o: Options) {
     // Crawlers and a second press within the hour are sent on without being counted.
     const offer = c.req.query('o'), search = c.req.query('s')
     // ?o= is the same piece at another store; ?s= opens a search for the piece at a store.
-    const hit = !isUuid(id) ? null : offer ? (isUuid(offer) ? await db.clickOffer(id, offer, fresh(c, 'go' + offer)) : null) : await db.click(id, fresh(c, 'go' + id + (search ?? '')))
+    const counted = fresh(c, 'go' + (offer ?? id + (search ?? '')))
+    const hit = !isUuid(id) ? null : offer ? (isUuid(offer) ? await db.clickOffer(id, offer, counted) : null) : await db.click(id, counted)
+    if (hit && counted) social.award(hit.closet, 'click', uid()).catch(() => {})
     if (hit && search) {
       if (!(search in STORES)) return c.html(pages.notFoundPage('No such store', 'Compare links go to Amazon, Walmart, Target and eBay.', await footer()), 404)
       c.header('X-Robots-Tag', 'noindex, nofollow')
@@ -144,7 +148,7 @@ export function build(db: Db, o: Options) {
   // Pages.
   app.get('/', async c => { c.header('Cache-Control', 'public, max-age=120'); return c.html(pages.homePage((await db.explore({limit: 8})), {origin: o.origin, footer: await footer()})) })
   app.get('/explore', async c => {
-    const q = (c.req.query('q') ?? '').trim().slice(0, 80), sort = c.req.query('sort') === 'popular' ? 'popular' : 'newest'
+    const q = (c.req.query('q') ?? '').trim().slice(0, 80), sort = ['hot', 'top', 'newest', 'popular'].includes(c.req.query('sort') ?? '') ? c.req.query('sort')! : 'hot'
     c.header('Cache-Control', 'public, max-age=60')
     return c.html(pages.explorePage(await db.explore({q, sort}), q, sort, {origin: o.origin, footer: await footer()}))
   })
@@ -153,7 +157,8 @@ export function build(db: Db, o: Options) {
     const w = await wardrobe(c)
     if (!w) return c.html(pages.notFoundPage('No such wardrobe', 'It may have been deleted or made private by the person who made it.', await footer()), 404)
     if (fresh(c, 'view' + w.id)) db.viewed(w.id)
-    return c.html(pages.wardrobePage(w, {origin: o.origin, footer: await footer(), house}))
+    const [photos, comments] = await Promise.all([social.photos(w.id), social.comments(w.id)])
+    return c.html(pages.wardrobePage({...w, photos, comments}, {origin: o.origin, footer: await footer(), house}))
   })
   app.get('/compare/:id', async c => {
     const id = c.req.param('id')
@@ -174,7 +179,18 @@ export function build(db: Db, o: Options) {
     const h = c.req.param('handle').replace(/^@/, '').toLowerCase()
     const closet = /^[a-z0-9_]{3,24}$/.test(h) ? await db.publicCloset(h) : null
     if (!closet) return c.html(pages.notFoundPage('No such closet', 'Nobody has that handle.', await footer()), 404)
-    return c.html(pages.closetPage(closet, {origin: o.origin, footer: await footer()}))
+    return c.html(pages.closetPage({...closet, standing: await social.standing(closet.id)}, {origin: o.origin, footer: await footer()}))
+  })
+  app.get('/leaderboard', async c => {
+    const period = c.req.query('period') === 'all' ? 'all' : 'week'
+    c.header('Cache-Control', 'public, max-age=60')
+    return c.html(pages.leaderboardPage(await social.leaderboard(period), {origin: o.origin, footer: await footer()}))
+  })
+  app.get('/photo/:id', async c => {
+    const id = c.req.param('id').replace(/\.(jpe?g|png|webp)$/i, '')
+    const p = isUuid(id) ? await social.photo(id) : null
+    if (!p) return c.notFound()
+    return c.body(p.bytes, 200, {'content-type': p.type, 'cache-control': 'public, max-age=31536000, immutable', 'content-security-policy': "default-src 'none'"})
   })
   app.get('/closet', async c => c.html(pages.appPage({footer: await footer()})))
   app.get('/add', async c => c.html(pages.appPage({footer: '', add: true})))
@@ -186,7 +202,7 @@ export function build(db: Db, o: Options) {
     const rows = await db.sitemap(), handles = [...new Set(rows.map(r => r.handle))]
     const url = (loc: string, mod?: string) => `<url><loc>${o.origin}${loc}</loc>${mod ? `<lastmod>${new Date(mod).toISOString().slice(0, 10)}</lastmod>` : ''}</url>`
     c.header('Cache-Control', 'public, max-age=900')
-    return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/explore', '/help'].map(p => url(p)).join('')}${rows.map(r => url('/w/' + r.slug, r.updated_at)).join('')}${handles.map(h => url('/u/' + h)).join('')}</urlset>`, 200, {'content-type': 'application/xml; charset=utf-8'})
+    return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['/', '/explore', '/leaderboard', '/help'].map(p => url(p)).join('')}${rows.map(r => url('/w/' + r.slug, r.updated_at)).join('')}${handles.map(h => url('/u/' + h)).join('')}</urlset>`, 200, {'content-type': 'application/xml; charset=utf-8'})
   })
   app.get('/vendor/:pkg/:file', async c => {
     const spec = VENDOR[c.req.param('pkg')]?.[c.req.param('file')]

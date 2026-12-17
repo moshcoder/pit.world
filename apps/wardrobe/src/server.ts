@@ -58,7 +58,7 @@ const app = build(db, {origin, house, ai, footer, catalog, similar: async q => [
 createServer(async (req, res) => {
   try {
     let n = 0; const chunks: Buffer[] = []
-    for await (const chunk of req) { n += chunk.length; if (n > 65536) { res.writeHead(413).end(); return } chunks.push(chunk) }
+    for await (const chunk of req) { n += chunk.length; if (n > 700000) { res.writeHead(413).end(); return } chunks.push(chunk) }
     // The gateway and the pit.world relay do not always pass Host through, so the configured origin is authoritative.
     const r = await app.fetch(new Request(new URL(req.url || '/', origin), {method: req.method, headers: req.headers as any, body: n ? Buffer.concat(chunks) : undefined}))
     res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()))

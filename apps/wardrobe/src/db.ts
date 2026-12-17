@@ -1,5 +1,6 @@
 import {Fault, uid, uuid, sha, newKey, slug, token, text, httpsUrl, CATEGORIES, VISIBILITY, RESERVED} from './core.ts'
 import {amazonTag, cleanPrice, cleanImage, type Parsed} from './stores.ts'
+import {Social} from './social.ts'
 
 export type Run = (query: string, params?: unknown[]) => Promise<any[]>
 
@@ -68,13 +69,18 @@ export class Db {
       clicks int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (item, url))`)
     // Answers from the paid product-data APIs, kept so the same question is not paid for twice.
     await this.run('CREATE TABLE IF NOT EXISTS wd_cache (key text PRIMARY KEY, body text NOT NULL, at timestamptz NOT NULL DEFAULT now())')
+    await new Social(this.run).init() // the view below counts votes, comments and photos
     // A wardrobe as every page and tool reads it: its own columns, its counts, its first four pictures, and who made it.
     await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_list AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
       (SELECT count(*) FROM wd_items i WHERE i.wardrobe = w.id)::int AS items,
       (SELECT coalesce(sum(i.price), 0) FROM wd_items i WHERE i.wardrobe = w.id)::float8 AS total,
       (SELECT coalesce(sum(i.clicks), 0) FROM wd_items i WHERE i.wardrobe = w.id)::int AS clicks,
-      (SELECT string_agg(x.shot, ' ') FROM (SELECT coalesce(i.image, i.swatch) AS shot FROM wd_items i WHERE i.wardrobe = w.id AND coalesce(i.image, i.swatch) IS NOT NULL ORDER BY i.position, i.created_at LIMIT 4) x) AS covers,
-      c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden
+      (SELECT string_agg(x.shot, ' ') FROM (SELECT u.shot FROM (
+          SELECT '/photo/' || p.id AS shot, 0 AS grp, 0 AS pos, p.at AS made FROM wd_photos p WHERE p.wardrobe = w.id
+          UNION ALL SELECT coalesce(i.image, i.swatch), 1, i.position, i.created_at FROM wd_items i WHERE i.wardrobe = w.id AND coalesce(i.image, i.swatch) IS NOT NULL
+        ) u ORDER BY u.grp, u.pos, u.made LIMIT 4) x) AS covers,
+      c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden,
+      (SELECT count(*) FROM wd_votes v WHERE v.wardrobe = w.id)::int AS votes, (SELECT count(*) FROM wd_comments m WHERE m.wardrobe = w.id)::int AS comment_count
       FROM wd_wardrobes w JOIN wd_closets c ON c.id = w.closet`)
   }
 
@@ -183,7 +189,7 @@ export class Db {
   }
   async clickOffer(itemId: string, offerId: string, count = true) {
     const [row] = await this.run(`UPDATE wd_offers o SET clicks = o.clicks + $3::int FROM wd_items i, wd_wardrobe_list w
-      WHERE o.id = $1 AND o.item = $2 AND i.id = o.item AND w.id = i.wardrobe AND w.visibility <> 'private' AND NOT w.hidden RETURNING o.store, o.url, w.amazon_tag`, [uuid(offerId), uuid(itemId), count ? 1 : 0])
+      WHERE o.id = $1 AND o.item = $2 AND i.id = o.item AND w.id = i.wardrobe AND w.visibility <> 'private' AND NOT w.hidden RETURNING o.store, o.url, o.closet, w.amazon_tag`, [uuid(offerId), uuid(itemId), count ? 1 : 0])
     return row ?? null
   }
   private fields(a: Record<string, unknown>) {
@@ -262,7 +268,7 @@ export class Db {
     const [c] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE handle = $1 AND NOT hidden`, [handle.toLowerCase()])
     if (!c) return null
     const wardrobes = await this.run("SELECT * FROM wd_wardrobe_list WHERE closet = $1 AND visibility = 'public' ORDER BY updated_at DESC", [c.id])
-    const {amazon_tag, id, ...rest} = c
+    const {amazon_tag, ...rest} = c
     return {...rest, wardrobes: wardrobes.filter(w => w.items > 0)}
   }
   async explore(a: {q?: unknown; sort?: unknown; limit?: unknown} = {}) {
@@ -271,13 +277,15 @@ export class Db {
     const like = '%' + q.replace(/[\\%_]/g, c => '\\' + c) + '%'
     return this.run(`SELECT * FROM wd_wardrobe_list w WHERE w.visibility = 'public' AND NOT w.hidden AND w.items > 0
       AND ($1 = '' OR w.title ILIKE $2 OR w.description ILIKE $2 OR w.handle ILIKE $2 OR EXISTS (SELECT 1 FROM wd_items i WHERE i.wardrobe = w.id AND (i.title ILIKE $2 OR i.brand ILIKE $2)))
-      ORDER BY CASE WHEN $3 = 'popular' THEN w.views END DESC NULLS LAST, w.updated_at DESC LIMIT $4`, [q, like, a.sort === 'popular' ? 'popular' : 'newest', limit])
+      ORDER BY CASE $3 WHEN 'popular' THEN w.views::float8 WHEN 'top' THEN w.votes::float8
+        WHEN 'hot' THEN (w.votes * 4 + w.comment_count * 2 + w.clicks + 1) / power(extract(epoch FROM now() - w.created_at) / 3600 + 12, 1.2) END DESC NULLS LAST, w.updated_at DESC LIMIT $4`,
+      [q, like, ['popular', 'top', 'hot'].includes(a.sort as string) ? a.sort : 'newest', limit])
   }
   async viewed(id: string) { await this.run('UPDATE wd_wardrobes SET views = views + 1 WHERE id = $1', [id]).catch(() => {}) }
   /** The item a shopper clicked, if its wardrobe can be seen. Counts the click. */
   async click(id: string, count = true) {
     const [row] = await this.run(`UPDATE wd_items i SET clicks = i.clicks + $2::int FROM wd_wardrobes w, wd_closets c
-      WHERE i.id = $1 AND w.id = i.wardrobe AND c.id = i.closet AND w.visibility <> 'private' AND NOT c.hidden RETURNING i.store, i.url, i.title, c.amazon_tag`, [uuid(id), count ? 1 : 0])
+      WHERE i.id = $1 AND w.id = i.wardrobe AND c.id = i.closet AND w.visibility <> 'private' AND NOT c.hidden RETURNING i.store, i.url, i.title, i.closet, c.amazon_tag`, [uuid(id), count ? 1 : 0])
     return row ?? null
   }
   async stats(closet: string) {

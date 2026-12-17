@@ -16,7 +16,7 @@ export async function rpc(m: any, c: Ctx) {
       instructions: 'Wardrobe lets a person put clothes from Amazon, Walmart, Target and eBay into named wardrobes and share a page where others can buy them. explore, get_wardrobe, find_clothes and preview_link need no key; everything else needs the closet key as a Bearer token. To build a wardrobe: create_wardrobe, then add_item with a product page link for each piece (pass title, price and image yourself when the store does not let us read them), then share_kit for the links to post. Wardrobes are named by slug. Ask the person before delete_wardrobe or remove_item, and before making a private wardrobe public.',
     }
   } else if (m.method === 'ping') result = {}
-  else if (m.method === 'tools/list') result = {tools: describe().map(({needsKey, ...t}) => ({...t, annotations: {readOnlyHint: READ_ONLY.test(t.name), destructiveHint: /^(delete_wardrobe|remove_item|remove_store)$/.test(t.name)}}))}
+  else if (m.method === 'tools/list') result = {tools: describe().map(({needsKey, ...t}) => ({...t, annotations: {readOnlyHint: READ_ONLY.test(t.name), destructiveHint: /^(delete_wardrobe|remove_item|remove_store|delete_comment|remove_photo)$/.test(t.name)}}))}
   else if (m.method === 'tools/call') {
     try {
       result = {content: [{type: 'text', text: JSON.stringify(await call(c, m.params?.name, m.params?.arguments))}]}
