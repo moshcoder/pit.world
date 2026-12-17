@@ -14,7 +14,7 @@ const origin = 'https://wardrobe.test'
 const house = {amazonTag: 'house-20', walmartLink: 'https://goto.walmart.com/c/1/2/9383?u={url}'}
 // Product data is off (no store keys) except inside its own test, like a site that has not bought a plan.
 const catalog = new Catalog({}, {get: (k, h) => db.cacheGet(k, h), set: (k, b) => db.cacheSet(k, b)})
-const app = build(db, {origin, house, adminKey: 'admin-secret', catalog, similar: q => similar(q), footer: async () => '<footer>ring</footer>', ai: async (system: string) => system.includes('JSON') ? {provider: 'test', text: 'Here you go:\n```json\n' + JSON.stringify({title: 'Beach wedding guest', description: 'Light pieces for a ceremony on the sand.', pieces: [
+const app = build(db, {origin, house, adminKey: 'admin-secret', keepMs: 0, catalog, similar: q => similar(q), footer: async () => '<footer>ring</footer>', ai: async (system: string) => system.includes('JSON') ? {provider: 'test', text: 'Here you go:\n```json\n' + JSON.stringify({title: 'Beach wedding guest', description: 'Light pieces for a ceremony on the sand.', pieces: [
     {title: 'Sage satin midi dress', category: 'dresses', color: 'sage', hex: '#9CAF88', search: "women's sage satin midi dress", note: 'Steam it the night before.'},
     {title: 'Block heel sandals', category: 'shoes', color: 'tan', hex: '#C8A27A', search: "women's tan block heel sandals"},
     {title: 'Woven clutch <b>', category: 'bags', color: 'natural', hex: 'not-a-color'},
@@ -365,8 +365,15 @@ test('the game: votes rank wardrobes, comments, photos, and points that add up t
   const lb = (await tool('leaderboard', {}, null)).result
   assert.deepEqual([lb.curators[0].rank, lb.curators[0].handle], [1, 'ana_dresses']); assert.ok(lb.curators.findIndex((c: any) => c.handle === 'ben_votes') > 0); assert.deepEqual(lb.wardrobes.map((x: any) => [x.slug, x.votes]), [[w.slug, 2]])
   assert.equal((await tool('leaderboard', {period: 'all'}, null)).result.curators[0].title, 'Thrifter')
+  // The game is promoted where people browse: home, Explore and the wardrobe page itself.
+  const home = await (await req('/', {key: null})).text()
+  assert.match(home, /Play for the top of the leaderboard/); assert.match(home, /data-place="1"><span class="sr">Place <\/span>1<\/span> <a href="\/u\/ana_dresses">@ana_dresses<\/a>/); assert.match(home, new RegExp(`<a href="/w/${w.slug}">Five piece weekend</a> <span class="votes">▲ 2`)); assert.match(home, /Levels and badges/)
+  assert.match(await (await req('/explore', {key: null})).text(), /This week on the leaderboard/)
+  assert.ok(!(await (await req('/explore?q=weekend', {key: null})).text()).includes('This week on the leaderboard'), 'search results stay uncluttered')
+  const promo = await (await req('/w/' + w.slug, {key: null})).text()
+  assert.match(promo, /class="badge level" href="\/leaderboard"[^>]*>Level 2 · Thrifter/); assert.match(promo, /A vote moves this wardrobe up/); assert.match(promo, /climb the board/)
   const board = await (await req('/leaderboard', {key: null})).text()
-  assert.match(board, /🥇/); assert.match(board, /ana_dresses/); assert.match(board, /How points work/)
+  assert.match(board, /data-place="1"/); assert.match(board, /ana_dresses/); assert.match(board, /How points work/)
   const profile = await (await req('/u/ana_dresses', {key: null})).text()
   assert.match(profile, /Level 2 · Thrifter/); assert.match(profile, /First Look/); assert.match(profile, /rank #1/)
   assert.match(await (await req('/explore', {key: null})).text(), /▲ 2/)

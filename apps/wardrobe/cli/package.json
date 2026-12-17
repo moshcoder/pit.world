@@ -1,6 +1,6 @@
 {
   "name": "wardrobe",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Wardrobe from the terminal: build wardrobes from Amazon, Walmart, Target and eBay links and share them. CLI, TUI and MCP bridge for wardrobe.pit.world.",
   "bin": {"wardrobe": "wardrobe.mjs"},

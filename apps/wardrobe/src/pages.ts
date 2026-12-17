@@ -1,7 +1,7 @@
 import {esc, money, NAME} from './core.ts'
 import {STORES, buyLink, type Affiliates, type StoreId} from './stores.ts'
 import {shareKit} from './tools.ts'
-import {EARN, POINTS, LEVELS} from './social.ts'
+import {EARN, POINTS, LEVELS, BADGES} from './social.ts'
 
 /** Pages people and search engines read. Everything a person typed goes through esc(). */
 type Shell = {title: string; description: string; body: string; footer: string; canonical?: string; image?: string; noindex?: boolean; active?: string; scripts?: string[]; head?: string; bare?: boolean}
@@ -79,19 +79,20 @@ export function wardrobePage(w: any, o: {origin: string; footer: string; house: 
   const stores = [...new Set(list.map(i => STORES[i.store as StoreId]?.name).filter(Boolean))]
   const description = (w.description || `${w.title}, a wardrobe by @${w.handle}: ${pieces(list.length)}${w.total ? ` for ${money(w.total)}` : ''}${stores.length ? ` from ${stores.join(', ')}` : ''}.`).slice(0, 300)
   const body = `<main class="container stack section" data-space="lg">
-<header class="stack" data-space="sm"><p class="eyebrow">Wardrobe by <a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a></p>
+<header class="stack" data-space="sm"><p class="eyebrow">Wardrobe by <a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a>${w.standing ? ` <a class="badge level" href="/leaderboard" title="${w.standing.points.toLocaleString('en-US')} points, rank #${w.standing.rank}">Level ${w.standing.level} · ${esc(w.standing.title)}</a>` : ''}</p>
 <h1 class="text-balance">${esc(w.title)}</h1>${w.description ? `<p class="lede prose">${esc(w.description)}</p>` : ''}
 <p class="facts">${pieces(list.length)}${w.total ? ` · <strong>${money(w.total)}</strong> for everything` : ''}${stores.length ? ` · ${stores.join(', ')}` : ''}</p>
-<div class="cluster"><button type="button" class="vote" data-vote="${esc(w.slug)}" aria-pressed="false" title="Vote for this wardrobe">▲ <span data-votes>${w.votes ?? 0}</span> <span data-vote-label>Vote</span></button>${shareRow(kit)}</div></header>
+<div class="cluster"><button type="button" class="vote" data-vote="${esc(w.slug)}" aria-pressed="false" title="Vote for this wardrobe">▲ <span data-votes>${w.votes ?? 0}</span> <span data-vote-label>Vote</span></button>${shareRow(kit)}</div>
+<p class="muted small">Like it? A vote moves this wardrobe up <a href="/explore">Explore</a> and the <a href="/leaderboard">leaderboard</a>, and earns @${esc(w.handle)} 10 points.</p></header>
 ${photos.length ? `<ul class="gallery" role="list" aria-label="Photos">${photos.map(p => `<li><a href="${esc(p.path)}" target="_blank" rel="noopener">${img(p.path, 'Outfit photo')}</a></li>`).join('')}</ul>` : ''}
 ${list.length ? `<ul class="subgrid-cards pieces" role="list" style="--card-rows:4">${list.map(i => pieceCard(i)).join('')}</ul>` : '<p class="alert">Nothing in this wardrobe yet.</p>'}
 ${disclosure(w, o.house)}
 <section class="stack" id="comments" aria-labelledby="comments-h"><h2 id="comments-h">Comments${comments.length ? ` (${comments.length})` : ''}</h2>
 <form class="stack" data-comment="${esc(w.slug)}" data-space="sm" hidden><label class="sr" for="comment-text">Your comment</label><textarea id="comment-text" name="text" rows="2" maxlength="500" required placeholder="Say something nice, or ask where the boots are from"></textarea><button data-size="sm">Post comment</button></form>
-<p class="muted" data-guest><a href="/closet">Open your closet</a> to vote and comment. It is free: sign in with CoinPay and pick a handle.</p>
+<p class="muted" data-guest><a href="/closet">Open your closet</a> to vote and comment (commenting earns points too). It is free: sign in with CoinPay and pick a handle.</p>
 <ul class="comments stack" role="list" data-comments>${comments.map(commentItem).join('')}</ul>${comments.length ? '' : '<p class="muted small" data-empty>No comments yet. Be the first.</p>'}</section>
 <p class="muted small"><a href="mailto:abuse@profullstack.com?subject=${encodeURIComponent('Report: ' + url)}">Report this page</a></p>
-<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free: sign in with CoinPay and pick a handle.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
+<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own and climb the board</h2><p>Every vote, share and Buy click on your wardrobe earns points toward levels, badges and the <a href="/leaderboard">leaderboard</a>. Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free: sign in with CoinPay and pick a handle.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
 ${ld({'@context': 'https://schema.org', '@type': 'ItemList', name: w.title, description, url, numberOfItems: list.length, author: {'@type': 'Person', name: w.curator, url: `${o.origin}/u/${w.handle}`},
     itemListElement: list.slice(0, 100).map((i, n) => ({'@type': 'ListItem', position: n + 1, item: i.kind === 'idea' ? {'@type': 'Thing', name: i.title} : {'@type': 'Product', name: i.title, ...(i.image ? {image: i.image} : {}), ...(i.brand ? {brand: {'@type': 'Brand', name: i.brand}} : {}),
       ...(i.price != null ? {offers: {'@type': 'Offer', price: i.price, priceCurrency: i.currency, url: `${o.origin}/go/${i.id}`}} : {})}}))})}`
@@ -133,17 +134,35 @@ ${c.wardrobes.length ? wardrobeGrid(c.wardrobes.map((w: any) => ({...w, handle: 
 ${ld({'@context': 'https://schema.org', '@type': 'ProfilePage', mainEntity: {'@type': 'Person', name: c.name, alternateName: '@' + c.handle, url, ...(c.bio ? {description: c.bio} : {})}})}`})
 }
 
-export function explorePage(list: any[], q: string, sort: string, o: {origin: string; footer: string}) {
+export function explorePage(list: any[], q: string, sort: string, o: {origin: string; footer: string; board?: any}) {
   return shell({title: q ? `"${q}" wardrobes · ${NAME}` : `Explore wardrobes · ${NAME}`, description: 'Wardrobes people put together from Amazon, Walmart, Target and eBay. Open one and shop every piece.', footer: o.footer, active: 'explore',
     canonical: `${o.origin}/explore`, noindex: Boolean(q) || sort !== 'hot' || !list.length,
     body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Explore</p><h1>Wardrobes to shop</h1>
 <form class="search cluster" method="get" action="/explore" role="search"><label class="sr" for="q">Search wardrobes</label><input id="q" name="q" type="search" value="${esc(q)}" placeholder="capsule, wedding guest, denim…" maxlength="80" enterkeyhint="search">
 <label class="sr" for="sort">Sort</label><select id="sort" name="sort"><option value="hot">Hot</option><option value="top"${sort === 'top' ? ' selected' : ''}>Most votes</option><option value="newest"${sort === 'newest' ? ' selected' : ''}>Newest</option><option value="popular"${sort === 'popular' ? ' selected' : ''}>Most viewed</option></select><button>Search</button></form></header>
+${q ? '' : gameBand(o.board, {compact: true})}
+<p class="muted small">See one you like? Open it and press <b>▲ Vote</b>. Votes set the order here and on the <a href="/leaderboard">leaderboard</a>.</p>
 ${list.length ? wardrobeGrid(list) : `<div class="alert stack" data-space="sm"><p>${q ? `No wardrobes match "${esc(q)}" yet.` : 'No public wardrobes yet. Yours could be the first.'}</p><p><a class="button" href="/closet">Start your closet</a></p></div>`}</main>`})
 }
 
+/** First, second and third place as a gold, silver or bronze disc. Drawn with CSS, so it shows where there is no emoji font. */
+const place = (n: number) => `<span class="place" data-place="${n}"><span class="sr">Place </span>${n}</span>`
+
+/** The game, shown wherever people browse: who leads this week, what votes do, and the way in. `board` is the week's leaderboard. */
+export function gameBand(board: any, o: {compact?: boolean} = {}) {
+  const medal = [1, 2, 3].map(place), top = (board?.curators ?? []).slice(0, 3), looks = (board?.wardrobes ?? []).slice(0, 3)
+  const leaders = top.length ? `<ol class="podium" role="list">${top.map((c: any, i: number) => `<li>${medal[i]} <a href="/u/${esc(c.handle)}">@${esc(c.handle)}</a> <span class="muted small">${c.points.toLocaleString('en-US')} pts</span></li>`).join('')}</ol>`
+    : '<p class="muted">Nobody is on the board yet this week. The first points take first place.</p>'
+  const voted = looks.length ? `<ol class="podium" role="list">${looks.map((w: any, i: number) => `<li>${medal[i]} <a href="/w/${esc(w.slug)}">${esc(w.title)}</a> <span class="votes">▲ ${w.votes}</span></li>`).join('')}</ol>`
+    : '<p class="muted">No votes yet this week. Open a wardrobe you like and give it the first one.</p>'
+  return `<section class="game surface squircle" aria-labelledby="game-h"><div class="game-head cluster" data-justify="between"><h2 id="game-h">${o.compact ? 'This week on the leaderboard' : 'Play for the top of the leaderboard'}</h2><a class="button" data-size="sm" href="/leaderboard">See the leaderboard</a></div>
+${o.compact ? '' : `<p class="muted">Every vote, share and Buy click earns points. Points raise your level from Window Shopper to Icon, unlock ${BADGES.length} badges and move you up the board. Votes decide which wardrobes rank first.</p>`}
+<div class="grid" data-columns="${o.compact ? 2 : 3}"><div class="stack" data-space="sm"><h3>Top curators</h3>${leaders}</div><div class="stack" data-space="sm"><h3>Most voted wardrobes</h3>${voted}</div>
+${o.compact ? '' : `<div class="stack" data-space="sm"><h3>Fastest ways to score</h3><ul class="earn-short" role="list">${EARN.slice(0, 4).map(([k, how]) => `<li><strong>+${POINTS[k]}</strong> ${esc(how)}</li>`).join('')}</ul><p><a href="/leaderboard#earn">All the rules</a></p></div>`}</div></section>`
+}
+
 export function leaderboardPage(d: any, o: {origin: string; footer: string}) {
-  const week = d.period === 'week', medal = (n: number) => n <= 3 ? ['🥇', '🥈', '🥉'][n - 1] : String(n)
+  const week = d.period === 'week', medal = (n: number) => n <= 3 ? place(n) : String(n)
   return shell({title: `Leaderboard · ${NAME}`, description: 'The curators with the most points and the wardrobes with the most votes, this week and all time.', footer: o.footer, active: 'leaderboard', canonical: `${o.origin}/leaderboard`, noindex: !week,
     body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Leaderboard</p><h1>${week ? 'On top this week' : 'On top of all time'}</h1>
 <p class="cluster"><a class="button" data-size="sm"${week ? '' : ' data-variant="secondary"'} href="/leaderboard">This week</a><a class="button" data-size="sm"${week ? ' data-variant="secondary"' : ''} href="/leaderboard?period=all">All time</a></p></header>
@@ -155,7 +174,7 @@ ${d.wardrobes.map((w: any) => `<tr><td class="rank">${medal(w.rank)}</td><th sco
 <p class="muted small">Levels: ${LEVELS.map(([at, name]) => `${esc(name)} (${at.toLocaleString('en-US')})`).join(' → ')}. Badges show on your closet page.</p><p><a class="button" href="/closet">Open your closet</a></p></section></main>`})
 }
 
-export function homePage(latest: any[], o: {origin: string; footer: string}) {
+export function homePage(latest: any[], o: {origin: string; footer: string; board?: any}) {
   const step = (n: number, h: string, p: string) => `<li class="subgrid-card card"><p class="num" aria-hidden="true">${n}</p><h3>${h}</h3><p class="muted">${p}</p></li>`
   const faq: [string, string][] = [
     ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing. You sign in with a CoinPay account, which is also free; there is no separate password here.'],
@@ -172,7 +191,8 @@ export function homePage(latest: any[], o: {origin: string; footer: string}) {
     body: `<main class="stack" data-space="lg">
 <section class="hero container section stack"><p class="eyebrow">Amazon · Walmart · Target · eBay</p><h1 class="text-balance">Build a wardrobe. Share one link. Let people shop it.</h1>
 <p class="lede prose">Pick the clothes you love, put them together as a wardrobe, and send people to a page where every piece has a Buy button.</p>
-<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. Sign in with CoinPay, no extra password.</p></section>
+<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a><a class="button" data-variant="ghost" href="/leaderboard">Leaderboard</a></p><p class="muted small">Free. Sign in with CoinPay, no extra password. Earn points, levels and badges as you go.</p></section>
+<div class="container">${gameBand(o.board)}</div>
 <section class="container stack" aria-labelledby="vibe"><h2 id="vibe">Start with a vibe</h2><p class="muted">Pick one and the AI stylist drafts a wardrobe of ideas you can edit.</p><ul class="subgrid-cards vibes" role="list" style="--card-rows:2">
 ${[['low-key', 'Low key', 'Clean basics, quiet colors, nothing loud.'], ['stand-out', 'Stand out', 'Color, pattern and one piece people ask about.'], ['classic', 'Classic', 'Timeless shapes that still work in five years.'], ['sporty', 'Sporty', 'Built to move, fine to wear all day.'], ['streetwear', 'Streetwear', 'Relaxed fits, sneakers, layers.']].map(([id, name, line]) => `<li class="subgrid-card card"><h3><a href="/closet?vibe=${id}">${name}</a></h3><p class="muted">${line}</p></li>`).join('')}</ul></section>
 <section class="container stack" aria-labelledby="how"><h2 id="how">How it works</h2><ol class="subgrid-cards how" role="list" style="--card-rows:3">
@@ -186,6 +206,7 @@ ${step(3, 'Promote it', 'One link for your bio, share buttons for every network,
 <p class="muted small">Not for you if you want clothes picked and mailed to you: nothing ships from here. You buy at the store, at the store's price.</p></section>
 ${latest.length ? `<section class="container stack" aria-labelledby="latest"><div class="cluster" data-justify="between"><h2 id="latest">Fresh wardrobes</h2><a href="/explore">See all</a></div>${wardrobeGrid(latest)}</section>` : ''}
 <section class="container stack" aria-labelledby="faq"><h2 id="faq">Questions</h2><div class="stack prose" data-space="sm">${faq.map(([q, a]) => `<details class="accordion"><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>
+<section class="container"><div class="cta surface stack squircle" data-space="sm"><h2>Levels and badges</h2><p class="levels">${LEVELS.map(([at, name], i) => `<span class="badge${i ? '' : ' level'}">${esc(name)}${at ? ` · ${at.toLocaleString('en-US')}` : ''}</span>`).join(' <span aria-hidden="true">→</span> ')}</p><p class="muted">Badges to collect: ${BADGES.map(b => esc(b.name)).join(', ')}.</p><p><a class="button" href="/closet">Start earning</a></p></div></section>
 <section class="container section"><div class="cta surface stack squircle" data-space="sm"><h2>For agents and terminals</h2><p>Everything the web app does is also an <a href="/api/v1">API</a>, an <a href="/help#mcp">MCP server</a> and a <a href="/help#cli">command line tool with a live dashboard</a>.</p></div></section></main>
 ${ld({'@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({'@type': 'Question', name: q, acceptedAnswer: {'@type': 'Answer', text: a}}))})}`})
 }
@@ -226,4 +247,4 @@ export const appPage = (o: {footer: string; add?: boolean}) => shell({title: o.a
   body: `<main id="app" class="container stack section" data-space="lg" aria-live="polite"><p class="muted">Loading…</p><noscript><p class="alert" data-tone="warning">The closet editor needs JavaScript. Public wardrobe pages work without it.</p></noscript></main>`})
 
 export const notFoundPage = (title: string, textLine: string, footer: string) => shell({title: `${title} · ${NAME}`, description: textLine, noindex: true, footer,
-  body: `<main class="container stack section"><h1>${esc(title)}</h1><p class="lede">${esc(textLine)}</p><p class="cluster"><a class="button" href="/explore">Explore wardrobes</a><a class="button" data-variant="secondary" href="/closet">Start your closet</a></p></main>`})
+  body: `<main class="container stack section"><h1>${esc(title)}</h1><p class="lede">${esc(textLine)}</p><p class="cluster"><a class="button" href="/explore">Explore wardrobes</a><a class="button" data-variant="secondary" href="/closet">Start your closet</a><a class="button" data-variant="ghost" href="/leaderboard">Leaderboard</a></p></main>`})

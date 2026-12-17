@@ -46,7 +46,7 @@ let foot = {at: 0, html: ''}
 async function footer() {
   if (Date.now() - foot.at < 9e5 && foot.html) return foot.html
   const parts = await Promise.all([
-    import('@profullstack/footer').then(m => m.footerHtml({site: origin + '/', since: 2026, links: [{label: 'Explore', href: '/explore'}, {label: 'Help', href: '/help'}, {label: 'API', href: '/api/v1'}]})).catch(() => ''),
+    import('@profullstack/footer').then(m => m.footerHtml({site: origin + '/', since: 2026, links: [{label: 'Explore', href: '/explore'}, {label: 'Leaderboard', href: '/leaderboard'}, {label: 'Help', href: '/help'}, {label: 'API', href: '/api/v1'}]})).catch(() => ''),
     fetch(`https://pit.world/snippets/footer.html?site=${host}`, {signal: AbortSignal.timeout(2500)}).then(r => r.ok ? r.text() : '').catch(() => ''),
   ])
   const html = parts.join('\n')

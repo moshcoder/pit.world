@@ -1,6 +1,6 @@
 import {randomUUID, randomBytes, createHash} from 'node:crypto'
 
-export const VERSION = '0.4.0'
+export const VERSION = '0.4.1'
 export const NAME = 'Wardrobe'
 
 /** An error the caller caused or can act on. Its message is safe to show. */
