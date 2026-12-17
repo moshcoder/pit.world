@@ -70,8 +70,11 @@ export class Db {
     // Answers from the paid product-data APIs, kept so the same question is not paid for twice.
     await this.run('CREATE TABLE IF NOT EXISTS wd_cache (key text PRIMARY KEY, body text NOT NULL, at timestamptz NOT NULL DEFAULT now())')
     await new Social(this.run).init() // the view below counts votes, comments and photos
+    // The view's name carries a version. The database gateway keeps prepared queries, and a `SELECT *` over a view whose
+    // columns changed fails there with "cached plan must not change result type" (it took wardrobe pages down on 2026-12-17).
+    // So: when the columns of this view change, bump the number everywhere it is used, and drop the old name below.
     // A wardrobe as every page and tool reads it: its own columns, its counts, its first four pictures, and who made it.
-    await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_list AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
+    await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_v3 AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
       (SELECT count(*) FROM wd_items i WHERE i.wardrobe = w.id)::int AS items,
       (SELECT coalesce(sum(i.price), 0) FROM wd_items i WHERE i.wardrobe = w.id)::float8 AS total,
       (SELECT coalesce(sum(i.clicks), 0) FROM wd_items i WHERE i.wardrobe = w.id)::int AS clicks,
@@ -82,6 +85,7 @@ export class Db {
       c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden,
       (SELECT count(*) FROM wd_votes v WHERE v.wardrobe = w.id)::int AS votes, (SELECT count(*) FROM wd_comments m WHERE m.wardrobe = w.id)::int AS comment_count
       FROM wd_wardrobes w JOIN wd_closets c ON c.id = w.closet`)
+    await this.run('DROP VIEW IF EXISTS wd_wardrobe_list')
   }
 
   async cacheGet(key: string, maxAgeHours: number): Promise<string | null> {
@@ -122,12 +126,12 @@ export class Db {
 
   // Wardrobes.
   async wardrobes(closet: string) {
-    return this.run('SELECT * FROM wd_wardrobe_list WHERE closet = $1 ORDER BY updated_at DESC', [closet])
+    return this.run('SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 ORDER BY updated_at DESC', [closet])
   }
   /** A wardrobe the closet owns, by slug or id. */
   async mine(closet: string, ref: unknown) {
     if (typeof ref !== 'string' || !ref) throw new Fault(400, 'Say which wardrobe: its slug (the last part of its link) or its id.')
-    const [row] = await this.run('SELECT * FROM wd_wardrobe_list WHERE closet = $1 AND (slug = $2 OR id::text = $2)', [closet, ref.trim().toLowerCase()])
+    const [row] = await this.run('SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 AND (slug = $2 OR id::text = $2)', [closet, ref.trim().toLowerCase()])
     if (!row) throw new Fault(404, 'No wardrobe with that slug in your closet. list_wardrobes shows the ones you have.')
     return row
   }
@@ -182,13 +186,13 @@ export class Db {
   /** One piece anyone may see, with where else it is sold. */
   async publicItem(id: string) {
     const [i] = await this.run(`SELECT i.id, i.store, i.url, i.title, i.brand, i.price::float8 AS price, i.currency, i.image, i.category, i.color, i.kind, i.swatch,
-      w.slug, w.title AS wardrobe_title, w.handle, w.amazon_tag FROM wd_items i JOIN wd_wardrobe_list w ON w.id = i.wardrobe
+      w.slug, w.title AS wardrobe_title, w.handle, w.amazon_tag FROM wd_items i JOIN wd_wardrobe_v3 w ON w.id = i.wardrobe
       WHERE i.id = $1 AND w.visibility <> 'private' AND NOT w.hidden`, [uuid(id)])
     if (!i) return null
     return {...i, offers: await this.run('SELECT id, store, url, price::float8 AS price FROM wd_offers WHERE item = $1 ORDER BY price NULLS LAST, created_at', [i.id])}
   }
   async clickOffer(itemId: string, offerId: string, count = true) {
-    const [row] = await this.run(`UPDATE wd_offers o SET clicks = o.clicks + $3::int FROM wd_items i, wd_wardrobe_list w
+    const [row] = await this.run(`UPDATE wd_offers o SET clicks = o.clicks + $3::int FROM wd_items i, wd_wardrobe_v3 w
       WHERE o.id = $1 AND o.item = $2 AND i.id = o.item AND w.id = i.wardrobe AND w.visibility <> 'private' AND NOT w.hidden RETURNING o.store, o.url, o.closet, w.amazon_tag`, [uuid(offerId), uuid(itemId), count ? 1 : 0])
     return row ?? null
   }
@@ -260,14 +264,14 @@ export class Db {
 
   // What anyone may read.
   async publicWardrobe(s: string) {
-    const [w] = await this.run("SELECT * FROM wd_wardrobe_list WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [s])
+    const [w] = await this.run("SELECT * FROM wd_wardrobe_v3 WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [s])
     if (!w) return null
     return {...w, list: await this.items(w.id)}
   }
   async publicCloset(handle: string) {
     const [c] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE handle = $1 AND NOT hidden`, [handle.toLowerCase()])
     if (!c) return null
-    const wardrobes = await this.run("SELECT * FROM wd_wardrobe_list WHERE closet = $1 AND visibility = 'public' ORDER BY updated_at DESC", [c.id])
+    const wardrobes = await this.run("SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 AND visibility = 'public' ORDER BY updated_at DESC", [c.id])
     const {amazon_tag, ...rest} = c
     return {...rest, wardrobes: wardrobes.filter(w => w.items > 0)}
   }
@@ -275,7 +279,7 @@ export class Db {
     const q = typeof a.q === 'string' ? a.q.trim().slice(0, 80) : ''
     const limit = Math.min(Math.max(Number(a.limit) || 48, 1), 200)
     const like = '%' + q.replace(/[\\%_]/g, c => '\\' + c) + '%'
-    return this.run(`SELECT * FROM wd_wardrobe_list w WHERE w.visibility = 'public' AND NOT w.hidden AND w.items > 0
+    return this.run(`SELECT * FROM wd_wardrobe_v3 w WHERE w.visibility = 'public' AND NOT w.hidden AND w.items > 0
       AND ($1 = '' OR w.title ILIKE $2 OR w.description ILIKE $2 OR w.handle ILIKE $2 OR EXISTS (SELECT 1 FROM wd_items i WHERE i.wardrobe = w.id AND (i.title ILIKE $2 OR i.brand ILIKE $2)))
       ORDER BY CASE $3 WHEN 'popular' THEN w.views::float8 WHEN 'top' THEN w.votes::float8
         WHEN 'hot' THEN (w.votes * 4 + w.comment_count * 2 + w.clicks + 1) / power(extract(epoch FROM now() - w.created_at) / 3600 + 12, 1.2) END DESC NULLS LAST, w.updated_at DESC LIMIT $4`,

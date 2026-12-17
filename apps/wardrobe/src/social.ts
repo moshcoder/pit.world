@@ -61,7 +61,7 @@ export class Social {
 
   // Votes: one per closet per wardrobe, never for your own.
   async vote(closet: string, slug: unknown) {
-    const [w] = await this.run("SELECT id, closet, slug FROM wd_wardrobe_list WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [String(slug ?? '').trim().toLowerCase()])
+    const [w] = await this.run("SELECT id, closet, slug FROM wd_wardrobe_v3 WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [String(slug ?? '').trim().toLowerCase()])
     if (!w) throw new Fault(404, 'No public wardrobe with that slug.')
     if (w.closet === closet) throw new Fault(409, 'You cannot vote for your own wardrobe. Share it and let others vote.')
     const gone = await this.run('DELETE FROM wd_votes WHERE wardrobe = $1 AND closet = $2 RETURNING wardrobe', [w.id, closet])
@@ -79,7 +79,7 @@ export class Social {
   // Comments.
   async comment(closet: string, slug: unknown, body: unknown) {
     const words = text(body, 'text', 500, true)!
-    const [w] = await this.run("SELECT id, closet, slug FROM wd_wardrobe_list WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [String(slug ?? '').trim().toLowerCase()])
+    const [w] = await this.run("SELECT id, closet, slug FROM wd_wardrobe_v3 WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [String(slug ?? '').trim().toLowerCase()])
     if (!w) throw new Fault(404, 'No public wardrobe with that slug.')
     const [{n}] = await this.run("SELECT count(*)::int AS n FROM wd_comments WHERE closet = $1 AND at > now() - interval '1 hour'", [closet])
     if (n >= 30) throw new Fault(429, 'That is a lot of comments in one hour. Give it a little while.')
@@ -142,8 +142,8 @@ export class Social {
     const [s] = await this.run(`SELECT
       (SELECT coalesce(sum(points), 0) FROM wd_points WHERE closet = $1)::int AS points,
       (SELECT coalesce(sum(points), 0) FROM wd_points WHERE closet = $1 AND at > now() - interval '7 days')::int AS week,
-      (SELECT count(*) FROM wd_wardrobe_list WHERE closet = $1 AND visibility = 'public' AND items >= 5)::int AS wardrobes,
-      (SELECT coalesce(max(items), 0) FROM wd_wardrobe_list WHERE closet = $1)::int AS biggest,
+      (SELECT count(*) FROM wd_wardrobe_v3 WHERE closet = $1 AND visibility = 'public' AND items >= 5)::int AS wardrobes,
+      (SELECT coalesce(max(items), 0) FROM wd_wardrobe_v3 WHERE closet = $1)::int AS biggest,
       (SELECT count(*) FROM wd_photos WHERE closet = $1)::int AS photos,
       (SELECT count(*) FROM wd_votes v JOIN wd_wardrobes w ON w.id = v.wardrobe WHERE w.closet = $1)::int AS votes,
       (SELECT count(*) FROM wd_votes WHERE closet = $1)::int AS given,
@@ -164,7 +164,7 @@ export class Social {
     const week = period !== 'all'
     const curators = await this.run(`SELECT c.handle, c.name, sum(p.points)::int AS points FROM wd_points p JOIN wd_closets c ON c.id = p.closet
       WHERE NOT c.hidden AND ($1::boolean IS FALSE OR p.at > now() - interval '7 days') GROUP BY c.id, c.handle, c.name ORDER BY points DESC, min(p.at) LIMIT 25`, [week])
-    const wardrobes = await this.run(`SELECT w.slug, w.title, w.handle, w.covers, w.items, count(v.closet)::int AS votes FROM wd_wardrobe_list w JOIN wd_votes v ON v.wardrobe = w.id
+    const wardrobes = await this.run(`SELECT w.slug, w.title, w.handle, w.covers, w.items, count(v.closet)::int AS votes FROM wd_wardrobe_v3 w JOIN wd_votes v ON v.wardrobe = w.id
       WHERE w.visibility = 'public' AND NOT w.hidden AND ($1::boolean IS FALSE OR v.at > now() - interval '7 days') GROUP BY w.id, w.slug, w.title, w.handle, w.covers, w.items ORDER BY votes DESC, w.slug LIMIT 25`, [week])
     return {period: week ? 'week' : 'all', curators: curators.map((c, i) => ({rank: i + 1, ...c, ...(week ? {} : {title: level(c.points).title})})), wardrobes: wardrobes.map((w, i) => ({rank: i + 1, ...w}))}
   }
