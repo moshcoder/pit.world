@@ -198,7 +198,7 @@ test('explore, profile, embed, sitemap and the home page list public wardrobes o
   const map = await (await req('/sitemap.xml', {key: null})).text()
   assert.ok(map.includes(`/w/${slug}<`) && map.includes('/u/maya_styles<') && !map.includes(hidden.slug) && !map.includes(unlisted.slug))
   assert.equal((await req('/u/nobody_here', {key: null})).status, 404); assert.equal((await req('/nope', {key: null})).status, 404)
-  for (const [from, to] of [['/closet/', '/closet'], ['/login', '/closet'], ['/signin', '/closet'], ['/leaderboard/?period=all', '/leaderboard?period=all']]) assert.equal((await req(from, {key: null})).headers.get('location'), to, from)
+  for (const [from, to] of [['/closet/', '/closet'], ['/login', '/closet'], ['/signin', '/closet'], ['/leaderboard/?period=all', '/leaderboard?period=all'], ['/leaderboards', '/leaderboard'], ['/Leaderboard', '/leaderboard']]) assert.equal((await req(from, {key: null})).headers.get('location'), to, from)
   for (const f of ['/style.css', '/app.js', '/site.js', '/sw.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/vendor/css/profullstack.css', '/vendor/css/tokens.css', '/vendor/modern/modern.css', '/vendor/modern/functions.css', '/robots.txt', '/llms.txt'])
     assert.equal((await req(f, {key: null})).status, 200, f)
   assert.equal((await req('/vendor/css/..%2f..%2fpackage.json', {key: null})).status, 404)

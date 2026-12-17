@@ -87,9 +87,11 @@ export function build(db: Db, o: Options) {
   app.use('*', async (c, next) => {
     const path = c.req.path
     if (path.length > 1 && path.endsWith('/') && c.req.method === 'GET') return c.redirect(path.replace(/\/+$/, '') + (new URL(c.req.url).search || ''), 301)
+    if (c.req.method === 'GET' && /^\/[A-Za-z-]+$/.test(path) && path !== path.toLowerCase()) return c.redirect(path.toLowerCase() + (new URL(c.req.url).search || ''), 301)
     await next()
   })
   for (const p of ['/login', '/signin', '/sign-in', '/signup', '/sign-up', '/account', '/me']) app.get(p, c => c.redirect('/closet', 302))
+  for (const p of ['/leaderboards', '/leaders', '/rank', '/ranking', '/rankings', '/top']) app.get(p, c => c.redirect('/leaderboard', 302))
 
   // API. Every action is a tool.
   app.post('/api/v1/closets', async c => {
