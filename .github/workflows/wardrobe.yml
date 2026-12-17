@@ -1,0 +1,25 @@
+name: Wardrobe
+on:
+  pull_request:
+    paths: ['apps/wardrobe/**', '.github/workflows/wardrobe.yml']
+  push:
+    branches: [main]
+    paths: ['apps/wardrobe/**', '.github/workflows/wardrobe.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/wardrobe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: node --check cli/wardrobe.mjs && node --check web/app.js && node --check web/site.js
+      - run: npm run pack-cli && test -s web/wardrobe-cli.tgz

@@ -1,0 +1,11 @@
+{
+  "name": "wardrobe",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Wardrobe from the terminal: build wardrobes from Amazon, Walmart and Target links and share them. CLI, TUI and MCP bridge for wardrobe.pit.world.",
+  "bin": {"wardrobe": "wardrobe.mjs"},
+  "files": ["wardrobe.mjs"],
+  "engines": {"node": ">=22.6"},
+  "license": "MIT",
+  "dependencies": {"@profullstack/hqtui": "0.13.0"}
+}
