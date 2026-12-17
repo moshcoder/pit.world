@@ -83,6 +83,14 @@ export function build(db: Db, o: Options) {
 
   app.get('/healthz', c => c.json({ok: true, version: VERSION}))
 
+  // Addresses people type or get sent: a trailing slash, and the usual names for a sign-in page.
+  app.use('*', async (c, next) => {
+    const path = c.req.path
+    if (path.length > 1 && path.endsWith('/') && c.req.method === 'GET') return c.redirect(path.replace(/\/+$/, '') + (new URL(c.req.url).search || ''), 301)
+    await next()
+  })
+  for (const p of ['/login', '/signin', '/sign-in', '/signup', '/sign-up', '/account', '/me']) app.get(p, c => c.redirect('/closet', 302))
+
   // API. Every action is a tool.
   app.post('/api/v1/closets', async c => {
     if (!allowCreate(ip(c))) throw new Fault(429, 'Too many new closets from this address today. Use one you already made, or try tomorrow.')
