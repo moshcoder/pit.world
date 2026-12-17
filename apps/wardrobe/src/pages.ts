@@ -44,6 +44,15 @@ function lowest(i: any) {
   const priced = [{store: i.store, price: i.price}, ...(i.offers ?? [])].filter(o => o.price != null).sort((a, b) => a.price - b.price)
   return priced.length > 1 && i.price != null && priced[0].price < i.price ? priced[0] : null
 }
+/** One button per store, always all four and always in the same order: the store the piece is listed at buys it, the others search for it. */
+function storeButtons(i: any) {
+  const out = 'target="_blank" rel="sponsored nofollow noopener"'
+  return (Object.keys(STORES) as StoreId[]).map(s => {
+    const offer = (i.offers ?? []).find((o: any) => o.store === s), own = i.kind !== 'idea' && i.store === s
+    const href = own ? `/go/${i.id}` : offer ? `/go/${i.id}?o=${offer.id}` : `/go/${i.id}?s=${s}`
+    return `<a class="button" data-size="sm"${own || offer ? '' : ' data-variant="secondary"'} href="${href}" ${out} title="${own || offer ? 'Buy this piece at' : 'Search'} ${STORES[s].name}${!own && !offer ? ' for this piece' : ''}">${STORES[s].name}</a>`
+  }).join('')
+}
 function pieceCard(i: any, embed = false) {
   const low = lowest(i), others = (i.offers ?? []).length
   const store = STORES[i.store as StoreId]?.name ?? 'the store', go = `/go/${i.id}`, link = `href="${go}" target="_blank" rel="sponsored nofollow noopener"`
@@ -51,7 +60,7 @@ function pieceCard(i: any, embed = false) {
   return `<li class="subgrid-card piece"><a class="shot squircle" ${link} tabindex="-1" aria-hidden="true">${i.image ? img(i.image) : i.swatch ? swatch(i.swatch) : `<span class="noimg">${HANGER}</span>`}<span class="badge store" data-store="${esc(i.store)}">${i.kind === 'idea' ? (i.image ? 'Idea · AI picture' : 'Idea') : store}</span></a>
 <h3><a ${link}>${esc(i.title)}</a></h3>
 <p class="muted small">${facts}${i.note && !embed ? `${facts ? '<br>' : ''}<q>${esc(i.note)}</q>` : ''}</p>
-<p class="buy"><strong>${i.price != null ? money(i.price, i.currency) : ''}</strong><a class="button" data-size="sm" ${link}>${i.kind === 'idea' ? 'Find' : 'Buy'} at ${store}</a><a class="cmp small" href="/compare/${i.id}" rel="nofollow">${low ? `${money(low.price, i.currency)} at ${STORES[low.store as StoreId]?.name ?? 'another store'} · compare` : others ? `Compare ${others + 1} stores` : 'Compare prices'}</a></p></li>`
+<p class="buy"><strong>${i.price != null ? money(i.price, i.currency) : ''}</strong><span class="stores" role="group" aria-label="Stores">${storeButtons(i)}</span><a class="cmp small" href="/compare/${i.id}" rel="nofollow">${low ? `${money(low.price, i.currency)} at ${STORES[low.store as StoreId]?.name ?? 'another store'} · compare` : others ? `Compare ${others + 1} stores` : 'Compare prices'}</a></p></li>`
 }
 
 const shareRow = (kit: ReturnType<typeof shareKit>) => `<div class="share cluster" aria-label="Share this wardrobe">

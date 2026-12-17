@@ -167,3 +167,7 @@ a.badge.level { text-decoration: none; }
 .place { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.78rem; font-weight: 700; font-family: var(--pf-font-sans); color: #2a2109; background: #e4c15a; box-shadow: inset 0 0 0 2px rgb(255 255 255 / 45%); vertical-align: middle; }
 .place[data-place="2"] { background: #c9ced3; color: #22272b; }
 .place[data-place="3"] { background: #cf9265; color: #2b170a; }
+
+/* Every piece offers all four stores, in the same order */
+.buy .stores { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; }
+.buy .stores .button { width: 100%; min-height: 2rem; padding: 0.25rem 0.4rem; }

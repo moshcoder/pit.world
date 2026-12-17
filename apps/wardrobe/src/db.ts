@@ -250,6 +250,13 @@ export class Db {
     await this.run('UPDATE wd_wardrobes SET updated_at = now() WHERE id = $1', [w.id])
     return (await this.run(`SELECT ${ITEM} FROM wd_items WHERE id = $1`, [id]))[0]
   }
+  /** Turn an idea into the real product found for it: its link, name, photo and price replace the placeholder. */
+  async upgradeIdea(closet: string, id: string, p: Parsed, d: {title: string; image?: string; price?: number; currency?: string; brand?: string}) {
+    const rows = await this.run(`UPDATE wd_items i SET kind = 'product', store = $3, url = $4, title = $5, image = $6, price = $7, currency = $8, brand = coalesce($9, i.brand), swatch = NULL
+      WHERE i.id = $1 AND i.closet = $2 AND i.kind = 'idea' AND NOT EXISTS (SELECT 1 FROM wd_items x WHERE x.wardrobe = i.wardrobe AND x.url = $4) RETURNING i.id`,
+      [id, closet, p.store, p.url, d.title.slice(0, 200), d.image ?? null, d.price ?? null, d.currency ?? 'USD', d.brand ?? null])
+    return rows.length > 0
+  }
   async updateItem(closet: string, id: unknown, a: Record<string, unknown>) {
     const f = this.fields(a), sets: string[] = [], params: unknown[] = [uuid(id, 'item_id'), closet]
     if (f.title === null) throw new Fault(400, 'title cannot be empty.')
