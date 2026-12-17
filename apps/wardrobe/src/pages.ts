@@ -1,13 +1,14 @@
 import {esc, money, NAME} from './core.ts'
 import {STORES, buyLink, type Affiliates, type StoreId} from './stores.ts'
 import {shareKit} from './tools.ts'
+import {EARN, POINTS, LEVELS} from './social.ts'
 
 /** Pages people and search engines read. Everything a person typed goes through esc(). */
 type Shell = {title: string; description: string; body: string; footer: string; canonical?: string; image?: string; noindex?: boolean; active?: string; scripts?: string[]; head?: string; bare?: boolean}
 const HANGER = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9.2V8a2.2 2.2 0 1 0-2.2-2.2"/><path d="M12 9.2 3.4 15.4a1.4 1.4 0 0 0 .8 2.6h15.6a1.4 1.4 0 0 0 .8-2.6L12 9.2Z"/></svg>'
 
 export function shell(o: Shell) {
-  const nav = [['explore', '/explore', 'Explore'], ['help', '/help', 'How it works']]
+  const nav = [['explore', '/explore', 'Explore'], ['leaderboard', '/leaderboard', 'Leaderboard'], ['help', '/help', 'How it works']]
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}"><meta property="og:site_name" content="${NAME}"><meta property="og:type" content="website">${o.canonical ? `<meta property="og:url" content="${esc(o.canonical)}"><link rel="canonical" href="${esc(o.canonical)}">` : ''}${o.image ? `<meta property="og:image" content="${esc(o.image)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(o.image)}">` : '<meta name="twitter:card" content="summary">'}<meta name="robots" content="${o.noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large'}">
 <link rel="stylesheet" href="/vendor/css/profullstack.css"><link rel="stylesheet" href="/vendor/modern/modern.css"><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1d1a17">${o.head ?? ''}</head>
@@ -34,7 +35,7 @@ function wardrobeCard(w: any) {
   const shots: string[] = (w.covers ?? '').split(' ').filter(Boolean)
   return `<li class="subgrid-card look"><a class="collage squircle" data-n="${shots.length}" href="/w/${esc(w.slug)}" tabindex="-1" aria-hidden="true">${shots.length ? shots.map(s => s.startsWith('#') ? swatch(s, shots.length === 1) : img(s)).join('') : `<span class="noimg">${HANGER}</span>`}</a>
 <h3><a href="/w/${esc(w.slug)}">${esc(w.title)}</a></h3>
-<p class="muted small">${w.handle ? `<a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a> · ` : ''}${pieces(w.items)}${w.total ? ` · ${money(w.total)}` : ''}</p></li>`
+<p class="muted small">${w.handle ? `<a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a> · ` : ''}${pieces(w.items)}${w.total ? ` · ${money(w.total)}` : ''}${w.votes ? ` · <span class="votes" title="Votes">▲ ${w.votes}</span>` : ''}</p></li>`
 }
 export const wardrobeGrid = (list: any[]) => `<ul class="subgrid-cards looks" role="list" style="--card-rows:3">${list.map(wardrobeCard).join('')}</ul>`
 
@@ -67,21 +68,34 @@ function disclosure(w: any, house: Affiliates) {
   return ideas + `<p class="muted small">Some Buy buttons are affiliate links: ${mine ? `@${esc(w.handle)} or ${NAME}` : NAME} may earn a commission when you buy, at no extra cost to you.${amazon ? ` As an Amazon Associate, ${mine ? `@${esc(w.handle)} earns` : `${NAME} earns`} from qualifying purchases.` : ''} Prices are what the curator saw when adding the item; the store has the current price.</p>`
 }
 
+const when = (at: string) => new Date(at).toLocaleDateString('en-US', {year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'})
+const commentItem = (m: any) => `<li class="comment" id="c-${esc(m.id)}"><p class="small"><a href="/u/${esc(m.handle)}"><strong>@${esc(m.handle)}</strong></a> <span class="muted">${when(m.at)}</span></p><p>${esc(m.text)}</p></li>`
+/** Our own photos are stored as paths; anything a card or a preview needs gets the full address. */
+const abs = (origin: string, s?: string) => !s || s.startsWith('#') ? undefined : s.startsWith('/') ? origin + s : s
+
 export function wardrobePage(w: any, o: {origin: string; footer: string; house: Affiliates}) {
+  const photos: any[] = w.photos ?? [], comments: any[] = w.comments ?? []
   const url = `${o.origin}/w/${w.slug}`, kit = shareKit(o.origin, w), list = w.list as any[]
   const stores = [...new Set(list.map(i => STORES[i.store as StoreId]?.name).filter(Boolean))]
   const description = (w.description || `${w.title}, a wardrobe by @${w.handle}: ${pieces(list.length)}${w.total ? ` for ${money(w.total)}` : ''}${stores.length ? ` from ${stores.join(', ')}` : ''}.`).slice(0, 300)
   const body = `<main class="container stack section" data-space="lg">
 <header class="stack" data-space="sm"><p class="eyebrow">Wardrobe by <a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a></p>
 <h1 class="text-balance">${esc(w.title)}</h1>${w.description ? `<p class="lede prose">${esc(w.description)}</p>` : ''}
-<p class="facts">${pieces(list.length)}${w.total ? ` · <strong>${money(w.total)}</strong> for everything` : ''}${stores.length ? ` · ${stores.join(', ')}` : ''}</p>${shareRow(kit)}</header>
+<p class="facts">${pieces(list.length)}${w.total ? ` · <strong>${money(w.total)}</strong> for everything` : ''}${stores.length ? ` · ${stores.join(', ')}` : ''}</p>
+<div class="cluster"><button type="button" class="vote" data-vote="${esc(w.slug)}" aria-pressed="false" title="Vote for this wardrobe">▲ <span data-votes>${w.votes ?? 0}</span> <span data-vote-label>Vote</span></button>${shareRow(kit)}</div></header>
+${photos.length ? `<ul class="gallery" role="list" aria-label="Photos">${photos.map(p => `<li><a href="${esc(p.path)}" target="_blank" rel="noopener">${img(p.path, 'Outfit photo')}</a></li>`).join('')}</ul>` : ''}
 ${list.length ? `<ul class="subgrid-cards pieces" role="list" style="--card-rows:4">${list.map(i => pieceCard(i)).join('')}</ul>` : '<p class="alert">Nothing in this wardrobe yet.</p>'}
 ${disclosure(w, o.house)}
-<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free, and there is no account to make.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
+<section class="stack" id="comments" aria-labelledby="comments-h"><h2 id="comments-h">Comments${comments.length ? ` (${comments.length})` : ''}</h2>
+<form class="stack" data-comment="${esc(w.slug)}" data-space="sm" hidden><label class="sr" for="comment-text">Your comment</label><textarea id="comment-text" name="text" rows="2" maxlength="500" required placeholder="Say something nice, or ask where the boots are from"></textarea><button data-size="sm">Post comment</button></form>
+<p class="muted" data-guest><a href="/closet">Open your closet</a> to vote and comment. It is free: sign in with CoinPay and pick a handle.</p>
+<ul class="comments stack" role="list" data-comments>${comments.map(commentItem).join('')}</ul>${comments.length ? '' : '<p class="muted small" data-empty>No comments yet. Be the first.</p>'}</section>
+<p class="muted small"><a href="mailto:abuse@profullstack.com?subject=${encodeURIComponent('Report: ' + url)}">Report this page</a></p>
+<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one link people can shop. Free: sign in with CoinPay and pick a handle.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
 ${ld({'@context': 'https://schema.org', '@type': 'ItemList', name: w.title, description, url, numberOfItems: list.length, author: {'@type': 'Person', name: w.curator, url: `${o.origin}/u/${w.handle}`},
     itemListElement: list.slice(0, 100).map((i, n) => ({'@type': 'ListItem', position: n + 1, item: i.kind === 'idea' ? {'@type': 'Thing', name: i.title} : {'@type': 'Product', name: i.title, ...(i.image ? {image: i.image} : {}), ...(i.brand ? {brand: {'@type': 'Brand', name: i.brand}} : {}),
       ...(i.price != null ? {offers: {'@type': 'Offer', price: i.price, priceCurrency: i.currency, url: `${o.origin}/go/${i.id}`}} : {})}}))})}`
-  return shell({title: `${w.title} · @${w.handle} on ${NAME}`, description, body, footer: o.footer, canonical: url, image: list.find(i => i.image)?.image, noindex: w.visibility !== 'public' || !list.length})
+  return shell({title: `${w.title} · @${w.handle} on ${NAME}`, description, body, footer: o.footer, canonical: url, image: abs(o.origin, photos[0]?.path ?? list.find(i => i.image)?.image), noindex: w.visibility !== 'public' || !list.length})
 }
 
 export function comparePage(d: any, o: {origin: string; footer: string}) {
@@ -111,32 +125,46 @@ export function embedPage(w: any, o: {origin: string}) {
 
 export function closetPage(c: any, o: {origin: string; footer: string}) {
   const url = `${o.origin}/u/${c.handle}`, description = (c.bio || `Wardrobes by @${c.handle}: clothes picked from Amazon, Walmart, Target and eBay that you can shop.`).slice(0, 300)
-  return shell({title: `${c.name} (@${c.handle}) · ${NAME}`, description, footer: o.footer, canonical: url, noindex: !c.wardrobes.length, image: c.wardrobes[0]?.covers?.split(' ')[0],
+  return shell({title: `${c.name} (@${c.handle}) · ${NAME}`, description, footer: o.footer, canonical: url, noindex: !c.wardrobes.length, image: abs(o.origin, c.wardrobes[0]?.covers?.split(' ')[0]),
     body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Closet</p><h1>${esc(c.name)}</h1>
 <p class="facts">@${esc(c.handle)} · ${c.wardrobes.length} wardrobe${c.wardrobes.length === 1 ? '' : 's'}${c.link ? ` · <a href="${esc(c.link)}" rel="nofollow ugc noopener" target="_blank">${esc(new URL(c.link).hostname.replace(/^www\./, ''))}</a>` : ''}</p>
-${c.bio ? `<p class="lede prose">${esc(c.bio)}</p>` : ''}<div class="cluster"><button type="button" data-variant="secondary" data-size="sm" data-copy="${esc(url)}">Copy link</button></div></header>
+${c.bio ? `<p class="lede prose">${esc(c.bio)}</p>` : ''}${c.standing ? `<p class="standing cluster"><span class="badge level">Level ${c.standing.level} · ${esc(c.standing.title)}</span><span class="muted small">${c.standing.points.toLocaleString('en-US')} points · rank #${c.standing.rank} · ${c.standing.votes_received} vote${c.standing.votes_received === 1 ? '' : 's'}</span></p>${c.standing.badges.length ? `<ul class="cluster badges" role="list" aria-label="Badges">${c.standing.badges.map((b: any) => `<li class="badge" data-tone="success">${esc(b.name)}</li>`).join('')}</ul>` : ''}` : ''}<div class="cluster"><button type="button" data-variant="secondary" data-size="sm" data-copy="${esc(url)}">Copy link</button></div></header>
 ${c.wardrobes.length ? wardrobeGrid(c.wardrobes.map((w: any) => ({...w, handle: undefined}))) : '<p class="alert">No public wardrobes here yet.</p>'}</main>
 ${ld({'@context': 'https://schema.org', '@type': 'ProfilePage', mainEntity: {'@type': 'Person', name: c.name, alternateName: '@' + c.handle, url, ...(c.bio ? {description: c.bio} : {})}})}`})
 }
 
 export function explorePage(list: any[], q: string, sort: string, o: {origin: string; footer: string}) {
   return shell({title: q ? `"${q}" wardrobes · ${NAME}` : `Explore wardrobes · ${NAME}`, description: 'Wardrobes people put together from Amazon, Walmart, Target and eBay. Open one and shop every piece.', footer: o.footer, active: 'explore',
-    canonical: `${o.origin}/explore`, noindex: Boolean(q) || sort === 'popular' || !list.length,
+    canonical: `${o.origin}/explore`, noindex: Boolean(q) || sort !== 'hot' || !list.length,
     body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Explore</p><h1>Wardrobes to shop</h1>
 <form class="search cluster" method="get" action="/explore" role="search"><label class="sr" for="q">Search wardrobes</label><input id="q" name="q" type="search" value="${esc(q)}" placeholder="capsule, wedding guest, denim…" maxlength="80" enterkeyhint="search">
-<label class="sr" for="sort">Sort</label><select id="sort" name="sort"><option value="newest">Newest</option><option value="popular"${sort === 'popular' ? ' selected' : ''}>Most viewed</option></select><button>Search</button></form></header>
+<label class="sr" for="sort">Sort</label><select id="sort" name="sort"><option value="hot">Hot</option><option value="top"${sort === 'top' ? ' selected' : ''}>Most votes</option><option value="newest"${sort === 'newest' ? ' selected' : ''}>Newest</option><option value="popular"${sort === 'popular' ? ' selected' : ''}>Most viewed</option></select><button>Search</button></form></header>
 ${list.length ? wardrobeGrid(list) : `<div class="alert stack" data-space="sm"><p>${q ? `No wardrobes match "${esc(q)}" yet.` : 'No public wardrobes yet. Yours could be the first.'}</p><p><a class="button" href="/closet">Start your closet</a></p></div>`}</main>`})
+}
+
+export function leaderboardPage(d: any, o: {origin: string; footer: string}) {
+  const week = d.period === 'week', medal = (n: number) => n <= 3 ? ['🥇', '🥈', '🥉'][n - 1] : String(n)
+  return shell({title: `Leaderboard · ${NAME}`, description: 'The curators with the most points and the wardrobes with the most votes, this week and all time.', footer: o.footer, active: 'leaderboard', canonical: `${o.origin}/leaderboard`, noindex: !week,
+    body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Leaderboard</p><h1>${week ? 'On top this week' : 'On top of all time'}</h1>
+<p class="cluster"><a class="button" data-size="sm"${week ? '' : ' data-variant="secondary"'} href="/leaderboard">This week</a><a class="button" data-size="sm"${week ? ' data-variant="secondary"' : ''} href="/leaderboard?period=all">All time</a></p></header>
+<div class="grid" data-columns="2"><section class="stack" aria-labelledby="lb-c"><h2 id="lb-c">Curators</h2>${d.curators.length ? `<div class="scroll"><table><thead><tr><th scope="col">#</th><th scope="col">Curator</th><th scope="col">Points</th></tr></thead><tbody>
+${d.curators.map((c: any) => `<tr><td class="rank">${medal(c.rank)}</td><th scope="row"><a href="/u/${esc(c.handle)}">${esc(c.name)}</a><br><span class="muted small">@${esc(c.handle)}${c.title ? ` · ${esc(c.title)}` : ''}</span></th><td><strong>${c.points.toLocaleString('en-US')}</strong></td></tr>`).join('')}</tbody></table></div>` : '<p class="alert">Nobody has earned points yet this week. Open your closet and you are first.</p>'}</section>
+<section class="stack" aria-labelledby="lb-w"><h2 id="lb-w">Wardrobes</h2>${d.wardrobes.length ? `<div class="scroll"><table><thead><tr><th scope="col">#</th><th scope="col">Wardrobe</th><th scope="col">Votes</th></tr></thead><tbody>
+${d.wardrobes.map((w: any) => `<tr><td class="rank">${medal(w.rank)}</td><th scope="row"><a href="/w/${esc(w.slug)}">${esc(w.title)}</a><br><span class="muted small">@${esc(w.handle)} · ${pieces(w.items)}</span></th><td><strong>▲ ${w.votes}</strong></td></tr>`).join('')}</tbody></table></div>` : `<p class="alert">No votes yet${week ? ' this week' : ''}. <a href="/explore">Find a wardrobe you like</a> and give it the first one.</p>`}</section></div>
+<section class="stack" aria-labelledby="earn"><h2 id="earn">How points work</h2><ul class="earn" role="list">${EARN.map(([k, how]) => `<li><strong>+${POINTS[k]}</strong> ${esc(how)}</li>`).join('')}</ul>
+<p class="muted small">Levels: ${LEVELS.map(([at, name]) => `${esc(name)} (${at.toLocaleString('en-US')})`).join(' → ')}. Badges show on your closet page.</p><p><a class="button" href="/closet">Open your closet</a></p></section></main>`})
 }
 
 export function homePage(latest: any[], o: {origin: string; footer: string}) {
   const step = (n: number, h: string, p: string) => `<li class="subgrid-card card"><p class="num" aria-hidden="true">${n}</p><h3>${h}</h3><p class="muted">${p}</p></li>`
   const faq: [string, string][] = [
-    ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing, and there is no account or password. You get one key that opens your closet.'],
+    ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing. You sign in with a CoinPay account, which is also free; there is no separate password here.'],
     ['Which stores can I add clothes from?', 'Amazon, Walmart, Target and eBay. Paste a product link, share it from the store app, or use the Add to Wardrobe browser button while you shop.'],
     ['How do people buy what I picked?', 'Your wardrobe has its own page. Every piece has a Buy button that opens that exact product at the store, where the shopper checks out as usual.'],
     ['Can I earn from my wardrobes?', 'If you are an Amazon Associate, add your tracking ID in your closet settings and every Amazon Buy button on your wardrobes carries your tag. Without one, buttons are plain store links, or site affiliate links where the site has them.'],
     ['Can the AI start one for me?', 'Yes. In your closet, give the AI stylist a theme like "fall office capsule" and it drafts a wardrobe of ideas: each piece is a color swatch with a store search. Swap in the exact products you choose.'],
     ['Can I compare prices?', 'Yes. Every piece has a Compare prices link. It shows each store the curator listed the piece at, cheapest first, a one-click search for it at Amazon, Walmart, Target and eBay, and similar items from other stores that publish a price.'],
+    ['What are the points for?', 'Building, sharing and getting votes earns points. Points raise your level, from Window Shopper to Icon, unlock badges on your closet page and put you on the leaderboard. Votes decide which wardrobes rank on Explore.'],
     ['Can I see what works?', 'Yes. Your closet shows page views and how many times each Buy button was clicked.'],
   ]
   return shell({title: `${NAME} · build a wardrobe from Amazon, Walmart, Target and eBay, and share it`, description: 'Pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share one page where people can shop every piece. Free, no account.', footer: o.footer, canonical: o.origin + '/',
@@ -144,8 +172,8 @@ export function homePage(latest: any[], o: {origin: string; footer: string}) {
     body: `<main class="stack" data-space="lg">
 <section class="hero container section stack"><p class="eyebrow">Amazon · Walmart · Target · eBay</p><h1 class="text-balance">Build a wardrobe. Share one link. Let people shop it.</h1>
 <p class="lede prose">Pick the clothes you love, put them together as a wardrobe, and send people to a page where every piece has a Buy button.</p>
-<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. No account, no password.</p></section>
-<section class="container stack" aria-labelledby="vibe"><h2 id="vibe">Start with a vibe</h2><p class="muted">Pick one and the AI stylist drafts a wardrobe of ideas you can edit. No email or password.</p><ul class="subgrid-cards vibes" role="list" style="--card-rows:2">
+<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. Sign in with CoinPay, no extra password.</p></section>
+<section class="container stack" aria-labelledby="vibe"><h2 id="vibe">Start with a vibe</h2><p class="muted">Pick one and the AI stylist drafts a wardrobe of ideas you can edit.</p><ul class="subgrid-cards vibes" role="list" style="--card-rows:2">
 ${[['low-key', 'Low key', 'Clean basics, quiet colors, nothing loud.'], ['stand-out', 'Stand out', 'Color, pattern and one piece people ask about.'], ['classic', 'Classic', 'Timeless shapes that still work in five years.'], ['sporty', 'Sporty', 'Built to move, fine to wear all day.'], ['streetwear', 'Streetwear', 'Relaxed fits, sneakers, layers.']].map(([id, name, line]) => `<li class="subgrid-card card"><h3><a href="/closet?vibe=${id}">${name}</a></h3><p class="muted">${line}</p></li>`).join('')}</ul></section>
 <section class="container stack" aria-labelledby="how"><h2 id="how">How it works</h2><ol class="subgrid-cards how" role="list" style="--card-rows:3">
 ${step(1, 'Choose your clothes', 'Shop Amazon, Walmart, Target or eBay the way you always do. When you find a piece, paste its link or tap Share.')}
@@ -170,7 +198,7 @@ export function helpPage(o: {origin: string; footer: string}) {
   return shell({title: `How ${NAME} works`, description: 'How to add clothes from Amazon, Walmart, Target and eBay, share a wardrobe, earn with your own Amazon tag, and use the command line, API and MCP server.', footer: o.footer, active: 'help', canonical: o.origin + '/help',
     body: `<main class="container section"><article class="prose stack" data-space="lg">
 <header class="stack" data-space="sm"><p class="eyebrow">Help</p><h1>How ${NAME} works</h1></header>
-<section class="stack" id="start"><h2>Start</h2><ol><li>Open <a href="/closet">My closet</a>, pick a handle and press <b>Create closet</b>.</li><li>Save the key you are shown (it starts with <code>wd_</code>). It is the only way into your closet: there is no password and no email. Paste it on another device to open the same closet there.</li><li>Press <b>New wardrobe</b> and give it a name.</li></ol></section>
+<section class="stack" id="start"><h2>Start</h2><ol><li>Open <a href="/closet">My closet</a> and press <b>Sign in with CoinPay</b>. CoinPay is the account: there is no separate password here. No CoinPay account yet? You can make one on that screen.</li><li>Pick a handle. It is your public name and the address of your page.</li><li>Press <b>New wardrobe</b> and give it a name.</li></ol><p>Closets made before accounts existed open with their key (it starts with <code>wd_</code>). They keep working; to make new wardrobes, open the closet and press <b>Connect CoinPay</b> once. We use only your CoinPay account id to recognise you, never your email.</p></section>
 <section class="stack" id="links"><h2>Adding clothes</h2><p>Three ways, all of them start at the store:</p><ul>
 <li><b>Paste the link.</b> Open the product at Amazon, Walmart, Target or eBay, copy the address, paste it into your wardrobe.</li>
 <li><b>Share from your phone.</b> Install ${NAME} (browser menu, <i>Add to Home screen</i>). Then in the store app tap Share and choose ${NAME}.</li>
@@ -178,17 +206,18 @@ export function helpPage(o: {origin: string; footer: string}) {
 <p>When you paste a link we ask the store once for the product's name, price and picture, the way a link preview does (as <code>WardrobeLinkPreview</code>). Stores often say no to that. Then you type the name and price yourself, or use the browser button, which reads the page you are already looking at. We do not get around a store's checks.</p>
 <p>Links are stored clean: tracking codes and anyone else's affiliate tags are removed.</p></section>
 <section class="stack" id="promote"><h2>Sharing and promoting</h2><p>Every wardrobe has a page at <code>${host}/w/…</code>. Open <b>Share</b> on a wardrobe for the link, share buttons, a caption draft, and embed code for a blog. <b>Public</b> wardrobes are listed on Explore and in search engines, <b>unlisted</b> ones open only with the link, <b>private</b> ones only for you. Your closet shows views and Buy clicks.</p></section>
+<section class="stack" id="points"><h2>Votes, comments, photos and points</h2><p>Anyone with a closet can vote for a wardrobe (once, and not their own) and comment on it. Votes rank wardrobes on Explore and the <a href="/leaderboard">leaderboard</a>. You earn points for building, sharing, opening your closet each day and, most of all, for votes and Buy clicks you receive; points add up to levels and badges. Add outfit photos to a wardrobe under <b>Photos</b>, or upload a picture for any piece when editing it. Photos are shrunk in your browser before they are sent. You can delete comments on your own wardrobes.</p></section>
 <section class="stack" id="compare"><h2>Comparing prices</h2><p>Found the same piece cheaper somewhere else? On a piece, open <b>Prices</b> and paste that store's link with the price you saw. Your wardrobe page then shows the lowest price, and the piece's compare page lists every store, cheapest first. Shoppers also get a search for the piece at all four stores. We cannot read live prices from the stores, so a listed price is the one you saw; the page says so.</p></section>
 <section class="stack" id="earn"><h2>Affiliate links</h2><p>If you are an <a href="https://affiliate-program.amazon.com/" rel="noopener">Amazon Associate</a>, put your tracking ID (like <code>yourname-20</code>) in closet settings. Amazon Buy buttons on your wardrobes then carry your tag, and Amazon pays you. Follow the Associates rules: your page already shows the required disclosure.</p><p>Without your own tag, a Buy button is a plain store link, or carries the site's affiliate tag where the site has one. Either way the shopper pays the same, and the page says so.</p></section>
 <section class="stack" id="cli"><h2>Command line</h2><pre><code>npm install -g ${o.origin}/wardrobe-cli.tgz
-wardrobe setup                      # make a closet, or paste your key
+wardrobe login                      # sign in with CoinPay: shows a code to approve in your browser
 wardrobe create-wardrobe --title "Fall capsule"
 wardrobe add-item --wardrobe fall-capsule-ab12c --url https://www.amazon.com/dp/B0EXAMPLE1 --title "Wool coat" --price 89
 wardrobe share-kit --wardrobe fall-capsule-ab12c
 wardrobe tui                        # live dashboard: views and clicks
 wardrobe tools                      # every command</code></pre></section>
-<section class="stack" id="mcp"><h2>AI agents (MCP)</h2><p>Point an MCP client at <code>${o.origin}/mcp</code> (streamable HTTP) with <code>Authorization: Bearer wd_…</code>, or run <code>wardrobe mcp</code> for stdio. Browsing public wardrobes needs no key.</p></section>
-<section class="stack" id="api"><h2>API</h2><p>Every action is a tool: <code>GET ${o.origin}/api/v1/tools</code> lists them, <code>POST /api/v1/tools/&lt;name&gt;</code> runs one with a JSON body. Make a closet with <code>POST /api/v1/closets {"handle":"you"}</code>.</p></section>
+<section class="stack" id="mcp"><h2>AI agents (MCP)</h2><p>Point an MCP client at <code>${o.origin}/mcp</code> (streamable HTTP) with <code>Authorization: Bearer &lt;your token&gt;</code> (closet settings, <b>Copy access token</b>), or run <code>wardrobe mcp</code> for stdio after <code>wardrobe login</code>. Browsing public wardrobes needs no key.</p></section>
+<section class="stack" id="api"><h2>API</h2><p>Every action is a tool: <code>GET ${o.origin}/api/v1/tools</code> lists them, <code>POST /api/v1/tools/&lt;name&gt;</code> runs one with a JSON body. Sign in from a script the way the CLI does: <code>POST /api/v1/cli/login</code>, approve the code at CoinPay, then <code>POST /api/v1/cli/token</code>.</p></section>
 <section class="stack" id="rules"><h2>Rules and removal</h2><p>Wardrobes link only to Amazon, Walmart, Target and eBay product pages. Product names, pictures and prices belong to the stores and brands. ${NAME} is not affiliated with or endorsed by Amazon, Walmart, Target or eBay. To delete your closet, open settings and choose <b>Delete closet</b>. To report a page, write to <a href="mailto:abuse@profullstack.com">abuse@profullstack.com</a> with its link.</p></section>
 </article></main>`})
 }

@@ -127,3 +127,28 @@ tr.best th, tr.best td { background: var(--pf-color-surface-raised); }
 .vibes h3 a::after { content: " →"; color: var(--pf-color-accent); }
 .tile.plain { grid-template-columns: 1fr auto; padding: 0.5rem 0.75rem; }
 @media (max-width: 34rem) { .cmp-head { grid-template-columns: 5.5rem 1fr; gap: 1rem; } .tile.plain { grid-template-columns: 1fr auto; } }
+
+/* Votes, comments, photos, levels */
+.vote { background: var(--pf-color-surface); color: var(--pf-color-ink); border: 1px solid var(--pf-color-border); min-height: 2.2rem; padding: 0.3rem 0.9rem; font-size: var(--pf-text-sm); }
+.vote[aria-pressed="true"] { background: var(--pf-color-accent); border-color: var(--pf-color-accent); color: #fff; }
+.votes { color: var(--pf-color-accent); font-weight: 600; white-space: nowrap; }
+.gallery { display: flex; gap: 0.75rem; overflow-x: auto; padding: 0 0 0.25rem; scroll-snap-type: x proximity; }
+.gallery li { flex: 0 0 auto; scroll-snap-align: start; }
+.gallery img { height: clamp(14rem, 36vw, 24rem); width: auto; border-radius: var(--pf-radius-md); border: 1px solid var(--pf-color-border); }
+.comments { padding: 0; }
+.comment { padding: 0.75rem 1rem; background: var(--pf-color-surface); border: 1px solid var(--pf-color-border); border-radius: var(--pf-radius-md); }
+.comment p + p { margin-top: 0.2rem; overflow-wrap: anywhere; }
+.badge.level { background: var(--pf-color-ink); color: var(--pf-color-canvas); border-color: var(--pf-color-ink); }
+.badges { padding: 0; gap: 0.4rem; }
+.badge[data-locked] { opacity: 0.55; }
+td.rank { width: 3rem; font-family: var(--serif); font-size: 1.2rem; }
+.earn { padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.4rem 1.5rem; }
+.earn strong { display: inline-block; min-width: 2.6rem; color: var(--pf-color-accent); }
+.meter { height: 0.6rem; border-radius: 999px; background: var(--pf-color-surface-raised); border: 1px solid var(--pf-color-border); overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--pf-color-accent); }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.75rem; padding: 0; list-style: none; }
+.photos li { position: relative; aspect-ratio: 4 / 5; border-radius: var(--pf-radius-md); overflow: hidden; border: 1px solid var(--pf-color-border); background: #fff; }
+.photos img { width: 100%; height: 100%; object-fit: cover; }
+.photos button { position: absolute; inset: auto 0.4rem 0.4rem auto; }
+.search input[type="search"], .search select { width: auto; }
+.search input[type="search"] { flex: 1 1 14rem; }

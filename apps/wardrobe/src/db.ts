@@ -1,5 +1,6 @@
 import {Fault, uid, uuid, sha, newKey, slug, token, text, httpsUrl, CATEGORIES, VISIBILITY, RESERVED} from './core.ts'
 import {amazonTag, cleanPrice, cleanImage, type Parsed} from './stores.ts'
+import {Social} from './social.ts'
 
 export type Run = (query: string, params?: unknown[]) => Promise<any[]>
 
@@ -27,7 +28,7 @@ export function gateway(endpoint: string, token: string): Run {
   }
 }
 
-const CLOSET = 'id, handle, name, bio, link, amazon_tag, created_at'
+const CLOSET = 'id, handle, name, bio, link, amazon_tag, created_at, coinpay_sub'
 const ITEM = 'id, store, url, title, brand, price::float8 AS price, currency, image, category, size, color, note, position, clicks, created_at, kind, swatch'
 const MAX_WARDROBES = 100, MAX_ITEMS = 200
 
@@ -54,6 +55,11 @@ export class Db {
       slug text NOT NULL UNIQUE, title text NOT NULL, description text, visibility text NOT NULL DEFAULT 'public', views int NOT NULL DEFAULT 0,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`)
     await this.run('CREATE INDEX IF NOT EXISTS wd_wardrobes_closet ON wd_wardrobes(closet)')
+    // Accounts: a closet signed in with CoinPay is bound to that account's `sub`, and to nothing else (never an email).
+    await this.run('ALTER TABLE wd_closets ADD COLUMN IF NOT EXISTS coinpay_sub text')
+    await this.run('CREATE UNIQUE INDEX IF NOT EXISTS wd_closets_sub ON wd_closets(coinpay_sub) WHERE coinpay_sub IS NOT NULL')
+    await this.run(`CREATE TABLE IF NOT EXISTS wd_sessions (hash text PRIMARY KEY, closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE,
+      at timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL)`)
     await this.run(`CREATE TABLE IF NOT EXISTS wd_items (id uuid PRIMARY KEY, wardrobe uuid NOT NULL REFERENCES wd_wardrobes(id) ON DELETE CASCADE,
       closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE, store text NOT NULL, url text NOT NULL, title text NOT NULL, brand text,
       price numeric(10,2), currency text NOT NULL DEFAULT 'USD', image text, category text NOT NULL DEFAULT 'other', size text, color text, note text,
@@ -66,23 +72,47 @@ export class Db {
     await this.run(`CREATE TABLE IF NOT EXISTS wd_offers (id uuid PRIMARY KEY, item uuid NOT NULL REFERENCES wd_items(id) ON DELETE CASCADE,
       closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE, store text NOT NULL, url text NOT NULL, price numeric(10,2),
       clicks int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (item, url))`)
+    // Answers from the paid product-data APIs, kept so the same question is not paid for twice.
+    await this.run('CREATE TABLE IF NOT EXISTS wd_cache (key text PRIMARY KEY, body text NOT NULL, at timestamptz NOT NULL DEFAULT now())')
+    await new Social(this.run).init() // the view below counts votes, comments and photos
+    // The view's name carries a version. The database gateway keeps prepared queries, and a `SELECT *` over a view whose
+    // columns changed fails there with "cached plan must not change result type" (it took wardrobe pages down on 2026-12-17).
+    // So: when the columns of this view change, bump the number everywhere it is used, and drop the old name below.
     // A wardrobe as every page and tool reads it: its own columns, its counts, its first four pictures, and who made it.
-    await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_list AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
+    await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_v3 AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
       (SELECT count(*) FROM wd_items i WHERE i.wardrobe = w.id)::int AS items,
       (SELECT coalesce(sum(i.price), 0) FROM wd_items i WHERE i.wardrobe = w.id)::float8 AS total,
       (SELECT coalesce(sum(i.clicks), 0) FROM wd_items i WHERE i.wardrobe = w.id)::int AS clicks,
-      (SELECT string_agg(x.shot, ' ') FROM (SELECT coalesce(i.image, i.swatch) AS shot FROM wd_items i WHERE i.wardrobe = w.id AND coalesce(i.image, i.swatch) IS NOT NULL ORDER BY i.position, i.created_at LIMIT 4) x) AS covers,
-      c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden
+      (SELECT string_agg(x.shot, ' ') FROM (SELECT u.shot FROM (
+          SELECT '/photo/' || p.id AS shot, 0 AS grp, 0 AS pos, p.at AS made FROM wd_photos p WHERE p.wardrobe = w.id
+          UNION ALL SELECT coalesce(i.image, i.swatch), 1, i.position, i.created_at FROM wd_items i WHERE i.wardrobe = w.id AND coalesce(i.image, i.swatch) IS NOT NULL
+        ) u ORDER BY u.grp, u.pos, u.made LIMIT 4) x) AS covers,
+      c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden,
+      (SELECT count(*) FROM wd_votes v WHERE v.wardrobe = w.id)::int AS votes, (SELECT count(*) FROM wd_comments m WHERE m.wardrobe = w.id)::int AS comment_count
       FROM wd_wardrobes w JOIN wd_closets c ON c.id = w.closet`)
+    await this.run('DROP VIEW IF EXISTS wd_wardrobe_list')
+  }
+
+  async cacheGet(key: string, maxAgeHours: number): Promise<string | null> {
+    const [row] = await this.run("SELECT body FROM wd_cache WHERE key = $1 AND at > now() - ($2::int * interval '1 hour')", [key, Math.round(maxAgeHours)])
+    return row?.body ?? null
+  }
+  async cacheSet(key: string, body: string) {
+    await this.run('INSERT INTO wd_cache(key, body) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET body = excluded.body, at = now()', [key, body])
   }
 
   // Closets. The key is shown once; only its hash is kept.
-  async createCloset(a: {handle?: unknown; name?: unknown}) {
+  /** With `sub` the closet belongs to a CoinPay account and has no key: its owner signs in instead. */
+  async createCloset(a: {handle?: unknown; name?: unknown}, sub?: string) {
     const handle = handleOf(a.handle), name = text(a.name, 'name', 60) ?? handle
     const key = newKey(), id = uid()
-    const rows = await this.run('INSERT INTO wd_closets(id, handle, name, key_hash) VALUES ($1, $2, $3, $4) ON CONFLICT (handle) DO NOTHING RETURNING id', [id, handle, name, sha(key)])
+    const rows = await this.run('INSERT INTO wd_closets(id, handle, name, key_hash, coinpay_sub) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (handle) DO NOTHING RETURNING id', [id, handle, name, sha(key), sub ?? null])
     if (!rows.length) throw new Fault(409, 'That handle is taken. Try another.')
-    return {id, handle, name, key}
+    return {id, handle, name, key: sub ? undefined : key}
+  }
+  async closetBySession(token: string) {
+    const [row] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE id = (SELECT closet FROM wd_sessions WHERE hash = $1 AND expires > now())`, [sha(token)])
+    return row ?? null
   }
   async closetByKey(key: string) {
     const [row] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE key_hash = $1`, [sha(key)])
@@ -106,12 +136,12 @@ export class Db {
 
   // Wardrobes.
   async wardrobes(closet: string) {
-    return this.run('SELECT * FROM wd_wardrobe_list WHERE closet = $1 ORDER BY updated_at DESC', [closet])
+    return this.run('SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 ORDER BY updated_at DESC', [closet])
   }
   /** A wardrobe the closet owns, by slug or id. */
   async mine(closet: string, ref: unknown) {
     if (typeof ref !== 'string' || !ref) throw new Fault(400, 'Say which wardrobe: its slug (the last part of its link) or its id.')
-    const [row] = await this.run('SELECT * FROM wd_wardrobe_list WHERE closet = $1 AND (slug = $2 OR id::text = $2)', [closet, ref.trim().toLowerCase()])
+    const [row] = await this.run('SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 AND (slug = $2 OR id::text = $2)', [closet, ref.trim().toLowerCase()])
     if (!row) throw new Fault(404, 'No wardrobe with that slug in your closet. list_wardrobes shows the ones you have.')
     return row
   }
@@ -166,14 +196,14 @@ export class Db {
   /** One piece anyone may see, with where else it is sold. */
   async publicItem(id: string) {
     const [i] = await this.run(`SELECT i.id, i.store, i.url, i.title, i.brand, i.price::float8 AS price, i.currency, i.image, i.category, i.color, i.kind, i.swatch,
-      w.slug, w.title AS wardrobe_title, w.handle, w.amazon_tag FROM wd_items i JOIN wd_wardrobe_list w ON w.id = i.wardrobe
+      w.slug, w.title AS wardrobe_title, w.handle, w.amazon_tag FROM wd_items i JOIN wd_wardrobe_v3 w ON w.id = i.wardrobe
       WHERE i.id = $1 AND w.visibility <> 'private' AND NOT w.hidden`, [uuid(id)])
     if (!i) return null
     return {...i, offers: await this.run('SELECT id, store, url, price::float8 AS price FROM wd_offers WHERE item = $1 ORDER BY price NULLS LAST, created_at', [i.id])}
   }
   async clickOffer(itemId: string, offerId: string, count = true) {
-    const [row] = await this.run(`UPDATE wd_offers o SET clicks = o.clicks + $3::int FROM wd_items i, wd_wardrobe_list w
-      WHERE o.id = $1 AND o.item = $2 AND i.id = o.item AND w.id = i.wardrobe AND w.visibility <> 'private' AND NOT w.hidden RETURNING o.store, o.url, w.amazon_tag`, [uuid(offerId), uuid(itemId), count ? 1 : 0])
+    const [row] = await this.run(`UPDATE wd_offers o SET clicks = o.clicks + $3::int FROM wd_items i, wd_wardrobe_v3 w
+      WHERE o.id = $1 AND o.item = $2 AND i.id = o.item AND w.id = i.wardrobe AND w.visibility <> 'private' AND NOT w.hidden RETURNING o.store, o.url, o.closet, w.amazon_tag`, [uuid(offerId), uuid(itemId), count ? 1 : 0])
     return row ?? null
   }
   private fields(a: Record<string, unknown>) {
@@ -244,30 +274,32 @@ export class Db {
 
   // What anyone may read.
   async publicWardrobe(s: string) {
-    const [w] = await this.run("SELECT * FROM wd_wardrobe_list WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [s])
+    const [w] = await this.run("SELECT * FROM wd_wardrobe_v3 WHERE slug = $1 AND visibility <> 'private' AND NOT hidden", [s])
     if (!w) return null
     return {...w, list: await this.items(w.id)}
   }
   async publicCloset(handle: string) {
     const [c] = await this.run(`SELECT ${CLOSET} FROM wd_closets WHERE handle = $1 AND NOT hidden`, [handle.toLowerCase()])
     if (!c) return null
-    const wardrobes = await this.run("SELECT * FROM wd_wardrobe_list WHERE closet = $1 AND visibility = 'public' ORDER BY updated_at DESC", [c.id])
-    const {amazon_tag, id, ...rest} = c
+    const wardrobes = await this.run("SELECT * FROM wd_wardrobe_v3 WHERE closet = $1 AND visibility = 'public' ORDER BY updated_at DESC", [c.id])
+    const {amazon_tag, coinpay_sub, ...rest} = c
     return {...rest, wardrobes: wardrobes.filter(w => w.items > 0)}
   }
   async explore(a: {q?: unknown; sort?: unknown; limit?: unknown} = {}) {
     const q = typeof a.q === 'string' ? a.q.trim().slice(0, 80) : ''
     const limit = Math.min(Math.max(Number(a.limit) || 48, 1), 200)
     const like = '%' + q.replace(/[\\%_]/g, c => '\\' + c) + '%'
-    return this.run(`SELECT * FROM wd_wardrobe_list w WHERE w.visibility = 'public' AND NOT w.hidden AND w.items > 0
+    return this.run(`SELECT * FROM wd_wardrobe_v3 w WHERE w.visibility = 'public' AND NOT w.hidden AND w.items > 0
       AND ($1 = '' OR w.title ILIKE $2 OR w.description ILIKE $2 OR w.handle ILIKE $2 OR EXISTS (SELECT 1 FROM wd_items i WHERE i.wardrobe = w.id AND (i.title ILIKE $2 OR i.brand ILIKE $2)))
-      ORDER BY CASE WHEN $3 = 'popular' THEN w.views END DESC NULLS LAST, w.updated_at DESC LIMIT $4`, [q, like, a.sort === 'popular' ? 'popular' : 'newest', limit])
+      ORDER BY CASE $3 WHEN 'popular' THEN w.views::float8 WHEN 'top' THEN w.votes::float8
+        WHEN 'hot' THEN (w.votes * 4 + w.comment_count * 2 + w.clicks + 1) / power(extract(epoch FROM now() - w.created_at) / 3600 + 12, 1.2) END DESC NULLS LAST, w.updated_at DESC LIMIT $4`,
+      [q, like, ['popular', 'top', 'hot'].includes(a.sort as string) ? a.sort : 'newest', limit])
   }
   async viewed(id: string) { await this.run('UPDATE wd_wardrobes SET views = views + 1 WHERE id = $1', [id]).catch(() => {}) }
   /** The item a shopper clicked, if its wardrobe can be seen. Counts the click. */
   async click(id: string, count = true) {
     const [row] = await this.run(`UPDATE wd_items i SET clicks = i.clicks + $2::int FROM wd_wardrobes w, wd_closets c
-      WHERE i.id = $1 AND w.id = i.wardrobe AND c.id = i.closet AND w.visibility <> 'private' AND NOT c.hidden RETURNING i.store, i.url, i.title, c.amazon_tag`, [uuid(id), count ? 1 : 0])
+      WHERE i.id = $1 AND w.id = i.wardrobe AND c.id = i.closet AND w.visibility <> 'private' AND NOT c.hidden RETURNING i.store, i.url, i.title, i.closet, c.amazon_tag`, [uuid(id), count ? 1 : 0])
     return row ?? null
   }
   async stats(closet: string) {

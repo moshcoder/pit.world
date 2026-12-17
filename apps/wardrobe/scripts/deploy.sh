@@ -6,6 +6,8 @@
 #   C0MPUTE_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY   caption drafts (c0mpute first, the others as fallback)
 #   WARDROBE_AMAZON_TAG                                  the site's Amazon Associates tracking ID, e.g. name-20
 #   WARDROBE_WALMART_LINK, WARDROBE_TARGET_LINK          affiliate deep-link patterns containing {url}
+#   RAINFOREST_API_KEY, BLUECART_API_KEY, REDCIRCLE_API_KEY, COUNTDOWN_API_KEY
+#                                                        product data for Amazon, Walmart, Target, eBay (each optional)
 #   WARDROBE_ADMIN_KEY                                   lets POST /api/v1/admin/hide take a closet off the public pages
 # WARDROBE_DEPLOY_FLAGS: extra flags, e.g. repeated --host <peer id> to pin holders so no third-party node receives the secrets.
 set -eu
