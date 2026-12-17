@@ -110,6 +110,32 @@ export async function compare(c: Ctx, id: unknown) {
 const drafting = new Map<string, number>()
 const isDrafting = (id: string) => { const t = drafting.get(id); if (t && Date.now() - t > 6e5) drafting.delete(id); return drafting.has(id) }
 
+/** Find a real product for each idea piece of a wardrobe. Started here, finished in the background (searches take seconds each). */
+export async function matchProducts(c: Ctx, closet: string, wardrobe: string) {
+  const live = c.catalog?.stores() ?? []
+  if (!live.length) throw new Fault(503, 'Product search is not switched on for any store yet, so there is nothing to match against.')
+  const ideas = (await c.db.items(wardrobe)).filter((i: any) => i.kind === 'idea')
+  if (!ideas.length) return {started: false, ideas: 0, note: 'This wardrobe has no idea pieces left.'}
+  if (isDrafting(wardrobe)) return {started: false, ideas: ideas.length, note: 'Already working on this wardrobe.'}
+  drafting.set(wardrobe, Date.now())
+  void (async () => {
+    const used = new Set<string>()
+    try {
+      for (const [n, i] of ideas.entries()) {
+        // Ask the piece's own store when we can, else spread the pieces over the stores we can ask.
+        const store = live.includes(i.store) ? i.store : live[n % live.length]
+        const words = `${i.color && !i.title.toLowerCase().includes(String(i.color).toLowerCase()) ? i.color + ' ' : ''}${i.title}`
+        const found = ((await c.catalog!.search(store, words, 45000)) ?? []).find(x => x.image && x.price && !used.has(x.url))
+        if (!found) continue
+        used.add(found.url)
+        await c.db.upgradeIdea(closet, i.id, parseLink(found.url), found).catch(e => console.error('match failed', e))
+      }
+    } finally { drafting.delete(wardrobe) }
+  })()
+  return {started: true, ideas: ideas.length, next: 'Read the wardrobe again with show_wardrobe until drafting is false.'}
+}
+
+
 export const tools: Tool[] = [
   {
     name: 'explore', open: true, description: 'Public wardrobes other people have put together, newest first. Each has a link to its shop page.',
@@ -260,6 +286,14 @@ export const tools: Tool[] = [
         } catch (e) { console.error('draft failed', e) } finally { drafting.delete(w.id) }
       })()
       return {...shape(c, w), drafting: true, next: 'The pieces arrive within a minute or two. Read the wardrobe again with show_wardrobe until drafting is false. If the AI fails, the wardrobe is removed.'}
+    },
+  },
+  {
+    name: 'match_products', description: 'Swap the idea pieces of a wardrobe for real products with photos and prices, found by searching the stores the site has product data for. Runs in the background: read the wardrobe again with show_wardrobe until drafting is false. Pieces with no good match stay ideas.',
+    properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
+    run: async (c, a) => {
+      const w = await c.db.mine(me(c), a.wardrobe)
+      return matchProducts(c, me(c), w.id)
     },
   },
   {

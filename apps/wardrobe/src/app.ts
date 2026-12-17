@@ -6,7 +6,7 @@ import {Fault, isKey, isUuid, sha, uid, VERSION, NAME} from './core.ts'
 import {Social} from './social.ts'
 import {Accounts, isSession, type Config} from './auth.ts'
 import type {Db} from './db.ts'
-import {call, describe, affiliates, compare, searchWords, type Ctx} from './tools.ts'
+import {call, describe, affiliates, compare, searchWords, matchProducts, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
 import {buyLink, STORES, type Affiliates, type StoreId} from './stores.ts'
 import * as pages from './pages.ts'
@@ -168,6 +168,14 @@ export function build(db: Db, o: Options) {
   app.get('/api/v1/explore', async c => c.json(await call(await ctx(c), 'explore', {q: c.req.query('q'), sort: c.req.query('sort')})))
   app.get('/api/v1/wardrobes/:slug', async c => c.json(await call(await ctx(c), 'get_wardrobe', {wardrobe: c.req.param('slug')})))
   app.get('/api/v1/bookmarklet', c => c.json({href: pages.bookmarklet(o.origin)}))
+  // Operator: find real products for the idea pieces of any wardrobe (the owner can do the same with match_products).
+  app.post('/api/v1/admin/match', async c => {
+    const given = Buffer.from(sha(c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '')), want = Buffer.from(sha(o.adminKey ?? ''))
+    if (!o.adminKey || !timingSafeEqual(given, want)) throw new Fault(403, 'Not allowed.')
+    const w = await db.publicWardrobe(String((await body(c)).slug ?? ''))
+    if (!w) throw new Fault(404, 'No public wardrobe with that slug.')
+    return c.json(await matchProducts({db, social, accounts, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: null}, w.closet, w.id))
+  })
   app.post('/api/v1/admin/hide', async c => {
     const given = Buffer.from(sha(c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '')), want = Buffer.from(sha(o.adminKey ?? ''))
     if (!o.adminKey || !timingSafeEqual(given, want)) throw new Fault(403, 'Not allowed.')

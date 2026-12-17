@@ -153,7 +153,7 @@ test('the public page sells the wardrobe, escapes what people typed, and Buy cou
   const r = await req('/w/' + slug, {key: null})
   assert.equal(r.status, 200)
   const html = await r.text()
-  assert.match(html, /<h1[^>]*>Fall Capsule 2026!<\/h1>/); assert.match(html, /Buy at Walmart/); assert.match(html, /Buy at Target/); assert.match(html, /\$191\.49/)
+  assert.match(html, /<h1[^>]*>Fall Capsule 2026!<\/h1>/); assert.match(html, /title="Buy this piece at Walmart"/); assert.match(html, /title="Buy this piece at Target"/); assert.match(html, /title="Search eBay for this piece"/); assert.match(html, /\$191\.49/)
   assert.ok(html.includes('Black ankle boots &lt;b&gt;') && !html.includes('boots <b>'), 'titles are escaped')
   assert.match(html, /rel="sponsored nofollow noopener"/); assert.match(html, /As an Amazon Associate, Wardrobe earns/); assert.match(html, /"@type":"ItemList"/); assert.match(html, /<footer>ring<\/footer>/)
   assert.match(html, /<meta name="robots" content="index, follow/)
@@ -231,7 +231,7 @@ test('the AI drafts a wardrobe of ideas: swatches and store searches, never inve
   assert.deepEqual(w.list.map((i: any) => [i.kind, i.store, i.category, i.swatch]), [['idea', 'amazon', 'dresses', '#9caf88'], ['idea', 'walmart', 'shoes', '#c8a27a'], ['idea', 'target', 'bags', null], ['idea', 'ebay', 'other', '#d4af37']])
   assert.equal(w.list[0].url, "https://www.amazon.com/s?k=women's%20sage%20satin%20midi%20dress&i=fashion"); assert.equal(w.list[0].price, null); assert.equal(w.covers, '#9caf88 #c8a27a #d4af37')
   const html = await (await req('/w/' + w.slug, {key: null})).text()
-  assert.match(html, /Find at Walmart/); assert.match(html, /style="background:#9caf88/); assert.match(html, /Pieces marked Idea are suggestions/); assert.ok(html.includes('Woven clutch &lt;b&gt;') && !html.includes('"@type":"Product"'))
+  assert.match(html, /title="Search Walmart for this piece"/); assert.match(html, /style="background:#9caf88/); assert.match(html, /Pieces marked Idea are suggestions/); assert.ok(html.includes('Woven clutch &lt;b&gt;') && !html.includes('"@type":"Product"'))
   assert.match((await req('/go/' + w.list[1].id, {key: null})).headers.get('location')!, /^https:\/\/goto\.walmart\.com\/c\/1\/2\/9383\?u=https%3A%2F%2Fwww\.walmart\.com%2Fsearch/)
   const one = await tool('add_idea', {wardrobe: w.slug, title: 'Linen shirt', store: 'target', swatch: '#FFFFFF'})
   assert.equal(one.result.url, 'https://www.target.com/s?searchTerm=Linen%20shirt&category=5xtd3'); assert.equal((await tool('add_idea', {wardrobe: w.slug, title: 'Linen shirt', store: 'etsy'})).status, 400)
@@ -290,6 +290,22 @@ test('store data APIs: real products to search and add, kept so a question is pa
   // A pasted link is filled in from the store's data, not typed.
   const pre = (await tool('preview_link', {url: 'https://www.amazon.com/dp/B0VEST0001'}, null)).result
   assert.deepEqual(pre.details, {title: 'Quilted puffer vest', image: 'https://m.media-amazon.com/images/I/vest.jpg', price: 27.9, currency: 'USD', brand: 'Amazon Essentials'})
+  // Every piece shows all four stores, in one order: its own store buys, the others search.
+  const four = (await tool('create_wardrobe', {title: 'Four buttons', visibility: 'unlisted'}, k)).result
+  const idea = (await tool('add_idea', {wardrobe: four.slug, title: 'Camel coat', store: 'walmart', swatch: '#c19a6b'}, k)).result
+  const real = (await tool('add_item', {wardrobe: four.slug, url: 'https://www.target.com/p/tee/-/A-55500001', title: 'White tee', price: 8}, k)).result
+  const fourPage = await (await req('/w/' + four.slug, {key: null})).text()
+  for (const s of ['amazon', 'walmart', 'target', 'ebay']) assert.ok(fourPage.includes(`href="/go/${idea.id}?s=${s}"`), 'an idea searches ' + s)
+  assert.ok(fourPage.includes(`href="/go/${real.id}" target`) && fourPage.includes(`href="/go/${real.id}?s=amazon"`) && !fourPage.includes(`href="/go/${real.id}?s=target"`), 'a product buys at its own store and searches the others')
+  assert.ok(!fourPage.includes('Find at') && !fourPage.includes('Buy at Target</a>'), 'no single rotating button')
+  // Idea pieces are swapped for real products, with their photos.
+  assert.equal((await tool('match_products', {wardrobe: four.slug}, k)).result.started, true)
+  let matched: any
+  for (let i = 0; i < 100; i++) { matched = (await tool('show_wardrobe', {wardrobe: four.slug}, k)).result; if (!matched.drafting) break; await new Promise(ok => setTimeout(ok, 20)) }
+  assert.deepEqual(matched.list.map((i: any) => [i.kind, i.store, i.price, Boolean(i.image)]), [['product', 'amazon', 79.99, true], ['product', 'target', 8, false]])
+  assert.equal(matched.list[0].swatch, null); assert.equal((await tool('match_products', {wardrobe: four.slug}, k)).result.started, false)
+  assert.equal((await req('/api/v1/admin/match', {body: {slug: four.slug}, key: 'nope'})).status, 403); assert.equal((await req('/api/v1/admin/match', {body: {slug: four.slug}, key: 'admin-secret'})).status, 200, 'the admin key is not mistaken for a closet key')
+  await tool('delete_wardrobe', {wardrobe: four.slug}, k)
   // The stylist's pieces become real products where a store can be asked.
   const started = (await tool('draft_wardrobe', {theme: 'beach wedding guest', pieces: 4, visibility: 'private'}, k)).result
   let w: any
