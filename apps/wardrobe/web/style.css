@@ -152,3 +152,18 @@ td.rank { width: 3rem; font-family: var(--serif); font-size: 1.2rem; }
 .photos button { position: absolute; inset: auto 0.4rem 0.4rem auto; }
 .search input[type="search"], .search select { width: auto; }
 .search input[type="search"] { flex: 1 1 14rem; }
+
+/* The game band: leaderboard and points, shown across the site */
+.game { padding: clamp(1.1rem, 2.5vw, 1.75rem); border-radius: var(--pf-radius-lg); background: var(--pf-color-surface); border: 1px solid var(--pf-color-border); display: grid; gap: 0.9rem; }
+.game-head h2 { font-size: 1.35rem; }
+.game h3 { font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--pf-color-ink-muted); }
+.podium, .earn-short { padding: 0; display: grid; gap: 0.35rem; }
+.podium a { font-weight: 600; text-decoration: none; }
+.podium a:hover { text-decoration: underline; }
+.earn-short strong { display: inline-block; min-width: 2.4rem; color: var(--pf-color-accent); }
+.levels { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+a.badge.level { text-decoration: none; }
+@media (max-width: 44rem) { .game .grid { grid-template-columns: 1fr; } }
+.place { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.78rem; font-weight: 700; font-family: var(--pf-font-sans); color: #2a2109; background: #e4c15a; box-shadow: inset 0 0 0 2px rgb(255 255 255 / 45%); vertical-align: middle; }
+.place[data-place="2"] { background: #c9ced3; color: #22272b; }
+.place[data-place="3"] { background: #cf9265; color: #2b170a; }

@@ -1,6 +1,6 @@
 {
   "name": "@profullstack/wardrobe",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Wardrobe: pick clothes from Amazon, Walmart, Target and eBay, put them in a wardrobe, and share a page where people can shop every piece",

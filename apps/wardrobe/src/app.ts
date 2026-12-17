@@ -23,7 +23,7 @@ const VENDOR: Record<string, Record<string, string>> = {
   modern: Object.fromEntries(['modern.css', 'functions.css'].map(f => [f, '@profullstack/modern-css/' + f])),
 }
 
-export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; accounts?: Config; footer?: () => Promise<string>}
+export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; accounts?: Config; keepMs?: number; footer?: () => Promise<string>}
 
 export function build(db: Db, o: Options) {
   const app = new Hono(), house = o.house ?? {}, social = new Social(db.run), accounts = o.accounts ? new Accounts(db.run, o.accounts, o.origin) : undefined
@@ -205,11 +205,22 @@ export function build(db: Db, o: Options) {
   })
 
   // Pages.
-  app.get('/', async c => { c.header('Cache-Control', 'public, max-age=120'); return c.html(pages.homePage((await db.explore({limit: 8})), {origin: o.origin, footer: await footer()})) })
+  // The week's leaderboard and each curator's standing appear on many pages, so they are read at most once a minute.
+  const kept = new Map<string, {at: number; v: any}>()
+  const briefly = async <T>(key: string, make: () => Promise<T>): Promise<T | undefined> => {
+    const hit = kept.get(key)
+    if (hit && Date.now() - hit.at < (o.keepMs ?? 60_000)) return hit.v
+    const v = await make().catch(() => undefined)
+    if (kept.size > 5000) kept.clear()
+    if (v !== undefined) kept.set(key, {at: Date.now(), v})
+    return v ?? hit?.v
+  }
+  const board = () => briefly('board', () => social.leaderboard('week'))
+  app.get('/', async c => { c.header('Cache-Control', 'public, max-age=120'); return c.html(pages.homePage((await db.explore({limit: 8, sort: 'hot'})), {origin: o.origin, footer: await footer(), board: await board()})) })
   app.get('/explore', async c => {
     const q = (c.req.query('q') ?? '').trim().slice(0, 80), sort = ['hot', 'top', 'newest', 'popular'].includes(c.req.query('sort') ?? '') ? c.req.query('sort')! : 'hot'
     c.header('Cache-Control', 'public, max-age=60')
-    return c.html(pages.explorePage(await db.explore({q, sort}), q, sort, {origin: o.origin, footer: await footer()}))
+    return c.html(pages.explorePage(await db.explore({q, sort}), q, sort, {origin: o.origin, footer: await footer(), board: await board()}))
   })
   const wardrobe = async (c: any) => /^[a-z0-9-]{3,60}$/.test(c.req.param('slug')) ? db.publicWardrobe(c.req.param('slug')) : null
   app.get('/w/:slug', async c => {
@@ -217,7 +228,8 @@ export function build(db: Db, o: Options) {
     if (!w) return c.html(pages.notFoundPage('No such wardrobe', 'It may have been deleted or made private by the person who made it.', await footer()), 404)
     if (fresh(c, 'view' + w.id)) db.viewed(w.id)
     const [photos, comments] = await Promise.all([social.photos(w.id), social.comments(w.id)])
-    return c.html(pages.wardrobePage({...w, photos, comments}, {origin: o.origin, footer: await footer(), house}))
+    const standing = await briefly('standing:' + w.closet, () => social.standing(w.closet))
+    return c.html(pages.wardrobePage({...w, photos, comments, standing}, {origin: o.origin, footer: await footer(), house}))
   })
   app.get('/compare/:id', async c => {
     const id = c.req.param('id')

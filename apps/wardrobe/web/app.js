@@ -89,6 +89,7 @@ async function welcome() {
     return show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', adding ? 'Add to Wardrobe' : 'My closet'), h('h1', 'Your wardrobes live here.'), h('p.lede', 'Sign in, add clothes from Amazon, Walmart, Target and eBay, and share a page people can shop.')),
       arrived.error && h('p.alert', {'data-tone': 'danger', role: 'alert'}, arrived.error),
       h('div.grid', {'data-columns': '2'}, h('section.card.stack', h('h2', 'Sign in'), h('p', 'Your closet, votes, points and badges belong to your CoinPay account. It is free, and there is no extra password to remember.'),
+        h('p.muted.small', 'Signing in starts your score: +10 for joining, +5 each day you come back, +10 for every vote your wardrobes get. ', h('a', {href: '/leaderboard'}, 'See the leaderboard')),
         h('p', h('a.button', {href: '/auth/coinpay'}, 'Sign in with CoinPay')), h('p.muted.small', 'New here? The same button makes your closet: you pick a handle after signing in. We use only your CoinPay account id, never your email.')), old))
   }
   const create = submit(h('form.card.stack', h('h2', 'Start your closet'),
@@ -300,6 +301,7 @@ async function wardrobeView(slug, tab = 'pieces') {
   }
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', w.title),
       h('p.facts', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ▲ ${w.votes} vote${w.votes === 1 ? '' : 's'} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
+    w.visibility === 'public' && w.items >= 5 && !w.votes && h('p.alert', {role: 'status'}, 'This wardrobe has no votes yet. Share it: each vote is +10 points and moves it up Explore and the leaderboard.'),
     w.drafting && h('p.alert', {role: 'status'}, 'The AI stylist is drafting this wardrobe. Pieces appear here as they are added, usually within a minute.'),
     h('div.tabs.cluster', {role: 'tablist'}, [['pieces', 'Pieces'], ['photos', `Photos${w.photos.length ? ` (${w.photos.length})` : ''}`], ['share', 'Share'], ['comments', `Comments${w.comments.length ? ` (${w.comments.length})` : ''}`], ['settings', 'Settings']].map(([id, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => again(id)}, label))),
     panes[tab]())
