@@ -197,7 +197,11 @@ test('the share kit and caption give a curator what they need to promote', async
 })
 
 test('the AI drafts a wardrobe of ideas: swatches and store searches, never invented products', async () => {
-  const w = (await tool('draft_wardrobe', {theme: 'beach wedding guest', pieces: 5, visibility: 'unlisted'})).result
+  const started = (await tool('draft_wardrobe', {theme: 'beach wedding guest', pieces: 5, visibility: 'unlisted'})).result
+  assert.equal(started.drafting, true); assert.equal(started.items, 0)
+  let w: any
+  for (let i = 0; i < 100; i++) { w = (await tool('show_wardrobe', {wardrobe: started.slug})).result; if (!w.drafting) break; await new Promise(ok => setTimeout(ok, 20)) }
+  assert.equal(w.drafting, false); assert.equal(w.slug, started.slug)
   assert.equal(w.title, 'Beach wedding guest'); assert.equal(w.visibility, 'unlisted'); assert.equal(w.items, 4, 'the piece with no title is dropped'); assert.equal(w.total, 0)
   assert.deepEqual(w.list.map((i: any) => [i.kind, i.store, i.category, i.swatch]), [['idea', 'amazon', 'dresses', '#9caf88'], ['idea', 'walmart', 'shoes', '#c8a27a'], ['idea', 'target', 'bags', null], ['idea', 'amazon', 'other', '#d4af37']])
   assert.equal(w.list[0].url, "https://www.amazon.com/s?k=women's%20sage%20satin%20midi%20dress&i=fashion"); assert.equal(w.list[0].price, null); assert.equal(w.covers, '#9caf88 #c8a27a #d4af37')

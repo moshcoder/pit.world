@@ -65,6 +65,10 @@ function draftOf(text: string, want: number) {
   return pieces.length >= 3 ? {title: str(d.title, 70), description: str(d.description, 300), pieces} : null
 }
 
+/** Wardrobes the AI is still filling in, by id, with when it started. */
+const drafting = new Map<string, number>()
+const isDrafting = (id: string) => { const t = drafting.get(id); if (t && Date.now() - t > 6e5) drafting.delete(id); return drafting.has(id) }
+
 export const tools: Tool[] = [
   {
     name: 'explore', open: true, description: 'Public wardrobes other people have put together, newest first. Each has a link to its shop page.',
@@ -131,7 +135,7 @@ export const tools: Tool[] = [
   {
     name: 'show_wardrobe', description: 'One of your wardrobes with every item, including private ones.',
     properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
-    run: async (c, a) => { const w = await c.db.mine(me(c), a.wardrobe); return shape(c, {...w, list: await c.db.items(w.id)}) },
+    run: async (c, a) => { const w = await c.db.mine(me(c), a.wardrobe); return {...shape(c, {...w, list: await c.db.items(w.id)}), drafting: isDrafting(w.id)} },
   },
   {
     name: 'add_item', description: 'Add a piece of clothing to a wardrobe from its product page link at Amazon, Walmart or Target. The title, price and picture are read from the store when it allows; anything you pass wins.',
@@ -157,19 +161,28 @@ export const tools: Tool[] = [
       if (typeof a.theme !== 'string' || !a.theme.trim() || a.theme.length > 120) throw new Fault(400, 'Say what the wardrobe is for, in up to 120 characters.')
       if (!c.ai) throw new Fault(503, 'The AI stylist is not available right now. Start the wardrobe yourself with create_wardrobe.')
       const want = Math.min(Math.max(Math.round(Number(a.pieces)) || 8, 4), 12)
-      let d = null
-      for (let attempt = 0; attempt < 2 && !d; attempt++) {
+      // The model takes longer than the proxies in front of the app allow one request, so the wardrobe is made
+      // now and filled in the background. Callers read it again (show_wardrobe) until drafting is false.
+      const theme = a.theme.trim(), ai = c.ai, closet = me(c)
+      const w = await c.db.createWardrobe(closet, {title: theme.slice(0, 70), description: 'The AI stylist is drafting this wardrobe…', visibility: a.visibility})
+      drafting.set(w.id, Date.now())
+      void (async () => {
         try {
-          const r = await c.ai(`You are a fashion stylist. Answer with one JSON object and nothing else, in this shape: {"title": "name of the wardrobe, up to 50 characters", "description": "one sentence on what it is for", "pieces": [{"title": "plain name of one garment or accessory, up to 50 characters", "category": "one of ${CATEGORIES.join(', ')}", "color": "color name", "hex": "#rrggbb of that color", "search": "3 to 6 words to search a store for it, with women's or men's when it matters", "note": "one short styling tip"}]}. Give exactly ${want} pieces that can be worn together as several outfits. Never name a brand, a store or a price.`, `Theme: ${a.theme.trim()}`, 1400)
-          d = draftOf(r.text, want)
-        } catch (e) { console.error('draft failed', e) }
-      }
-      if (!d) throw new Fault(503, 'The AI stylist did not come back with a usable draft. Try again, or start the wardrobe yourself.')
-      const w = await c.db.createWardrobe(me(c), {title: d.title ?? a.theme.trim().slice(0, 70), description: d.description, visibility: a.visibility})
-      let n = 0
-      for (const p of d.pieces) { try { await addIdea(c, w.id, {...p, store: STORE_IDS[n % STORE_IDS.length]}); n++ } catch (e) { if (!(e instanceof Fault)) throw e } }
-      const made = await c.db.mine(me(c), w.id)
-      return shape(c, {...made, list: await c.db.items(made.id)})
+          let d = null
+          for (let attempt = 0; attempt < 2 && !d; attempt++) {
+            try {
+              const r = await ai(`You are a fashion stylist. Answer with one JSON object and nothing else, in this shape: {"title": "name of the wardrobe, up to 50 characters", "description": "one sentence on what it is for", "pieces": [{"title": "plain name of one garment or accessory, up to 50 characters", "category": "one of ${CATEGORIES.join(', ')}", "color": "color name", "hex": "#rrggbb of that color", "search": "3 to 6 words to search a store for it, with women's or men's when it matters", "note": "one short styling tip"}]}. Give exactly ${want} pieces that can be worn together as several outfits. Never name a brand, a store or a price.`, `Theme: ${theme}`, 1400)
+              d = draftOf(r.text, want)
+            } catch (e) { console.error('draft failed', e) }
+          }
+          // Nothing usable: remove the empty wardrobe, so the caller's next read says so (404).
+          if (!d) { await c.db.deleteWardrobe(closet, w.id); return }
+          let n = 0
+          for (const p of d.pieces) { try { await addIdea(c, w.id, {...p, store: STORE_IDS[n % STORE_IDS.length]}); n++ } catch (e) { if (!(e instanceof Fault)) throw e } }
+          await c.db.updateWardrobe(closet, w.id, {title: d.title ?? theme.slice(0, 70), description: d.description ?? ''})
+        } catch (e) { console.error('draft failed', e) } finally { drafting.delete(w.id) }
+      })()
+      return {...shape(c, w), drafting: true, next: 'The pieces arrive within a minute or two. Read the wardrobe again with show_wardrobe until drafting is false. If the AI fails, the wardrobe is removed.'}
     },
   },
   {

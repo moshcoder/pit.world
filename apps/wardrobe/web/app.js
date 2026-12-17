@@ -136,6 +136,8 @@ function detailsForm(slug, url, given, done) {
 async function wardrobeView(slug, tab = 'pieces') {
   const w = await tool('show_wardrobe', {wardrobe: slug}), again = t => guard(() => wardrobeView(w.slug, t))()
   const slot = h('div')
+  // While the AI is still drafting, look again every few seconds; the pieces appear as they are added.
+  if (w.drafting) setTimeout(() => { if (location.hash === '#w/' + w.slug && !document.querySelector('dialog[open]') && !slot.firstChild) wardrobeView(w.slug, tab).catch(() => { toast('The AI stylist could not draft this one. Try another theme.'); location.hash = '' }) }, 4000)
   // The details form goes beside the paste form, not inside it: a form cannot hold another form.
   const paste = submit(h('form.stack', {'data-space': 'sm'}, h('h2', 'Add a piece'),
     field('Paste a product link from Amazon, Walmart or Target', h('input', {name: 'url', required: true, placeholder: 'https://www.amazon.com/dp/…', autocomplete: 'off', inputMode: 'url'})),
@@ -199,6 +201,7 @@ async function wardrobeView(slug, tab = 'pieces') {
   }
   show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', w.title),
       h('p.facts', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
+    w.drafting && h('p.alert', {role: 'status'}, 'The AI stylist is drafting this wardrobe. Pieces appear here as they are added, usually within a minute.'),
     h('div.tabs.cluster', {role: 'tablist'}, [['pieces', 'Pieces'], ['share', 'Share'], ['settings', 'Settings']].map(([id, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => again(id)}, label))),
     panes[tab]())
 }
