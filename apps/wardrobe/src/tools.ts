@@ -117,6 +117,9 @@ export async function matchProducts(c: Ctx, closet: string, wardrobe: string) {
   const ideas = (await c.db.items(wardrobe)).filter((i: any) => i.kind === 'idea')
   if (!ideas.length) return {started: false, ideas: 0, note: 'This wardrobe has no idea pieces left.'}
   if (isDrafting(wardrobe)) return {started: false, ideas: ideas.length, note: 'Already working on this wardrobe.'}
+  // Who the wardrobe is for, read from its name and description, so "navy suit trousers" does not match a women's item.
+  const about = await c.db.mine(closet, wardrobe), said = `${about.title} ${about.description ?? ''}`.toLowerCase()
+  const who = /\bwomen|\bladies|\bher\b|\bbridesmaid|\bgirl/.test(said) ? "women's" : /\bmen\b|\bmen'?s\b|\bmens\b|\bhis\b|\bgroom|\bguys?\b/.test(said) ? "men's" : ''
   drafting.set(wardrobe, Date.now())
   void (async () => {
     const used = new Set<string>()
@@ -124,7 +127,8 @@ export async function matchProducts(c: Ctx, closet: string, wardrobe: string) {
       for (const [n, i] of ideas.entries()) {
         // Ask the piece's own store when we can, else spread the pieces over the stores we can ask.
         const store = live.includes(i.store) ? i.store : live[n % live.length]
-        const words = `${i.color && !i.title.toLowerCase().includes(String(i.color).toLowerCase()) ? i.color + ' ' : ''}${i.title}`
+        const plain = `${i.color && !i.title.toLowerCase().includes(String(i.color).toLowerCase()) ? i.color + ' ' : ''}${i.title}`
+        const words = who && !/\b(wo)?men'?s?\b/i.test(plain) ? `${who} ${plain}` : plain
         const found = ((await c.catalog!.search(store, words, 45000)) ?? []).find(x => x.image && x.price && !used.has(x.url))
         if (!found) continue
         used.add(found.url)
