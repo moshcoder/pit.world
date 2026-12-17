@@ -26,7 +26,9 @@ const currency = (v: unknown) => typeof v === 'string' && /^[A-Z]{3}$/.test(v) ?
 export function fromSearch(store: StoreId, r: any): Product | null {
   const p = store === 'walmart' || store === 'target' ? r?.product : r, offer = store === 'walmart' || store === 'target' ? r?.offers?.primary : r
   let link: Parsed
-  try { link = parseLink(p?.link) } catch { return null }
+  // Amazon's sponsored results link through a click tracker, so the product address is built from the ASIN it also gives.
+  const address = store === 'amazon' && typeof r?.asin === 'string' && /^[A-Z0-9]{10}$/i.test(r.asin) ? `https://www.amazon.com/dp/${r.asin}` : p?.link
+  try { link = parseLink(address) } catch { return null }
   const title = text(p?.title, 200)
   if (link.store !== store || !title) return null
   return {store, url: link.url, title, image: picture(p?.main_image ?? p?.image), price: amount(offer?.price), currency: currency(offer?.price?.currency ?? offer?.currency), brand: text(p?.brand, 80)}
