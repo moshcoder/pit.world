@@ -4,9 +4,9 @@ import {createRequire} from 'node:module'
 import {timingSafeEqual} from 'node:crypto'
 import {Fault, isKey, isUuid, sha, VERSION, NAME} from './core.ts'
 import type {Db} from './db.ts'
-import {call, describe, affiliates, type Ctx} from './tools.ts'
+import {call, describe, affiliates, compare, searchWords, type Ctx} from './tools.ts'
 import {rpc} from './rpc.ts'
-import {buyLink, type Affiliates} from './stores.ts'
+import {buyLink, STORES, type Affiliates, type StoreId} from './stores.ts'
 import * as pages from './pages.ts'
 
 const require = createRequire(import.meta.url)
@@ -21,7 +21,7 @@ const VENDOR: Record<string, Record<string, string>> = {
   modern: Object.fromEntries(['modern.css', 'functions.css'].map(f => [f, '@profullstack/modern-css/' + f])),
 }
 
-export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; footer?: () => Promise<string>}
+export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; footer?: () => Promise<string>}
 
 export function build(db: Db, o: Options) {
   const app = new Hono(), house = o.house ?? {}
@@ -40,7 +40,7 @@ export function build(db: Db, o: Options) {
     seen.set(key, {at: Date.now(), closet})
     return closet
   }
-  const ctx = async (c: any): Promise<Ctx> => ({db, origin: o.origin, house, ai: o.ai, closet: await closetOf(c.req.header('authorization'))})
+  const ctx = async (c: any): Promise<Ctx> => ({db, origin: o.origin, house, ai: o.ai, similar: o.similar, closet: await closetOf(c.req.header('authorization'))})
   const body = async (c: any) => {
     if (!c.req.header('content-type')?.toLowerCase().startsWith('application/json')) throw new Fault(415, 'Send application/json.')
     try { const v = await c.req.json(); if (!v || typeof v !== 'object' || Array.isArray(v)) throw 0; return v } catch { throw new Fault(400, 'Send a JSON object.') }
@@ -128,7 +128,14 @@ export function build(db: Db, o: Options) {
   app.get('/go/:id', async c => {
     const id = c.req.param('id')
     // Crawlers and a second press within the hour are sent on without being counted.
-    const hit = isUuid(id) ? await db.click(id, fresh(c, 'go' + id)) : null
+    const offer = c.req.query('o'), search = c.req.query('s')
+    // ?o= is the same piece at another store; ?s= opens a search for the piece at a store.
+    const hit = !isUuid(id) ? null : offer ? (isUuid(offer) ? await db.clickOffer(id, offer, fresh(c, 'go' + offer)) : null) : await db.click(id, fresh(c, 'go' + id + (search ?? '')))
+    if (hit && search) {
+      if (!(search in STORES)) return c.html(pages.notFoundPage('No such store', 'Compare links go to Amazon, Walmart, Target and eBay.', await footer()), 404)
+      c.header('X-Robots-Tag', 'noindex, nofollow')
+      return c.redirect(buyLink(search, STORES[search as StoreId].search(searchWords(hit.title)), affiliates(house, hit.amazon_tag)).href, 302)
+    }
     if (!hit) return c.html(pages.notFoundPage('That item is gone', 'The wardrobe it was in has been removed or made private.', await footer()), 404)
     c.header('X-Robots-Tag', 'noindex, nofollow')
     return c.redirect(buyLink(hit.store, hit.url, affiliates(house, hit.amazon_tag)).href, 302)
@@ -148,6 +155,16 @@ export function build(db: Db, o: Options) {
     if (fresh(c, 'view' + w.id)) db.viewed(w.id)
     return c.html(pages.wardrobePage(w, {origin: o.origin, footer: await footer(), house}))
   })
+  app.get('/compare/:id', async c => {
+    const id = c.req.param('id')
+    if (!isUuid(id)) return c.html(pages.notFoundPage('No such piece', 'That compare link is not complete.', await footer()), 404)
+    let d
+    // The similar-items lookup is metered, so one address gets a fair share of it and the rest see the listed stores only.
+    try { d = await compare({...(await ctx(c)), similar: allowLookup(ip(c)) ? o.similar : undefined}, id) }
+    catch (e) { if (e instanceof Fault && e.status === 404) return c.html(pages.notFoundPage('That piece is gone', 'The wardrobe it was in has been removed or made private.', await footer()), 404); throw e }
+    c.header('X-Robots-Tag', 'noindex'); c.header('Cache-Control', 'private, max-age=60')
+    return c.html(pages.comparePage(d, {origin: o.origin, footer: await footer()}))
+  })
   app.get('/embed/:slug', async c => {
     const w = await wardrobe(c)
     if (!w) return c.text('This wardrobe is no longer available.', 404)
@@ -164,7 +181,7 @@ export function build(db: Db, o: Options) {
   app.get('/help', async c => { c.header('Cache-Control', 'public, max-age=600'); return c.html(pages.helpPage({origin: o.origin, footer: await footer()})) })
   app.get('/help.html', c => c.redirect('/help', 301))
 
-  app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nDisallow: /go/\nDisallow: /api/\nDisallow: /closet\nDisallow: /add\nDisallow: /embed/\n\nSitemap: ${o.origin}/sitemap.xml\n`))
+  app.get('/robots.txt', c => c.text(`User-agent: *\nAllow: /\nDisallow: /go/\nDisallow: /compare/\nDisallow: /api/\nDisallow: /closet\nDisallow: /add\nDisallow: /embed/\n\nSitemap: ${o.origin}/sitemap.xml\n`))
   app.get('/sitemap.xml', async c => {
     const rows = await db.sitemap(), handles = [...new Set(rows.map(r => r.handle))]
     const url = (loc: string, mod?: string) => `<url><loc>${o.origin}${loc}</loc>${mod ? `<lastmod>${new Date(mod).toISOString().slice(0, 10)}</lastmod>` : ''}</url>`

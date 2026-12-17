@@ -1,6 +1,6 @@
 # Wardrobe (wardrobe.pit.world)
 
-People pick clothes from Amazon, Walmart and Target, put them in named wardrobes, and share a page
+People pick clothes from Amazon, Walmart, Target and eBay, put them in named wardrobes, and share a page
 where others can buy every piece. Free, no account: a closet is a handle plus one key (`wd_…`).
 
 ## Using it
@@ -29,7 +29,7 @@ One tool registry (`src/tools.ts`) drives the HTTP API (`/api/v1/tools/<name>`),
 rendered on the server (`src/pages.ts`) on `@profullstack/css` + `@profullstack/modern-css`.
 
 - `src/stores.ts`: a pasted link is reduced to the store's own product address (tracking and other
-  people's affiliate tags removed). Only Amazon, Walmart and Target product pages are accepted, which
+  people's affiliate tags removed). Only Amazon, Walmart, Target and eBay product pages are accepted, which
   also keeps `/go/<item>` from being an open redirect.
 - Product details: one ordinary request as `WardrobeLinkPreview`, reading schema.org / Open Graph.
   Stores usually refuse it (robot check). We do not work around that: the person types the title, or uses

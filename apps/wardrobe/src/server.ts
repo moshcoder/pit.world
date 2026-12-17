@@ -1,7 +1,8 @@
 import {createServer} from 'node:http'
 import {Db, gateway} from './db.ts'
 import {build} from './app.ts'
-import {amazonTag, linkTemplate} from './stores.ts'
+import {amazonTag, linkTemplate, ebayCampaign} from './stores.ts'
+import {similar} from './market.ts'
 
 // Secrets are read through a non-literal key so nothing inlines them.
 const env = (k: string) => process.env[k]
@@ -15,7 +16,9 @@ for (let attempt = 0; ; attempt++) {
 }
 
 // The site's own affiliate IDs. All optional: without them a Buy button is a plain store link.
-const house = {amazonTag: amazonTag(env('WARDROBE_AMAZON_TAG')) ?? undefined, walmartLink: linkTemplate(env('WARDROBE_WALMART_LINK')), targetLink: linkTemplate(env('WARDROBE_TARGET_LINK'))}
+const house = {amazonTag: amazonTag(env('WARDROBE_AMAZON_TAG')) ?? undefined, walmartLink: linkTemplate(env('WARDROBE_WALMART_LINK')), targetLink: linkTemplate(env('WARDROBE_TARGET_LINK')), ebayCampaign: ebayCampaign(env('WARDROBE_EBAY_CAMPAIGN'))}
+// eBay developer keys (optional): with them the compare page shows live eBay prices for similar items.
+const ebayKeys = env('EBAY_CLIENT_ID') && env('EBAY_CLIENT_SECRET') ? {id: env('EBAY_CLIENT_ID')!, secret: env('EBAY_CLIENT_SECRET')!} : undefined
 console.log('affiliate links:', Object.entries(house).filter(([, v]) => v).map(([k]) => k).join(', ') || 'none configured')
 
 // AI: c0mpute first, OpenAI or Anthropic when it fails or is slow (house rule), through the house package.
@@ -39,7 +42,7 @@ async function footer() {
   return html || foot.html
 }
 
-const app = build(db, {origin, house, ai, footer, adminKey: env('WARDROBE_ADMIN_KEY')})
+const app = build(db, {origin, house, ai, footer, similar: q => similar(q, ebayKeys), adminKey: env('WARDROBE_ADMIN_KEY')})
 createServer(async (req, res) => {
   try {
     let n = 0; const chunks: Buffer[] = []

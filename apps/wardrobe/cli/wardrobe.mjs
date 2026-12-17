@@ -6,7 +6,7 @@ import {homedir} from 'node:os'
 import {join, dirname} from 'node:path'
 import {createInterface} from 'node:readline'
 
-const VERSION = '0.1.1'
+const VERSION = '0.2.0'
 const file = process.env.WARDROBE_CONFIG || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wardrobe', 'config.json')
 const saved = await readFile(file, 'utf8').then(JSON.parse).catch(() => ({}))
 const base = (process.env.WARDROBE_URL || saved.url || 'https://wardrobe.pit.world').replace(/\/$/, '')
@@ -63,7 +63,7 @@ First time:
 Every day:
   wardrobe my-closet                   your wardrobes, views and buy clicks
   wardrobe create-wardrobe --title "Fall capsule"
-  wardrobe find-clothes --q "black ankle boots"        search links for Amazon, Walmart, Target (no key needed)
+  wardrobe find-clothes --q "black ankle boots"        search links for Amazon, Walmart, Target, eBay (no key needed)
   wardrobe add-item --wardrobe SLUG --url https://www.amazon.com/dp/B0EXAMPLE1 --title "Wool coat" --price 89
   wardrobe show-wardrobe --wardrobe SLUG
   wardrobe share-kit --wardrobe SLUG   the link, share links and embed code

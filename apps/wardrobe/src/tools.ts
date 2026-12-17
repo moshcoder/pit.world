@@ -1,4 +1,5 @@
-import {Fault, money, CATEGORIES, VISIBILITY} from './core.ts'
+import {Fault, money, uuid, CATEGORIES, VISIBILITY} from './core.ts'
+import type {Seen} from './market.ts'
 import type {Db} from './db.ts'
 import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type Affiliates, type Parsed} from './stores.ts'
 
@@ -7,7 +8,7 @@ import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type A
  * all call these by name, so they cannot drift apart.
  */
 export type Closet = {id: string; handle: string; name: string; bio: string | null; link: string | null; amazon_tag: string | null}
-export type Ctx = {db: Db; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>}
+export type Ctx = {db: Db; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>}
 export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
 
 const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
@@ -25,7 +26,7 @@ const parse = (url: unknown): Promise<Parsed> | Parsed => typeof url === 'string
 
 export function shape(c: {origin: string}, w: any) {
   const {amazon_tag, list, id, closet, hidden, curator_bio, ...rest} = w
-  return {...rest, url: `${c.origin}/w/${w.slug}`, ...(list ? {list: list.map((i: any) => ({...i, buy_url: `${c.origin}/go/${i.id}`}))} : {})}
+  return {...rest, url: `${c.origin}/w/${w.slug}`, ...(list ? {list: list.map((i: any) => ({...i, buy_url: `${c.origin}/go/${i.id}`, compare_url: `${c.origin}/compare/${i.id}`}))} : {})}
 }
 
 /** Everything a curator needs to promote one wardrobe. */
@@ -65,6 +66,26 @@ function draftOf(text: string, want: number) {
   return pieces.length >= 3 ? {title: str(d.title, 70), description: str(d.description, 300), pieces} : null
 }
 
+/** Words a store search does well with: the start of the title, without sizes in brackets or a trailing list. */
+export const searchWords = (title: string) => title.split(/[,(|]/)[0].trim().split(/\s+/).slice(0, 9).join(' ').slice(0, 90)
+
+/** Where a piece can be bought and for how much, from prices that are real: the curator's, and stores that state theirs. */
+export async function compare(c: Ctx, id: unknown) {
+  const i = await c.db.publicItem(uuid(id, 'item_id'))
+  if (!i) throw new Fault(404, 'No such piece, or its wardrobe is private.')
+  const q = searchWords(i.title)
+  const listed = [...(i.kind === 'idea' ? [] : [{store: i.store, price: i.price, url: `${c.origin}/go/${i.id}`, first: true}]), ...i.offers.map((o: any) => ({store: o.store, price: o.price, url: `${c.origin}/go/${i.id}?o=${o.id}`, first: false}))]
+    .map(o => ({...o, name: STORES[o.store as keyof typeof STORES]?.name ?? o.store})).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))
+  const priced = listed.filter(o => o.price != null)
+  return {
+    item: {id: i.id, title: i.title, brand: i.brand, image: i.image, swatch: i.swatch, kind: i.kind, currency: i.currency, wardrobe: i.slug, wardrobe_title: i.wardrobe_title, handle: i.handle, url: `${c.origin}/compare/${i.id}`},
+    cheapest: priced[0] ?? null, saving: priced.length > 1 ? Math.round((priced.at(-1)!.price - priced[0].price) * 100) / 100 : 0, listed,
+    searches: STORE_IDS.map(s => ({store: s, name: STORES[s].name, url: `${c.origin}/go/${i.id}?s=${s}`})),
+    similar: c.similar ? await c.similar(q).catch(() => []) : [],
+    note: 'Listed prices are what the curator saw when adding each store; similar items are other products with a price the seller states on its own page, not the same piece. Check the store for the current price.',
+  }
+}
+
 /** Wardrobes the AI is still filling in, by id, with when it started. */
 const drafting = new Map<string, number>()
 const isDrafting = (id: string) => { const t = drafting.get(id); if (t && Date.now() - t > 6e5) drafting.delete(id); return drafting.has(id) }
@@ -85,7 +106,7 @@ export const tools: Tool[] = [
     },
   },
   {
-    name: 'find_clothes', open: true, description: 'Search links for a piece of clothing at Amazon, Walmart and Target. Open one, pick the item you like, then add its product link with add_item.',
+    name: 'find_clothes', open: true, description: 'Search links for a piece of clothing at Amazon, Walmart, Target and eBay. Open one, pick the item you like, then add its product link with add_item.',
     properties: {q: S('What to look for, e.g. "women\'s black ankle boots"')}, required: ['q'],
     run: async (c, a) => {
       if (typeof a.q !== 'string' || !a.q.trim() || a.q.length > 120) throw new Fault(400, 'Say what to look for, in up to 120 characters.')
@@ -93,12 +114,16 @@ export const tools: Tool[] = [
     },
   },
   {
-    name: 'preview_link', open: true, description: 'Check a product link from Amazon, Walmart or Target before adding it: which store, its clean address, and the title, price and picture when the store lets us read them.',
+    name: 'preview_link', open: true, description: 'Check a product link from Amazon, Walmart, Target or eBay before adding it: which store, its clean address, and the title, price and picture when the store lets us read them.',
     properties: {url: S('The product page link')}, required: ['url'],
     run: async (c, a) => {
       const p = await parse(a.url), d = await lookup(p)
       return {...p, store_name: STORES[p.store].name, details: d, note: d ? undefined : `${STORES[p.store].name} did not let us read this page. Type the title and price yourself, or use the "Add to Wardrobe" browser button on the product page.`}
     },
+  },
+  {
+    name: 'compare_prices', open: true, description: 'Compare prices for one piece: every store the curator listed it at with the price they saw (cheapest first), a search for it at Amazon, Walmart, Target and eBay, and similar items from other stores that state a price.',
+    properties: {item_id: S('The item id (from get_wardrobe)')}, required: ['item_id'], run: (c, a) => compare(c, a.item_id),
   },
   {
     name: 'my_closet', description: 'Your closet: profile, every wardrobe with its item count and total price, and how many views and buy clicks you have had.',
@@ -138,7 +163,7 @@ export const tools: Tool[] = [
     run: async (c, a) => { const w = await c.db.mine(me(c), a.wardrobe); return {...shape(c, {...w, list: await c.db.items(w.id)}), drafting: isDrafting(w.id)} },
   },
   {
-    name: 'add_item', description: 'Add a piece of clothing to a wardrobe from its product page link at Amazon, Walmart or Target. The title, price and picture are read from the store when it allows; anything you pass wins.',
+    name: 'add_item', description: 'Add a piece of clothing to a wardrobe from its product page link at Amazon, Walmart, Target or eBay. The title, price and picture are read from the store when it allows; anything you pass wins.',
     properties: {wardrobe: WARDROBE, url: S('The product page link (a store app\'s share text works too)'), ...ITEM_FIELDS}, required: ['wardrobe', 'url'],
     run: async (c, {wardrobe, url, ...given}) => {
       const p = await parse(url)
@@ -155,14 +180,19 @@ export const tools: Tool[] = [
     run: (c, {wardrobe, ...a}) => addIdea(c, wardrobe, a),
   },
   {
-    name: 'draft_wardrobe', description: 'Have the AI start a wardrobe from a theme, e.g. "fall office capsule" or "beach wedding guest". It names the wardrobe and adds pieces as ideas (a color swatch and a store search each, spread over Amazon, Walmart and Target). No products, brands or prices are invented. Edit it afterwards like any wardrobe.',
-    properties: {theme: S('What the wardrobe is for, up to 120 characters'), pieces: N('How many pieces, 4 to 12; default 8'), visibility: S('public (default), unlisted or private', {enum: [...VISIBILITY]})}, required: ['theme'],
+    name: 'draft_wardrobe', description: 'Have the AI start a wardrobe from a theme, e.g. "fall office capsule" or "beach wedding guest". It names the wardrobe and adds pieces as ideas (a color swatch and a store search each, spread over Amazon, Walmart, Target and eBay). No products, brands or prices are invented. Edit it afterwards like any wardrobe.',
+    properties: {theme: S('What the wardrobe is for, up to 120 characters'), who: S('Who it is for', {enum: ['women', 'men', 'anyone']}), vibe: S('The style', {enum: ['low-key', 'stand-out', 'classic', 'sporty', 'streetwear']}),
+      budget: S('How much to spend', {enum: ['thrifty', 'mid-range', 'splurge']}), pieces: N('How many pieces, 4 to 12; default 8'), visibility: S('public (default), unlisted or private', {enum: [...VISIBILITY]})}, required: ['theme'],
     run: async (c, a) => {
       if (typeof a.theme !== 'string' || !a.theme.trim() || a.theme.length > 120) throw new Fault(400, 'Say what the wardrobe is for, in up to 120 characters.')
       if (!c.ai) throw new Fault(503, 'The AI stylist is not available right now. Start the wardrobe yourself with create_wardrobe.')
       const want = Math.min(Math.max(Math.round(Number(a.pieces)) || 8, 4), 12)
       // The model takes longer than the proxies in front of the app allow one request, so the wardrobe is made
       // now and filled in the background. Callers read it again (show_wardrobe) until drafting is false.
+      for (const [k, values] of [['who', ['women', 'men', 'anyone']], ['vibe', ['low-key', 'stand-out', 'classic', 'sporty', 'streetwear']], ['budget', ['thrifty', 'mid-range', 'splurge']]] as const)
+        if (a[k] !== undefined && a[k] !== '' && !(values as readonly string[]).includes(a[k])) throw new Fault(400, `${k} must be one of: ${values.join(', ')}.`)
+      const brief = [a.who && a.who !== 'anyone' ? `For ${a.who}.` : '', a.vibe ? `Style: ${{'low-key': 'low key, understated, nothing loud', 'stand-out': 'bold pieces that stand out', classic: 'classic and timeless', sporty: 'sporty and athletic', streetwear: 'streetwear'}[a.vibe as string]}.` : '',
+        a.budget ? `Budget: ${{thrifty: 'thrifty, basics that are usually cheap', 'mid-range': 'mid-range', splurge: 'worth spending on, premium materials'}[a.budget as string]}.` : ''].filter(Boolean).join(' ')
       const theme = a.theme.trim(), ai = c.ai, closet = me(c)
       const w = await c.db.createWardrobe(closet, {title: theme.slice(0, 70), description: 'The AI stylist is drafting this wardrobe…', visibility: a.visibility})
       drafting.set(w.id, Date.now())
@@ -171,7 +201,7 @@ export const tools: Tool[] = [
           let d = null
           for (let attempt = 0; attempt < 2 && !d; attempt++) {
             try {
-              const r = await ai(`You are a fashion stylist. Answer with one JSON object and nothing else, in this shape: {"title": "name of the wardrobe, up to 50 characters", "description": "one sentence on what it is for", "pieces": [{"title": "plain name of one garment or accessory, up to 50 characters", "category": "one of ${CATEGORIES.join(', ')}", "color": "color name", "hex": "#rrggbb of that color", "search": "3 to 6 words to search a store for it, with women's or men's when it matters", "note": "one short styling tip"}]}. Give exactly ${want} pieces that can be worn together as several outfits. Never name a brand, a store or a price.`, `Theme: ${theme}`, 1400)
+              const r = await ai(`You are a fashion stylist. Answer with one JSON object and nothing else, in this shape: {"title": "name of the wardrobe, up to 50 characters", "description": "one sentence on what it is for", "pieces": [{"title": "plain name of one garment or accessory, up to 50 characters", "category": "one of ${CATEGORIES.join(', ')}", "color": "color name", "hex": "#rrggbb of that color", "search": "3 to 6 words to search a store for it, with women's or men's when it matters", "note": "one short styling tip"}]}. Give exactly ${want} pieces that can be worn together as several outfits. Never name a brand, a store or a price.`, `Theme: ${theme}${brief ? '\n' + brief : ''}`, 1400)
               d = draftOf(r.text, want)
             } catch (e) { console.error('draft failed', e) }
           }
@@ -189,6 +219,15 @@ export const tools: Tool[] = [
     name: 'update_item', description: 'Change an item: its title, price, picture, category, size, color, note or place in the list (position 1 is first).',
     properties: {item_id: S('The item id'), ...ITEM_FIELDS, position: N('Place in the wardrobe; 1 is first')}, required: ['item_id'],
     run: (c, {item_id, ...rest}) => c.db.updateItem(me(c), item_id, rest),
+  },
+  {
+    name: 'add_store', description: 'List the same piece at another store, with the price you saw there, so shoppers can compare. Paste that store\'s product page link (Amazon, Walmart, Target or eBay).',
+    properties: {item_id: S('The item id'), url: S('The product page link at the other store'), price: N('Price there in US dollars')}, required: ['item_id', 'url'],
+    run: async (c, a) => c.db.addOffer(me(c), a.item_id, await parse(a.url), a.price),
+  },
+  {
+    name: 'remove_store', description: 'Take one of the other stores off a piece.', properties: {offer_id: S('The id of the store link, from show_wardrobe (offers)')}, required: ['offer_id'],
+    run: (c, a) => c.db.removeOffer(me(c), a.offer_id),
   },
   {
     name: 'reorder_items', description: 'Put the items of a wardrobe in a new order.',
@@ -235,7 +274,7 @@ export const tools: Tool[] = [
 ]
 
 const byName = new Map(tools.map(t => [t.name, t]))
-export const READ_ONLY = /^(explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
+export const READ_ONLY = /^(compare_prices|explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
 export const describe = () => tools.map(t => ({name: t.name, description: t.description, needsKey: !t.open, inputSchema: {type: 'object', properties: t.properties, required: t.required, additionalProperties: false}}))
 
 export async function call(c: Ctx, name: unknown, args: unknown) {

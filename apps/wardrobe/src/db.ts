@@ -62,6 +62,10 @@ export class Db {
     // An idea is a piece without an exact product yet: it opens a store search and shows a color swatch instead of a photo.
     await this.run("ALTER TABLE wd_items ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'product'")
     await this.run('ALTER TABLE wd_items ADD COLUMN IF NOT EXISTS swatch text')
+    // The same piece at another store, with the price the curator saw there: what the compare page is built from.
+    await this.run(`CREATE TABLE IF NOT EXISTS wd_offers (id uuid PRIMARY KEY, item uuid NOT NULL REFERENCES wd_items(id) ON DELETE CASCADE,
+      closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE, store text NOT NULL, url text NOT NULL, price numeric(10,2),
+      clicks int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (item, url))`)
     // A wardrobe as every page and tool reads it: its own columns, its counts, its first four pictures, and who made it.
     await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_list AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
       (SELECT count(*) FROM wd_items i WHERE i.wardrobe = w.id)::int AS items,
@@ -135,7 +139,43 @@ export class Db {
   }
 
   // Items.
-  async items(wardrobe: string) { return this.run(`SELECT ${ITEM} FROM wd_items WHERE wardrobe = $1 ORDER BY position, created_at`, [wardrobe]) }
+  async items(wardrobe: string) {
+    const list = await this.run(`SELECT ${ITEM} FROM wd_items WHERE wardrobe = $1 ORDER BY position, created_at`, [wardrobe])
+    if (!list.length) return list
+    const offers = await this.run('SELECT o.id, o.item, o.store, o.url, o.price::float8 AS price, o.clicks FROM wd_offers o JOIN wd_items i ON i.id = o.item WHERE i.wardrobe = $1 ORDER BY o.price NULLS LAST, o.created_at', [wardrobe])
+    return list.map(i => ({...i, offers: offers.filter(o => o.item === i.id).map(({item, ...o}) => o)}))
+  }
+  async addOffer(closet: string, itemId: unknown, p: Parsed, price: unknown) {
+    const [item] = await this.run('SELECT id, url, kind FROM wd_items WHERE id = $1 AND closet = $2', [uuid(itemId, 'item_id'), closet])
+    if (!item) throw new Fault(404, 'No item with that id in your closet.')
+    if (item.url === p.url) throw new Fault(409, 'That is the link the piece already has. Add the same piece at a different store.')
+    const amount = price === undefined || price === null || price === '' ? null : cleanPrice(price)
+    if (amount === undefined) throw new Fault(400, 'price must be a number above zero, e.g. 39.99.')
+    const [{n}] = await this.run('SELECT count(*)::int AS n FROM wd_offers WHERE item = $1', [item.id])
+    if (n >= 8) throw new Fault(409, 'A piece can list up to 8 other stores.')
+    const id = uid()
+    const rows = await this.run('INSERT INTO wd_offers(id, item, closet, store, url, price) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (item, url) DO NOTHING RETURNING id', [id, item.id, closet, p.store, p.url, amount])
+    if (!rows.length) throw new Fault(409, 'That store link is already listed for this piece.')
+    return {id, item_id: item.id, store: p.store, url: p.url, price: amount}
+  }
+  async removeOffer(closet: string, id: unknown) {
+    const rows = await this.run('DELETE FROM wd_offers WHERE id = $1 AND closet = $2 RETURNING id', [uuid(id, 'offer_id'), closet])
+    if (!rows.length) throw new Fault(404, 'No store link with that id in your closet.')
+    return {deleted: rows[0].id}
+  }
+  /** One piece anyone may see, with where else it is sold. */
+  async publicItem(id: string) {
+    const [i] = await this.run(`SELECT i.id, i.store, i.url, i.title, i.brand, i.price::float8 AS price, i.currency, i.image, i.category, i.color, i.kind, i.swatch,
+      w.slug, w.title AS wardrobe_title, w.handle, w.amazon_tag FROM wd_items i JOIN wd_wardrobe_list w ON w.id = i.wardrobe
+      WHERE i.id = $1 AND w.visibility <> 'private' AND NOT w.hidden`, [uuid(id)])
+    if (!i) return null
+    return {...i, offers: await this.run('SELECT id, store, url, price::float8 AS price FROM wd_offers WHERE item = $1 ORDER BY price NULLS LAST, created_at', [i.id])}
+  }
+  async clickOffer(itemId: string, offerId: string, count = true) {
+    const [row] = await this.run(`UPDATE wd_offers o SET clicks = o.clicks + $3::int FROM wd_items i, wd_wardrobe_list w
+      WHERE o.id = $1 AND o.item = $2 AND i.id = o.item AND w.id = i.wardrobe AND w.visibility <> 'private' AND NOT w.hidden RETURNING o.store, o.url, w.amazon_tag`, [uuid(offerId), uuid(itemId), count ? 1 : 0])
+    return row ?? null
+  }
   private fields(a: Record<string, unknown>) {
     const price = a.price === undefined ? undefined : a.price === null || a.price === '' ? null : cleanPrice(a.price)
     if (a.price !== undefined && a.price !== null && a.price !== '' && price === undefined) throw new Fault(400, 'price must be a number above zero, e.g. 39.99.')
@@ -227,7 +267,7 @@ export class Db {
   /** The item a shopper clicked, if its wardrobe can be seen. Counts the click. */
   async click(id: string, count = true) {
     const [row] = await this.run(`UPDATE wd_items i SET clicks = i.clicks + $2::int FROM wd_wardrobes w, wd_closets c
-      WHERE i.id = $1 AND w.id = i.wardrobe AND c.id = i.closet AND w.visibility <> 'private' AND NOT c.hidden RETURNING i.store, i.url, c.amazon_tag`, [uuid(id), count ? 1 : 0])
+      WHERE i.id = $1 AND w.id = i.wardrobe AND c.id = i.closet AND w.visibility <> 'private' AND NOT c.hidden RETURNING i.store, i.url, i.title, c.amazon_tag`, [uuid(id), count ? 1 : 0])
     return row ?? null
   }
   async stats(closet: string) {
