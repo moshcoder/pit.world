@@ -174,7 +174,7 @@ export function build(db: Db, o: Options) {
     if (!o.adminKey || !timingSafeEqual(given, want)) throw new Fault(403, 'Not allowed.')
     const w = await db.publicWardrobe(String((await body(c)).slug ?? ''))
     if (!w) throw new Fault(404, 'No public wardrobe with that slug.')
-    return c.json(await matchProducts({...(await ctx(c)), closet: null}, w.closet, w.id))
+    return c.json(await matchProducts({db, social, accounts, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: null}, w.closet, w.id))
   })
   app.post('/api/v1/admin/hide', async c => {
     const given = Buffer.from(sha(c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ?? '')), want = Buffer.from(sha(o.adminKey ?? ''))

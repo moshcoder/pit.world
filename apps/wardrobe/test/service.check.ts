@@ -304,7 +304,7 @@ test('store data APIs: real products to search and add, kept so a question is pa
   for (let i = 0; i < 100; i++) { matched = (await tool('show_wardrobe', {wardrobe: four.slug}, k)).result; if (!matched.drafting) break; await new Promise(ok => setTimeout(ok, 20)) }
   assert.deepEqual(matched.list.map((i: any) => [i.kind, i.store, i.price, Boolean(i.image)]), [['product', 'amazon', 79.99, true], ['product', 'target', 8, false]])
   assert.equal(matched.list[0].swatch, null); assert.equal((await tool('match_products', {wardrobe: four.slug}, k)).result.started, false)
-  assert.equal((await req('/api/v1/admin/match', {body: {slug: four.slug}, key: 'nope'})).status, 403)
+  assert.equal((await req('/api/v1/admin/match', {body: {slug: four.slug}, key: 'nope'})).status, 403); assert.equal((await req('/api/v1/admin/match', {body: {slug: four.slug}, key: 'admin-secret'})).status, 200, 'the admin key is not mistaken for a closet key')
   await tool('delete_wardrobe', {wardrobe: four.slug}, k)
   // The stylist's pieces become real products where a store can be asked.
   const started = (await tool('draft_wardrobe', {theme: 'beach wedding guest', pieces: 4, visibility: 'private'}, k)).result
