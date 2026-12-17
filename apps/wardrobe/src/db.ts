@@ -66,6 +66,8 @@ export class Db {
     await this.run(`CREATE TABLE IF NOT EXISTS wd_offers (id uuid PRIMARY KEY, item uuid NOT NULL REFERENCES wd_items(id) ON DELETE CASCADE,
       closet uuid NOT NULL REFERENCES wd_closets(id) ON DELETE CASCADE, store text NOT NULL, url text NOT NULL, price numeric(10,2),
       clicks int NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (item, url))`)
+    // Answers from the paid product-data APIs, kept so the same question is not paid for twice.
+    await this.run('CREATE TABLE IF NOT EXISTS wd_cache (key text PRIMARY KEY, body text NOT NULL, at timestamptz NOT NULL DEFAULT now())')
     // A wardrobe as every page and tool reads it: its own columns, its counts, its first four pictures, and who made it.
     await this.run(`CREATE OR REPLACE VIEW wd_wardrobe_list AS SELECT w.id, w.closet, w.slug, w.title, w.description, w.visibility, w.views, w.created_at, w.updated_at,
       (SELECT count(*) FROM wd_items i WHERE i.wardrobe = w.id)::int AS items,
@@ -74,6 +76,14 @@ export class Db {
       (SELECT string_agg(x.shot, ' ') FROM (SELECT coalesce(i.image, i.swatch) AS shot FROM wd_items i WHERE i.wardrobe = w.id AND coalesce(i.image, i.swatch) IS NOT NULL ORDER BY i.position, i.created_at LIMIT 4) x) AS covers,
       c.handle, c.name AS curator, c.bio AS curator_bio, c.amazon_tag, c.hidden
       FROM wd_wardrobes w JOIN wd_closets c ON c.id = w.closet`)
+  }
+
+  async cacheGet(key: string, maxAgeHours: number): Promise<string | null> {
+    const [row] = await this.run("SELECT body FROM wd_cache WHERE key = $1 AND at > now() - ($2::int * interval '1 hour')", [key, Math.round(maxAgeHours)])
+    return row?.body ?? null
+  }
+  async cacheSet(key: string, body: string) {
+    await this.run('INSERT INTO wd_cache(key, body) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET body = excluded.body, at = now()', [key, body])
   }
 
   // Closets. The key is shown once; only its hash is kept.

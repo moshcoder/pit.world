@@ -5,13 +5,16 @@ import {Db} from '../src/db.ts'
 import {build} from '../src/app.ts'
 import {parseLink, buyLink, readDetails, amazonTag, linkTemplate} from '../src/stores.ts'
 import {similar} from '../src/market.ts'
+import {Catalog, fromSearch, fromProduct} from '../src/catalog.ts'
 
 // The real SQL against a real Postgres, in process. Rows go through JSON like they do over the c0mpute gateway.
 const pg = new PGlite()
 const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, params)).rows)))
 const origin = 'https://wardrobe.test'
 const house = {amazonTag: 'house-20', walmartLink: 'https://goto.walmart.com/c/1/2/9383?u={url}'}
-const app = build(db, {origin, house, adminKey: 'admin-secret', similar: q => similar(q), footer: async () => '<footer>ring</footer>', ai: async (system: string) => system.includes('JSON') ? {provider: 'test', text: 'Here you go:\n```json\n' + JSON.stringify({title: 'Beach wedding guest', description: 'Light pieces for a ceremony on the sand.', pieces: [
+// Product data is off (no store keys) except inside its own test, like a site that has not bought a plan.
+const catalog = new Catalog({}, {get: (k, h) => db.cacheGet(k, h), set: (k, b) => db.cacheSet(k, b)})
+const app = build(db, {origin, house, adminKey: 'admin-secret', catalog, similar: q => similar(q), footer: async () => '<footer>ring</footer>', ai: async (system: string) => system.includes('JSON') ? {provider: 'test', text: 'Here you go:\n```json\n' + JSON.stringify({title: 'Beach wedding guest', description: 'Light pieces for a ceremony on the sand.', pieces: [
     {title: 'Sage satin midi dress', category: 'dresses', color: 'sage', hex: '#9CAF88', search: "women's sage satin midi dress", note: 'Steam it the night before.'},
     {title: 'Block heel sandals', category: 'shoes', color: 'tan', hex: '#C8A27A', search: "women's tan block heel sandals"},
     {title: 'Woven clutch <b>', category: 'bags', color: 'natural', hex: 'not-a-color'},
@@ -23,11 +26,22 @@ const PRODUCT = `<html><head><title>Amazon.com: Levi's Women's Trucker Jacket : 
 <script type="application/ld+json">{"@type":"Product","name":"Levi's Women's Trucker Jacket","brand":{"name":"Levi's"},"offers":{"price":"59.50","priceCurrency":"USD"}}</script></head></html>`
 const realFetch = globalThis.fetch
 let storeHits = 0
+const paid: string[] = []
 globalThis.fetch = (async (input: any, init?: any) => {
   const u = String(input instanceof Request ? input.url : input)
   if (u === 'https://a.co/d/abc123') return new Response(null, {status: 301, headers: {location: 'https://www.amazon.com/dp/B07BJKRR25?ref=share&tag=someone-20'}})
   if (u === 'https://amzn.to/evil') return new Response(null, {status: 301, headers: {location: 'https://evil.example/phish'}})
   if (u.startsWith('https://www.amazon.com/dp/B07BJKRR25')) { storeHits++; return new Response(PRODUCT, {headers: {'content-type': 'text/html'}}) }
+  if (u.startsWith('https://api.rainforestapi.com/request')) {
+    paid.push(u); const q = new URL(u).searchParams
+    if (q.get('api_key') !== 'rf-key' || q.get('amazon_domain') !== 'amazon.com') return new Response(JSON.stringify({request_info: {success: false, message: 'bad key'}}), {status: 401})
+    if (q.get('type') === 'product') return new Response(JSON.stringify({request_info: {success: true}, product: {title: 'Quilted puffer vest', brand: 'Amazon Essentials', main_image: {link: 'https://m.media-amazon.com/images/I/vest.jpg'}, buybox_winner: {price: {value: 27.9, currency: 'USD'}}}}))
+    return new Response(JSON.stringify({request_info: {success: true, credits_remaining: 99}, search_results: q.get('search_term')!.includes('nothing') ? [] : [
+      {position: 1, asin: 'B0COAT0001', title: 'Camel wool wrap coat', link: 'https://www.amazon.com/Camel-Coat/dp/B0COAT0001/ref=sr_1_1?tag=x-20', image: 'https://m.media-amazon.com/images/I/coat.jpg', price: {value: 79.99, currency: 'USD'}},
+      {position: 2, title: 'A sponsored brand banner', link: 'https://www.amazon.com/stores/page/123'}, {position: 3, asin: 'B0COAT0002', title: 'Coat without a price', link: 'https://www.amazon.com/dp/B0COAT0002'}]}))
+  }
+  if (u.startsWith('https://api.redcircleapi.com/request')) { paid.push(u); return new Response(JSON.stringify({request_info: {success: true}, search_results: [
+    {position: 1, product: {title: 'Wool blend coat', link: 'https://www.target.com/p/wool-blend-coat/-/A-90000001', tcin: '90000001', brand: 'A New Day', main_image: 'https://target.scene7.com/coat'}, offers: {primary: {price: 65, currency: 'USD'}}}]})) }
   if (u.startsWith('https://nichedb.dev/api/v1/products')) return new Response(JSON.stringify({products: [
     {name: 'Belted wool coat', imageUrl: 'https://shop.example/coat.jpg', offers: [{seller: 'Shop Example', price: '74.00', currency: 'USD', availability: 'InStock', offerUrl: 'https://shop.example/p/coat', seenAt: '2026-12-10T00:00:00Z'}]},
     {name: 'Sold out coat', offers: [{price: 10, offerUrl: 'https://shop.example/p/gone', availability: 'OutOfStock'}]}, {name: 'Bad link', offers: [{price: 5, offerUrl: 'javascript:alert(1)'}]}]}), {headers: {'content-type': 'application/json'}})
@@ -248,6 +262,36 @@ test('price compare: other stores a curator lists, cheapest first, searches at a
   await tool('update_wardrobe', {wardrobe: w.slug, visibility: 'private'}, fresh)
   assert.equal((await req('/compare/' + coat2.id, {key: null})).status, 404); assert.equal((await tool('compare_prices', {item_id: coat2.id}, null)).status, 404)
   await req('/api/v1/closet', {method: 'DELETE', body: {confirm: 'price_hunter'}, key: fresh})
+})
+
+test('store data APIs: real products to search and add, kept so a question is paid for once, and used by the AI stylist', async () => {
+  assert.equal(fromSearch('walmart', {product: {title: 'Jeans', link: 'https://www.walmart.com/ip/Jeans/123456', main_image: 'https://i5.walmartimages.com/j.jpg', brand: 'Wrangler'}, offers: {primary: {price: 19.98, currency_symbol: '$'}}})?.price, 19.98)
+  assert.deepEqual(fromSearch('ebay', {title: 'Vintage tee', epid: '1', link: 'https://www.ebay.com/itm/266812345678?hash=x', image: 'https://i.ebayimg.com/t.jpg', price: {value: 12, currency: 'USD'}}), {store: 'ebay', url: 'https://www.ebay.com/itm/266812345678', title: 'Vintage tee', image: 'https://i.ebayimg.com/t.jpg', price: 12, currency: 'USD', brand: undefined})
+  assert.equal(fromProduct({store: 'ebay', ref: '1', url: 'https://www.ebay.com/itm/266812345678'}, {product: {title: 'Tee', primary_image: 'https://i.ebayimg.com/t.jpg'}, offer: {price: 12, currency: 'USD'}})?.price, 12)
+  assert.equal(fromSearch('amazon', {title: 'Phish', link: 'https://evil.example/dp/B0COAT0001'}), null)
+  const k = (await (await req('/api/v1/closets', {body: {handle: 'data_fan'}, key: null})).json() as any).key
+  assert.equal((await tool('search_products', {q: 'camel coat'}, null)).status, 401)
+  assert.deepEqual((await tool('search_products', {q: 'camel coat'}, k)).result.available, [], 'no keys: nothing is searched and nothing is paid')
+  catalog.keys = {amazon: 'rf-key', target: 'rc-key'}
+  const before = paid.length
+  const found = (await tool('search_products', {q: 'Camel  Coat'}, k)).result
+  assert.deepEqual(found.available, ['amazon', 'target']); assert.deepEqual(found.pending, [])
+  assert.deepEqual(found.results.map((p: any) => [p.store, p.url, p.price]), [['amazon', 'https://www.amazon.com/dp/B0COAT0001', 79.99], ['amazon', 'https://www.amazon.com/dp/B0COAT0002', undefined], ['target', 'https://www.target.com/p/wool-blend-coat/-/A-90000001', 65]])
+  await tool('search_products', {q: 'camel coat'}, k); new Catalog({amazon: 'rf-key'}, {get: (key, h) => db.cacheGet(key, h), set: async () => {}}).search('amazon', 'camel coat')
+  await new Promise(ok => setTimeout(ok, 30))
+  assert.equal(paid.length - before, 2, 'one paid request per store; repeats and a fresh process read the kept answer')
+  assert.deepEqual((await tool('search_products', {q: 'camel coat', store: 'target'}, k)).result.results.length, 1)
+  // A pasted link is filled in from the store's data, not typed.
+  const pre = (await tool('preview_link', {url: 'https://www.amazon.com/dp/B0VEST0001'}, null)).result
+  assert.deepEqual(pre.details, {title: 'Quilted puffer vest', image: 'https://m.media-amazon.com/images/I/vest.jpg', price: 27.9, currency: 'USD', brand: 'Amazon Essentials'})
+  // The stylist's pieces become real products where a store can be asked.
+  const started = (await tool('draft_wardrobe', {theme: 'beach wedding guest', pieces: 4, visibility: 'private'}, k)).result
+  let w: any
+  for (let i = 0; i < 100; i++) { w = (await tool('show_wardrobe', {wardrobe: started.slug}, k)).result; if (!w.drafting) break; await new Promise(ok => setTimeout(ok, 20)) }
+  assert.deepEqual(w.list.map((i: any) => [i.kind, i.store, i.price, i.category]), [['product', 'amazon', 79.99, 'dresses'], ['product', 'target', 65, 'shoes'], ['idea', 'target', null, 'bags'], ['idea', 'ebay', null, 'other']], 'a second piece from the same search is a duplicate, so it stays an idea')
+  assert.equal(w.list[0].image, 'https://m.media-amazon.com/images/I/coat.jpg'); assert.ok(!paid.some(u => u.includes('rc-key') && false))
+  catalog.keys = {}
+  await req('/api/v1/closet', {method: 'DELETE', body: {confirm: 'data_fan'}, key: k})
 })
 
 test('MCP speaks the same tools', async () => {

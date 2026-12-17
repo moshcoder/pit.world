@@ -1,5 +1,6 @@
 import {Fault, money, uuid, CATEGORIES, VISIBILITY} from './core.ts'
 import type {Seen} from './market.ts'
+import type {Catalog, Product} from './catalog.ts'
 import type {Db} from './db.ts'
 import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type Affiliates, type Parsed} from './stores.ts'
 
@@ -8,7 +9,7 @@ import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type A
  * all call these by name, so they cannot drift apart.
  */
 export type Closet = {id: string; handle: string; name: string; bio: string | null; link: string | null; amazon_tag: string | null}
-export type Ctx = {db: Db; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>}
+export type Ctx = {db: Db; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>; similar?: (q: string) => Promise<Seen[]>; catalog?: Catalog}
 export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
 
 const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
@@ -46,6 +47,11 @@ export function shareKit(origin: string, w: {slug: string; title: string; items:
   }
 }
 
+/** What a product page says about itself: from the store's data API when the site has a key for that store, else one link-preview request. */
+async function details(c: Ctx, p: Parsed) {
+  if (c.catalog?.has(p.store)) { const d = await c.catalog.product(p); if (d) return {title: d.title, image: d.image, price: d.price, currency: d.currency, brand: d.brand} }
+  return lookup(p)
+}
 const STORE_IDS = Object.keys(STORES) as (keyof typeof STORES)[]
 export const hex = (v: unknown) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : null
 async function addIdea(c: Ctx, wardrobe: unknown, a: any) {
@@ -114,10 +120,22 @@ export const tools: Tool[] = [
     },
   },
   {
+    name: 'search_products', description: 'Search the stores for real products, with photo, price and link, to add to a wardrobe with add_item. Only stores the site has a product-data key for are searched (see "available"); when "pending" lists a store, its answer is still coming: call again in a few seconds. With no store available, use find_clothes for search links instead.',
+    properties: {q: S('What to look for, e.g. "women\'s camel wool coat"'), store: S('Only this store', {enum: ['amazon', 'walmart', 'target', 'ebay']})}, required: ['q'],
+    run: async (c, a) => {
+      if (typeof a.q !== 'string' || !a.q.trim() || a.q.length > 120) throw new Fault(400, 'Say what to look for, in up to 120 characters.')
+      if (a.store && !STORE_IDS.includes(a.store)) throw new Fault(400, 'store must be amazon, walmart, target or ebay.')
+      const available = c.catalog?.stores() ?? [], ask = available.filter(s => !a.store || s === a.store)
+      const answers = await Promise.all(ask.map(s => c.catalog!.search(s, a.q)))
+      return {q: a.q.trim(), available, pending: ask.filter((_, i) => answers[i] === undefined), results: answers.flatMap(r => r ?? []),
+        note: available.length ? undefined : 'Product search is not switched on for any store yet. Use find_clothes for search links, then add_item with the product link.'}
+    },
+  },
+  {
     name: 'preview_link', open: true, description: 'Check a product link from Amazon, Walmart, Target or eBay before adding it: which store, its clean address, and the title, price and picture when the store lets us read them.',
     properties: {url: S('The product page link')}, required: ['url'],
     run: async (c, a) => {
-      const p = await parse(a.url), d = await lookup(p)
+      const p = await parse(a.url), d = await details(c, p)
       return {...p, store_name: STORES[p.store].name, details: d, note: d ? undefined : `${STORES[p.store].name} did not let us read this page. Type the title and price yourself, or use the "Add to Wardrobe" browser button on the product page.`}
     },
   },
@@ -168,7 +186,7 @@ export const tools: Tool[] = [
     run: async (c, {wardrobe, url, ...given}) => {
       const p = await parse(url)
       // Only ask the store when something is missing.
-      const d = given.title && given.image && given.price !== undefined ? null : await lookup(p)
+      const d = given.title && given.image && given.price !== undefined ? null : await details(c, p)
       const item = await c.db.addItem(me(c), wardrobe, p, {title: d?.title, brand: d?.brand, price: d?.price, image: d?.image, currency: d?.currency, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== ''))})
       return {...item, buy_url: `${c.origin}/go/${item.id}`, missing: ['image', 'price'].filter(k => item[k] == null)}
     },
@@ -208,7 +226,20 @@ export const tools: Tool[] = [
           // Nothing usable: remove the empty wardrobe, so the caller's next read says so (404).
           if (!d) { await c.db.deleteWardrobe(closet, w.id); return }
           let n = 0
-          for (const p of d.pieces) { try { await addIdea(c, w.id, {...p, store: STORE_IDS[n % STORE_IDS.length]}); n++ } catch (e) { if (!(e instanceof Fault)) throw e } }
+          const live = c.catalog?.stores() ?? []
+          const used = new Set<string>() // one product per piece: a second piece that finds the same thing stays an idea
+          for (const p of d.pieces) {
+            const store = STORE_IDS[n % STORE_IDS.length]
+            try {
+              // With a product-data key the piece becomes a real product with a photo and a price; otherwise it stays an idea.
+              const from = live.length ? (live.includes(store) ? store : live[n % live.length]) : null
+              const found: Product | undefined = from ? ((await c.catalog!.search(from, p.search ?? p.title, 45000)) ?? []).find(x => x.image && x.price && !used.has(x.url)) : undefined
+              if (found) used.add(found.url)
+              if (found) await c.db.addItem(closet, w.id, parseLink(found.url), {title: found.title, price: found.price, image: found.image, brand: found.brand, currency: found.currency, category: p.category, color: p.color, note: p.note})
+              else await addIdea(c, w.id, {...p, store})
+              n++
+            } catch (e) { if (!(e instanceof Fault)) throw e }
+          }
           await c.db.updateWardrobe(closet, w.id, {title: d.title ?? theme.slice(0, 70), description: d.description ?? ''})
         } catch (e) { console.error('draft failed', e) } finally { drafting.delete(w.id) }
       })()
@@ -274,7 +305,7 @@ export const tools: Tool[] = [
 ]
 
 const byName = new Map(tools.map(t => [t.name, t]))
-export const READ_ONLY = /^(compare_prices|explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
+export const READ_ONLY = /^(search_products|compare_prices|explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
 export const describe = () => tools.map(t => ({name: t.name, description: t.description, needsKey: !t.open, inputSchema: {type: 'object', properties: t.properties, required: t.required, additionalProperties: false}}))
 
 export async function call(c: Ctx, name: unknown, args: unknown) {

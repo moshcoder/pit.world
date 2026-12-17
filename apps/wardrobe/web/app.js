@@ -150,12 +150,21 @@ async function wardrobeView(slug, tab = 'pieces') {
     paste.querySelector('input').value = ''
   })
   const results = h('div.cluster')
+  let added = false
   const find = submit(h('form.card.stack', {'data-space': 'sm'}, h('h2', 'Find clothes'),
     field('What are you looking for?', h('input', {name: 'q', required: true, maxLength: 120, placeholder: "women's black ankle boots"})),
     h('div.cluster', h('button', {'data-variant': 'secondary'}, 'Search the stores')), results,
     h('p.muted.small', 'Each store opens in a new tab. When you find the one, copy its link and paste it on the left. ', h('a', {href: '/help#links', target: '_blank'}, 'Faster ways to add'))), async v => {
     const r = await tool('find_clothes', {q: v.q})
-    results.replaceChildren(...r.stores.map(s => h('a.button', {href: s.href, target: '_blank', rel: 'noopener sponsored', 'data-size': 'sm'}, 'Search ' + s.name)))
+    const links = r.stores.map(s => h('a.button', {href: s.href, target: '_blank', rel: 'noopener sponsored', 'data-size': 'sm', 'data-variant': 'secondary'}, 'Search ' + s.name))
+    results.replaceChildren(...links)
+    // Where the site has product data for a store, show real products to add in one press. The answer can take a few seconds.
+    let found = await tool('search_products', {q: v.q}).catch(() => null)
+    for (let i = 0; found?.pending.length && i < 8; i++) { await new Promise(ok => setTimeout(ok, 3000)); found = await tool('search_products', {q: v.q}).catch(() => found) }
+    if (found?.results.length) results.replaceChildren(h('ul.tiles.w-full', found.results.map(p => {
+      const add = button('Add', guard(async () => { add.disabled = true; await tool('add_item', {wardrobe: w.slug, url: p.url, title: p.title, price: p.price, image: p.image, brand: p.brand}); add.textContent = 'Added'; added = true }))
+      return h('li.tile', h('a.thumb', {href: p.url, target: '_blank', rel: 'noopener'}, img(p.image)), h('div.stack', {'data-space': 'sm'}, h('h3', p.title), h('p.muted.small', [STORE[p.store], usd(p.price), p.brand].filter(Boolean).join(' · '))), h('div.acts', add))
+    })), h('div.cluster', button('Show my wardrobe', () => again('pieces'), 'secondary'), ...links))
   })
 
   const move = (i, by) => guard(async () => {

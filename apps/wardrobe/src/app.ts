@@ -21,7 +21,7 @@ const VENDOR: Record<string, Record<string, string>> = {
   modern: Object.fromEntries(['modern.css', 'functions.css'].map(f => [f, '@profullstack/modern-css/' + f])),
 }
 
-export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; footer?: () => Promise<string>}
+export type Options = {origin: string; house?: Affiliates; adminKey?: string; ai?: Ctx['ai']; similar?: Ctx['similar']; catalog?: Ctx['catalog']; footer?: () => Promise<string>}
 
 export function build(db: Db, o: Options) {
   const app = new Hono(), house = o.house ?? {}
@@ -40,7 +40,7 @@ export function build(db: Db, o: Options) {
     seen.set(key, {at: Date.now(), closet})
     return closet
   }
-  const ctx = async (c: any): Promise<Ctx> => ({db, origin: o.origin, house, ai: o.ai, similar: o.similar, closet: await closetOf(c.req.header('authorization'))})
+  const ctx = async (c: any): Promise<Ctx> => ({db, origin: o.origin, house, ai: o.ai, similar: o.similar, catalog: o.catalog, closet: await closetOf(c.req.header('authorization'))})
   const body = async (c: any) => {
     if (!c.req.header('content-type')?.toLowerCase().startsWith('application/json')) throw new Fault(415, 'Send application/json.')
     try { const v = await c.req.json(); if (!v || typeof v !== 'object' || Array.isArray(v)) throw 0; return v } catch { throw new Fault(400, 'Send a JSON object.') }
@@ -98,7 +98,7 @@ export function build(db: Db, o: Options) {
   app.get('/api/v1/tools', c => c.json({tools: describe()}))
   app.post('/api/v1/tools/:name', async c => {
     const name = c.req.param('name')
-    if ((name === 'preview_link' || name === 'add_item') && !allowLookup(ip(c))) throw new Fault(429, 'That is a lot of links in one hour. Give it a little while.')
+    if ((name === 'preview_link' || name === 'add_item' || name === 'search_products') && !allowLookup(ip(c))) throw new Fault(429, 'That is a lot of links in one hour. Give it a little while.')
     if ((name === 'write_caption' || name === 'draft_wardrobe') && !allowAi(ip(c))) throw new Fault(429, 'That is a lot of AI drafts in one hour. Give it a little while.')
     const x = await ctx(c), result = await call(x, name, await body(c))
     if (name === 'update_closet') seen.clear()

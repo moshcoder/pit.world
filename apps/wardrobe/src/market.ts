@@ -3,7 +3,7 @@
  * server read their prices, so these come from two places that do: the open product graph at nichedb.dev
  * (what stores state in their own product pages) and, when the site has developer keys, eBay's Browse API.
  */
-export type Seen = {source: 'nichedb' | 'ebay'; seller: string; title: string; price: number; currency: string; url: string; image?: string; seen?: string}
+export type Seen = {source: 'nichedb' | 'ebay' | 'store'; seller: string; title: string; price: number; currency: string; url: string; image?: string; seen?: string}
 export type Ebay = {id: string; secret: string}
 
 const cache = new Map<string, {at: number; v: Seen[]}>()
