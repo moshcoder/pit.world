@@ -1,0 +1,189 @@
+import {Fault, money, CATEGORIES, VISIBILITY} from './core.ts'
+import type {Db} from './db.ts'
+import {parseLink, expand, isShort, lookup, buyLink, searchLinks, STORES, type Affiliates, type Parsed} from './stores.ts'
+
+/**
+ * Every action the app can take, defined once. The HTTP API, the MCP endpoint, the CLI and the web app
+ * all call these by name, so they cannot drift apart.
+ */
+export type Closet = {id: string; handle: string; name: string; bio: string | null; link: string | null; amazon_tag: string | null}
+export type Ctx = {db: Db; closet: Closet | null; origin: string; house: Affiliates; ai?: (system: string, user: string, maxTokens?: number) => Promise<{text: string; provider: string}>}
+export type Tool = {name: string; description: string; open?: boolean; properties: Record<string, any>; required: string[]; run: (c: Ctx, a: any) => Promise<unknown>}
+
+const S = (description: string, extra = {}) => ({type: 'string', description, ...extra})
+const N = (description: string) => ({type: 'number', description})
+const me = (c: Ctx) => c.closet!.id
+const WARDROBE = S('Which wardrobe: its slug (the last part of its link)')
+const ITEM_FIELDS = {
+  title: S('What it is, e.g. "Cropped denim jacket"'), brand: S('Brand'), price: N('Price in US dollars'), image: S('https:// address of a picture of it'),
+  category: S('Kind of item', {enum: [...CATEGORIES]}), size: S('Size you picked, e.g. M or 8.5'), color: S('Color you picked'), note: S('Your styling note, e.g. "runs small, size up"'),
+}
+
+/** The curator's own Amazon tag wins; otherwise the site's. Walmart and Target links use the site's, when it has them. */
+export const affiliates = (house: Affiliates, tag?: string | null): Affiliates => ({...house, amazonTag: tag || house.amazonTag})
+const parse = (url: unknown): Promise<Parsed> | Parsed => typeof url === 'string' && isShort(url) ? expand(url) : parseLink(url)
+
+export function shape(c: {origin: string}, w: any) {
+  const {amazon_tag, list, id, closet, hidden, curator_bio, ...rest} = w
+  return {...rest, url: `${c.origin}/w/${w.slug}`, ...(list ? {list: list.map((i: any) => ({...i, buy_url: `${c.origin}/go/${i.id}`}))} : {})}
+}
+
+/** Everything a curator needs to promote one wardrobe. */
+export function shareKit(origin: string, w: {slug: string; title: string; items: number; total: number; curator?: string}) {
+  const url = `${origin}/w/${w.slug}`, line = `${w.title}: ${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? `, ${money(w.total)} for the whole look` : ''}. Shop it here`
+  const u = encodeURIComponent(url), t = encodeURIComponent(line)
+  return {
+    url, text: `${line}: ${url}`,
+    networks: {
+      x: `https://x.com/intent/post?text=${t}&url=${u}`, bluesky: `https://bsky.app/intent/compose?text=${encodeURIComponent(line + ': ' + url)}`,
+      threads: `https://www.threads.net/intent/post?text=${encodeURIComponent(line + ': ' + url)}`, facebook: `https://www.facebook.com/sharer/sharer.php?u=${u}`,
+      pinterest: `https://www.pinterest.com/pin/create/button/?url=${u}&description=${t}`, reddit: `https://www.reddit.com/submit?url=${u}&title=${encodeURIComponent(w.title)}`,
+      whatsapp: `https://wa.me/?text=${encodeURIComponent(line + ': ' + url)}`, email: `mailto:?subject=${encodeURIComponent(w.title)}&body=${encodeURIComponent(line + ': ' + url)}`,
+    },
+    embed: `<iframe src="${origin}/embed/${w.slug}" title="${w.title.replace(/"/g, '&quot;')}" loading="lazy" style="width:100%;max-width:720px;height:520px;border:0"></iframe>`,
+    bio_link: url, tip: 'Put the link in your bio, pin it, or paste the embed code into a blog post. Every Buy button is counted, so stats shows which pieces people want.',
+  }
+}
+
+export const tools: Tool[] = [
+  {
+    name: 'explore', open: true, description: 'Public wardrobes other people have put together, newest first. Each has a link to its shop page.',
+    properties: {q: S('Words to look for in titles, curators, items or brands, e.g. "capsule" or "levi"'), sort: S('newest (default) or popular', {enum: ['newest', 'popular']}), limit: N('How many, up to 200')}, required: [],
+    run: async (c, a) => (await c.db.explore(a)).map(w => shape(c, w)),
+  },
+  {
+    name: 'get_wardrobe', open: true, description: 'One public wardrobe with every item: title, store, price, picture and its buy link.',
+    properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
+    run: async (c, a) => {
+      const w = typeof a.wardrobe === 'string' ? await c.db.publicWardrobe(a.wardrobe.trim().toLowerCase().split('/').pop()!) : null
+      if (!w) throw new Fault(404, 'No public wardrobe with that slug.')
+      return shape(c, w)
+    },
+  },
+  {
+    name: 'find_clothes', open: true, description: 'Search links for a piece of clothing at Amazon, Walmart and Target. Open one, pick the item you like, then add its product link with add_item.',
+    properties: {q: S('What to look for, e.g. "women\'s black ankle boots"')}, required: ['q'],
+    run: async (c, a) => {
+      if (typeof a.q !== 'string' || !a.q.trim() || a.q.length > 120) throw new Fault(400, 'Say what to look for, in up to 120 characters.')
+      return {q: a.q.trim(), stores: searchLinks(a.q.trim(), affiliates(c.house, c.closet?.amazon_tag)), next: 'Open a store, choose an item, and pass its product page link to add_item.'}
+    },
+  },
+  {
+    name: 'preview_link', open: true, description: 'Check a product link from Amazon, Walmart or Target before adding it: which store, its clean address, and the title, price and picture when the store lets us read them.',
+    properties: {url: S('The product page link')}, required: ['url'],
+    run: async (c, a) => {
+      const p = await parse(a.url), d = await lookup(p)
+      return {...p, store_name: STORES[p.store].name, details: d, note: d ? undefined : `${STORES[p.store].name} did not let us read this page. Type the title and price yourself, or use the "Add to Wardrobe" browser button on the product page.`}
+    },
+  },
+  {
+    name: 'my_closet', description: 'Your closet: profile, every wardrobe with its item count and total price, and how many views and buy clicks you have had.',
+    properties: {}, required: [],
+    run: async c => {
+      const {id, ...profile} = c.closet!
+      return {...profile, url: `${c.origin}/u/${c.closet!.handle}`, stats: await c.db.stats(me(c)), wardrobes: (await c.db.wardrobes(me(c))).map(w => shape(c, w))}
+    },
+  },
+  {
+    name: 'update_closet', description: 'Change your public profile. Send only what changes; an empty value clears a field.',
+    properties: {name: S('Display name'), bio: S('A line about your style, up to 300 characters'), link: S('Your own https:// link (site or social profile)'),
+      amazon_tag: S('Your Amazon Associates tracking ID, e.g. yourname-20. With it, Amazon buy links on your wardrobes carry your tag and you earn the commission.')}, required: [],
+    run: async (c, a) => { const {id, ...row} = await c.db.updateCloset(me(c), a); return row },
+  },
+  {
+    name: 'list_wardrobes', description: 'Your wardrobes, most recently changed first.', properties: {}, required: [],
+    run: async c => (await c.db.wardrobes(me(c))).map(w => shape(c, w)),
+  },
+  {
+    name: 'create_wardrobe', description: 'Start a wardrobe: a named collection of clothes people can shop, e.g. "Fall capsule" or "Wedding guest under $150".',
+    properties: {title: S('Its name, up to 80 characters'), description: S('What it is for, up to 600 characters'), visibility: S('public (listed on Explore), unlisted (only people with the link) or private (only you). Default public.', {enum: [...VISIBILITY]})}, required: ['title'],
+    run: async (c, a) => shape(c, await c.db.createWardrobe(me(c), a)),
+  },
+  {
+    name: 'update_wardrobe', description: 'Rename a wardrobe, change its description, or change who can see it.',
+    properties: {wardrobe: WARDROBE, title: S('New name'), description: S('New description; empty clears it'), visibility: S('public, unlisted or private', {enum: [...VISIBILITY]})}, required: ['wardrobe'],
+    run: async (c, {wardrobe, ...rest}) => shape(c, await c.db.updateWardrobe(me(c), wardrobe, rest)),
+  },
+  {
+    name: 'delete_wardrobe', description: 'Delete a wardrobe and every item in it for good. Its public page stops working.',
+    properties: {wardrobe: WARDROBE}, required: ['wardrobe'], run: (c, a) => c.db.deleteWardrobe(me(c), a.wardrobe),
+  },
+  {
+    name: 'show_wardrobe', description: 'One of your wardrobes with every item, including private ones.',
+    properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
+    run: async (c, a) => { const w = await c.db.mine(me(c), a.wardrobe); return shape(c, {...w, list: await c.db.items(w.id)}) },
+  },
+  {
+    name: 'add_item', description: 'Add a piece of clothing to a wardrobe from its product page link at Amazon, Walmart or Target. The title, price and picture are read from the store when it allows; anything you pass wins.',
+    properties: {wardrobe: WARDROBE, url: S('The product page link (a store app\'s share text works too)'), ...ITEM_FIELDS}, required: ['wardrobe', 'url'],
+    run: async (c, {wardrobe, url, ...given}) => {
+      const p = await parse(url)
+      // Only ask the store when something is missing.
+      const d = given.title && given.image && given.price !== undefined ? null : await lookup(p)
+      const item = await c.db.addItem(me(c), wardrobe, p, {title: d?.title, brand: d?.brand, price: d?.price, image: d?.image, currency: d?.currency, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== ''))})
+      return {...item, buy_url: `${c.origin}/go/${item.id}`, missing: ['image', 'price'].filter(k => item[k] == null)}
+    },
+  },
+  {
+    name: 'update_item', description: 'Change an item: its title, price, picture, category, size, color, note or place in the list (position 1 is first).',
+    properties: {item_id: S('The item id'), ...ITEM_FIELDS, position: N('Place in the wardrobe; 1 is first')}, required: ['item_id'],
+    run: (c, {item_id, ...rest}) => c.db.updateItem(me(c), item_id, rest),
+  },
+  {
+    name: 'reorder_items', description: 'Put the items of a wardrobe in a new order.',
+    properties: {wardrobe: WARDROBE, item_ids: {type: 'array', items: {type: 'string'}, description: 'Item ids, first to last'}}, required: ['wardrobe', 'item_ids'],
+    run: (c, a) => c.db.reorder(me(c), a.wardrobe, a.item_ids),
+  },
+  {
+    name: 'remove_item', description: 'Take an item out of its wardrobe.', properties: {item_id: S('The item id')}, required: ['item_id'],
+    run: (c, a) => c.db.removeItem(me(c), a.item_id),
+  },
+  {
+    name: 'share_kit', description: 'Everything to promote a wardrobe: its link, ready-made share links for X, Bluesky, Threads, Facebook, Pinterest, Reddit, WhatsApp and email, and embed code for a blog.',
+    properties: {wardrobe: WARDROBE}, required: ['wardrobe'],
+    run: async (c, a) => {
+      const w = await c.db.mine(me(c), a.wardrobe)
+      if (w.visibility === 'private') throw new Fault(409, 'This wardrobe is private, so nobody else can open it. Make it public or unlisted first with update_wardrobe.')
+      return shareKit(c.origin, w)
+    },
+  },
+  {
+    name: 'write_caption', description: 'Draft a short caption for posting a wardrobe on social media, written from its items. A starting point to edit, not a final word.',
+    properties: {wardrobe: WARDROBE, tone: S('How it should sound, e.g. casual, minimal, playful, luxe. Default casual.')}, required: ['wardrobe'],
+    run: async (c, a) => {
+      const w = await c.db.mine(me(c), a.wardrobe), list = await c.db.items(w.id)
+      if (!list.length) throw new Fault(409, 'Add a few items first, so there is something to write about.')
+      const url = `${c.origin}/w/${w.slug}`
+      const plain = `${w.title}. ${list.length} piece${list.length === 1 ? '' : 's'}${w.total ? `, ${money(w.total)} all in` : ''}: ${list.slice(0, 4).map(i => i.title.split(/[,(|]/)[0].trim().toLowerCase()).join(', ')}${list.length > 4 ? ' and more' : ''}.`
+      const tone = typeof a.tone === 'string' && a.tone.length <= 40 ? a.tone : 'casual'
+      if (c.ai) {
+        try {
+          const r = await c.ai(`You write social media captions for outfit posts. Write one caption of at most 45 words in a ${tone} tone. Mention two or three of the pieces by what they are, not by long product names. Do not invent prices, discounts, fabrics or claims that are not in the facts. No hashtags, no emojis, no quotation marks, no link. Answer with the caption only.`,
+            JSON.stringify({wardrobe: w.title, about: w.description, total_usd: w.total || undefined, pieces: list.slice(0, 20).map(i => ({what: i.title.slice(0, 90), brand: i.brand, category: i.category, color: i.color, note: i.note}))}), 160)
+          const caption = r.text.trim().replace(/^["'“]+|["'”]+$/g, '').replace(/\s+/g, ' ').slice(0, 400)
+          if (caption.length > 20) return {caption: `${caption} ${url}`, written_by: r.provider, url}
+        } catch { /* fall back to the plain line */ }
+      }
+      return {caption: `${plain} ${url}`, written_by: 'template', url}
+    },
+  },
+  {
+    name: 'stats', description: 'How your wardrobes are doing: page views, buy clicks, and the items people click most.', properties: {}, required: [],
+    run: c => c.db.stats(me(c)),
+  },
+]
+
+const byName = new Map(tools.map(t => [t.name, t]))
+export const READ_ONLY = /^(explore|get_wardrobe|find_clothes|preview_link|my_closet|list_wardrobes|show_wardrobe|share_kit|write_caption|stats)$/
+export const describe = () => tools.map(t => ({name: t.name, description: t.description, needsKey: !t.open, inputSchema: {type: 'object', properties: t.properties, required: t.required, additionalProperties: false}}))
+
+export async function call(c: Ctx, name: unknown, args: unknown) {
+  const t = typeof name === 'string' ? byName.get(name) : undefined
+  if (!t) throw new Fault(404, `No tool named "${String(name).slice(0, 60)}". See /api/v1/tools.`)
+  if (!t.open && !c.closet) throw new Fault(401, 'This needs your closet key as a Bearer token. Make a closet at ' + c.origin + '/closet.')
+  const a = args ?? {}
+  if (typeof a !== 'object' || Array.isArray(a)) throw new Fault(400, 'Arguments must be a JSON object.')
+  for (const k of Object.keys(a)) if (!(k in t.properties)) throw new Fault(400, `${t.name} does not take "${k.slice(0, 40)}". It takes: ${Object.keys(t.properties).join(', ') || 'nothing'}.`)
+  for (const k of t.required) if ((a as any)[k] === undefined || (a as any)[k] === null || (a as any)[k] === '') throw new Fault(400, `${t.name} needs ${k}.`)
+  return t.run(c, a)
+}

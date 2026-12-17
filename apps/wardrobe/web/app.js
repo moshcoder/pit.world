@@ -1,0 +1,256 @@
+// The closet editor. Every action is a tool on the server (/api/v1/tools/<name>), the same ones the CLI and MCP use.
+const root = document.getElementById('app'), adding = location.pathname === '/add'
+const store = {get key() { try { return localStorage.getItem('wardrobe.key') || '' } catch { return '' } }, set key(v) { try { v ? localStorage.setItem('wardrobe.key', v) : localStorage.removeItem('wardrobe.key') } catch {} }}
+const CATEGORIES = ['tops', 'bottoms', 'dresses', 'outerwear', 'shoes', 'bags', 'accessories', 'jewelry', 'activewear', 'swim', 'sleepwear', 'underwear', 'beauty', 'other']
+const STORE = {amazon: 'Amazon', walmart: 'Walmart', target: 'Target'}
+const usd = n => n == null || n === '' ? '' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2})
+
+/** h('button.small', {onclick}, 'Text', child…): an element with classes, attributes and children. */
+function h(spec, ...rest) {
+  const [tag, ...cls] = spec.split('.'), el = document.createElement(tag || 'div')
+  if (cls.length) el.className = cls.join(' ')
+  for (const x of rest.flat(Infinity)) {
+    if (x == null || x === false) continue
+    if (x instanceof Node || typeof x !== 'object') el.append(x instanceof Node ? x : String(x))
+    else for (const [k, v] of Object.entries(x)) {
+      if (v == null || v === false) continue
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (k in el && k !== 'list' && k !== 'form') el[k] = v; else el.setAttribute(k, v === true ? '' : v)
+    }
+  }
+  return el
+}
+const field = (label, input, hint) => h('label', label, input, hint && h('small.muted', hint))
+const button = (text, onclick, variant, extra = {}) => h('button', {type: 'button', onclick, 'data-variant': variant, 'data-size': 'sm', ...extra}, text)
+const img = src => src ? h('img', {src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer'}) : null
+
+async function api(path, body, method) {
+  let r
+  try { r = await fetch(path, {method: method || (body === undefined ? 'GET' : 'POST'), headers: {...(body === undefined ? {} : {'content-type': 'application/json'}), ...(store.key ? {authorization: 'Bearer ' + store.key} : {})}, body: body === undefined ? undefined : JSON.stringify(body)}) }
+  catch { throw Error('Could not reach the server. Check your connection and try again.') }
+  const out = await r.json().catch(() => ({}))
+  if (r.status === 401 && store.key && path !== '/api/v1/closets') { store.key = ''; render(); throw Error('That key no longer opens a closet. Paste your key again.') }
+  if (!r.ok) throw Error(out.error || 'That did not work. Try again in a moment.')
+  return out
+}
+const tool = async (name, args = {}) => (await api('/api/v1/tools/' + name, args)).result
+/** Run a form's action with its button disabled, showing any error next to it. */
+function submit(form, fn) {
+  form.addEventListener('submit', async e => {
+    e.preventDefault()
+    const btn = form.querySelector('button:not([type=button])'), old = form.querySelector('.alert[data-tone=danger]')
+    old?.remove(); if (btn) btn.disabled = true
+    try { await fn(Object.fromEntries(new FormData(form))) }
+    catch (err) { form.append(h('p.alert', {'data-tone': 'danger', role: 'alert'}, err.message)) }
+    finally { if (btn) btn.disabled = false }
+  })
+  return form
+}
+const guard = fn => async (...a) => { try { await fn(...a) } catch (e) { toast(e.message) } }
+const show = (...nodes) => { root.replaceChildren(...nodes.flat().filter(Boolean)); window.scrollTo(0, 0) }
+
+// ---------------------------------------------------------------- signed out
+
+function welcome() {
+  const create = submit(h('form.card.stack', h('h2', 'Start your closet'),
+    field('Pick a handle', h('input', {name: 'handle', required: true, minLength: 3, maxLength: 24, pattern: '[A-Za-z0-9_]+', placeholder: 'maya_styles', autocomplete: 'username', autocapitalize: 'none', spellcheck: false}), 'Your page will be /u/your_handle. Letters, numbers and underscores.'),
+    field('Your name', h('input', {name: 'name', maxLength: 60, placeholder: 'Maya', autocomplete: 'name'})),
+    h('button', 'Create closet'), h('p.muted.small', 'Free. No email and no password: you get one key that opens your closet.')), async v => {
+    const made = await api('/api/v1/closets', {handle: v.handle, name: v.name || undefined})
+    store.key = made.key; keyScreen(made)
+  })
+  const open = submit(h('form.card.stack', h('h2', 'I have a key'),
+    field('Closet key', h('input', {name: 'key', required: true, placeholder: 'wd_…', autocomplete: 'off', spellcheck: false})), h('button', {'data-variant': 'secondary'}, 'Open my closet')), async v => {
+    const k = v.key.trim()
+    if (!/^wd_[\w-]{43}$/.test(k)) throw Error('That is not a closet key. Keys start with wd_ and are 46 characters long.')
+    store.key = k
+    try { await tool('my_closet') } catch (e) { store.key = ''; throw e }
+    render()
+  })
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', adding ? 'Add to Wardrobe' : 'My closet'), h('h1', 'Your wardrobes live here.'), h('p.lede', 'Make a closet, add clothes from Amazon, Walmart and Target, and share a page people can shop.')), h('div.grid', {'data-columns': '2'}, create, open))
+}
+
+function keyScreen(made) {
+  show(h('section.card.stack', h('p.eyebrow', 'One thing first'), h('h1', 'Save your key'),
+    h('p', 'This key is the only way into your closet. There is no password and no email reset, so put it in your password manager or notes now. It is not shown again like this.'),
+    h('p.keybox', made.key),
+    h('div.cluster', button('Copy key', () => navigator.clipboard.writeText(made.key).then(() => toast('Key copied.'), () => {})), h('a.button', {href: 'data:text/plain;charset=utf-8,' + encodeURIComponent(`Wardrobe closet key for @${made.handle}\n${made.key}\n${location.origin}/closet\n`), download: `wardrobe-key-${made.handle}.txt`, 'data-variant': 'secondary', 'data-size': 'sm'}, 'Download as a file')),
+    h('p', h('button', {type: 'button', onclick: () => render()}, 'I saved it. Open my closet'))))
+}
+
+// ---------------------------------------------------------------- closet
+
+async function closetView() {
+  const me = await tool('my_closet')
+  const create = submit(h('form.card.stack', {'data-space': 'sm'}, h('h2', 'New wardrobe'),
+    field('Name', h('input', {name: 'title', required: true, maxLength: 80, placeholder: 'Fall capsule, wedding guest under $150…'})),
+    field('What is it for? (optional)', h('textarea', {name: 'description', maxLength: 600, rows: 2})), h('button', 'Create wardrobe')), async v => {
+    const w = await tool('create_wardrobe', {title: v.title, description: v.description || undefined})
+    location.hash = 'w/' + w.slug
+  })
+  const tiles = me.wardrobes.map(w => h('li.tile', h('a.thumb', {href: '#w/' + w.slug}, img((w.covers || '').split(' ')[0])),
+    h('div.stack', {'data-space': 'sm'}, h('h3', h('a', {href: '#w/' + w.slug}, w.title)), h('p.muted.small', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
+    h('div.acts', h('a.button', {href: '#w/' + w.slug, 'data-size': 'sm'}, 'Open'), w.visibility !== 'private' && h('a.button', {href: w.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'View page'))))
+  const s = me.stats
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', 'My closet'), h('h1', me.name),
+      h('p.facts', '@' + me.handle, ' · ', h('a', {href: me.url, target: '_blank'}, 'public page'), ' · ', h('a', {href: '#settings'}, 'settings'))),
+    h('div.grid', {'data-columns': '4'}, ...[['Wardrobes', s.wardrobes], ['Pieces', s.items], ['Page views', s.views], ['Buy clicks', s.clicks]].map(([k, v]) => h('div.card', h('p.stat', String(v)), h('p.muted.small', k)))),
+    me.wardrobes.length ? h('section.stack', h('h2', 'Wardrobes'), h('ul.tiles', tiles)) : h('p.alert', 'You have no wardrobes yet. Make your first one below.'),
+    create,
+    s.most_clicked?.length ? h('section.stack', h('h2', 'Most clicked'), h('table', h('thead', h('tr', h('th', {scope: 'col'}, 'Piece'), h('th', {scope: 'col'}, 'Store'), h('th', {scope: 'col'}, 'Buy clicks'))), h('tbody', s.most_clicked.map(i => h('tr', h('td', h('a', {href: '#w/' + i.wardrobe}, i.title)), h('td', STORE[i.store] || i.store), h('td', String(i.clicks))))))) : null)
+}
+
+// ---------------------------------------------------------------- one wardrobe
+
+/** The form for an item's details, used when adding and when editing. */
+function itemFields(v = {}) {
+  return [h('div.fields',
+    field('What is it?', h('input', {name: 'title', required: true, maxLength: 200, value: v.title || '', placeholder: 'Cropped denim jacket'})),
+    field('Price (USD)', h('input', {name: 'price', inputMode: 'decimal', value: v.price ?? '', placeholder: '39.99'})),
+    field('Brand', h('input', {name: 'brand', maxLength: 80, value: v.brand || ''})),
+    field('Kind', h('select', {name: 'category'}, CATEGORIES.map(c => h('option', {value: c, selected: (v.category || 'other') === c}, c[0].toUpperCase() + c.slice(1))))),
+    field('Size', h('input', {name: 'size', maxLength: 40, value: v.size || '', placeholder: 'M'})),
+    field('Color', h('input', {name: 'color', maxLength: 40, value: v.color || ''}))),
+  field('Picture link', h('input', {name: 'image', type: 'url', value: v.image || '', placeholder: 'https://…'}), 'On the product page, right-click (or long-press) the photo and choose "Copy image address".'),
+  field('Your styling note (optional)', h('input', {name: 'note', maxLength: 300, value: v.note || '', placeholder: 'Runs small, size up'}))]
+}
+const itemArgs = v => ({title: v.title, price: v.price === '' ? (v._edit ? '' : undefined) : v.price, brand: v.brand, category: v.category, size: v.size, color: v.color, image: v.image, note: v.note})
+const clean = (o, edit) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined && (edit || x !== '')))
+
+/** Step two of adding: the details, filled in from the store when it allowed, for the person to check. */
+function detailsForm(slug, url, given, done) {
+  const d = given || {}
+  return submit(h('form.stack', h('h3', 'Check the details'),
+    h('div.preview', h('div.thumb', img(d.image)), h('p.muted.small', d.title ? 'Read from the store. Fix anything that is off.' : 'The store did not let us read this page, so type what it is. It takes a few seconds.', h('br'), h('a', {href: url, target: '_blank', rel: 'noopener'}, 'Open the product page'))),
+    itemFields(d), h('div.cluster', h('button', 'Add to wardrobe'), button('Cancel', () => done(false), 'ghost'))), async v => {
+    await tool('add_item', {wardrobe: slug, url, ...clean(itemArgs(v))})
+    toast('Added.'); done(true)
+  })
+}
+
+async function wardrobeView(slug, tab = 'pieces') {
+  const w = await tool('show_wardrobe', {wardrobe: slug}), again = t => guard(() => wardrobeView(w.slug, t))()
+  const slot = h('div')
+  // The details form goes beside the paste form, not inside it: a form cannot hold another form.
+  const paste = submit(h('form.stack', {'data-space': 'sm'}, h('h2', 'Add a piece'),
+    field('Paste a product link from Amazon, Walmart or Target', h('input', {name: 'url', required: true, placeholder: 'https://www.amazon.com/dp/…', autocomplete: 'off', inputMode: 'url'})),
+    h('div.cluster', h('button', 'Add'))), async v => {
+    const p = await tool('preview_link', {url: v.url})
+    slot.replaceChildren(detailsForm(w.slug, p.url, p.details, ok => ok ? again('pieces') : slot.replaceChildren()))
+    paste.querySelector('input').value = ''
+  })
+  const results = h('div.cluster')
+  const find = submit(h('form.card.stack', {'data-space': 'sm'}, h('h2', 'Find clothes'),
+    field('What are you looking for?', h('input', {name: 'q', required: true, maxLength: 120, placeholder: "women's black ankle boots"})),
+    h('div.cluster', h('button', {'data-variant': 'secondary'}, 'Search the stores')), results,
+    h('p.muted.small', 'Each store opens in a new tab. When you find the one, copy its link and paste it on the left. ', h('a', {href: '/help#links', target: '_blank'}, 'Faster ways to add'))), async v => {
+    const r = await tool('find_clothes', {q: v.q})
+    results.replaceChildren(...r.stores.map(s => h('a.button', {href: s.href, target: '_blank', rel: 'noopener sponsored', 'data-size': 'sm'}, 'Search ' + s.name)))
+  })
+
+  const move = (i, by) => guard(async () => {
+    const ids = w.list.map(x => x.id), j = i + by
+    if (j < 0 || j >= ids.length) return
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    await tool('reorder_items', {wardrobe: w.slug, item_ids: ids}); again('pieces')
+  })
+  const edit = item => {
+    const dlg = h('dialog', {closedby: 'any'}), form = submit(h('form.stack', h('h2', 'Edit piece'), itemFields(item), h('div.cluster', h('button', 'Save'), button('Cancel', () => dlg.close(), 'ghost'))), async v => {
+      await tool('update_item', {item_id: item.id, ...clean(itemArgs({...v, _edit: true}), true)}); dlg.close(); again('pieces')
+    })
+    dlg.append(form); dlg.addEventListener('close', () => dlg.remove()); document.body.append(dlg); dlg.showModal()
+  }
+  const tiles = w.list.map((i, n) => h('li.tile', h('a.thumb', {href: i.url, target: '_blank', rel: 'noopener'}, img(i.image)),
+    h('div.stack', {'data-space': 'sm'}, h('h3', i.title), h('p.muted.small', [STORE[i.store], usd(i.price), i.brand, i.color, i.size && 'Size ' + i.size, `${i.clicks} click${i.clicks === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+      (!i.image || i.price == null) && h('p.small', h('span.badge', {'data-tone': 'warning'}, !i.image ? 'No picture yet' : 'No price yet'))),
+    h('div.acts', button('↑', move(n, -1), 'ghost', {'aria-label': 'Move up', disabled: n === 0}), button('↓', move(n, 1), 'ghost', {'aria-label': 'Move down', disabled: n === w.list.length - 1}), button('Edit', () => edit(i), 'secondary'),
+      button('Remove', guard(async () => { if (confirm(`Remove "${i.title}" from this wardrobe?`)) { await tool('remove_item', {item_id: i.id}); again('pieces') } }), 'ghost'))))
+
+  const panes = {
+    pieces: () => [h('div.grid', {'data-columns': '2'}, h('section.card.stack', paste, slot), find), w.list.length ? h('ul.tiles', tiles) : h('p.alert', 'Nothing here yet. Paste your first product link above.')],
+    share: () => {
+      if (w.visibility === 'private') return [h('p.alert', {'data-tone': 'warning'}, 'This wardrobe is private, so nobody else can open it. Change it to public or unlisted under Settings to share it.')]
+      const box = h('div.stack', h('p.muted', 'Loading…'))
+      guard(async () => {
+        const k = await tool('share_kit', {wardrobe: w.slug}), caption = h('textarea', {rows: 4, readOnly: true, placeholder: 'Press the button for a caption written from your pieces.'})
+        box.replaceChildren(
+          h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Your link'), h('p.keybox', k.url), h('div.cluster', button('Copy link', () => navigator.clipboard.writeText(k.url).then(() => toast('Copied.'))), h('a.button', {href: k.url, target: '_blank', 'data-variant': 'secondary', 'data-size': 'sm'}, 'Open page')), h('p.muted.small', k.tip)),
+          h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Post it'), h('div.cluster', Object.entries({pinterest: 'Pinterest', x: 'X', threads: 'Threads', bluesky: 'Bluesky', facebook: 'Facebook', reddit: 'Reddit', whatsapp: 'WhatsApp', email: 'Email'}).map(([id, label]) => h('a.button', {href: k.networks[id], target: '_blank', rel: 'noopener', 'data-variant': 'secondary', 'data-size': 'sm'}, label))),
+            h('p.muted.small', 'Instagram and TikTok do not take links in posts: put the link in your bio and say "link in bio".')),
+          h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Caption'), caption, h('div.cluster',
+            button('Write a caption', guard(async e => { const b = e.currentTarget; b.disabled = true; caption.value = 'Writing…'; try { caption.value = (await tool('write_caption', {wardrobe: w.slug})).caption } catch (err) { caption.value = ''; throw err } finally { b.disabled = false; caption.readOnly = false } })),
+            button('Copy', () => caption.value && navigator.clipboard.writeText(caption.value).then(() => toast('Copied.')), 'secondary')), h('p.muted.small', 'A draft to edit. Check it says what you mean before posting.')),
+          h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Embed on a blog'), h('p.keybox', k.embed), h('div.cluster', button('Copy code', () => navigator.clipboard.writeText(k.embed).then(() => toast('Copied.'))))))
+      })()
+      return [box]
+    },
+    settings: () => [submit(h('form.card.stack', h('h2', 'Wardrobe settings'),
+      field('Name', h('input', {name: 'title', required: true, maxLength: 80, value: w.title})),
+      field('Description', h('textarea', {name: 'description', maxLength: 600, rows: 3}, w.description || '')),
+      field('Who can see it', h('select', {name: 'visibility'}, [['public', 'Public: on Explore and in search engines'], ['unlisted', 'Unlisted: only people with the link'], ['private', 'Private: only me']].map(([v, l]) => h('option', {value: v, selected: w.visibility === v}, l)))),
+      h('div.cluster', h('button', 'Save'), button('Delete wardrobe', guard(async () => { if (confirm(`Delete "${w.title}" and its ${w.items} piece(s) for good?`)) { await tool('delete_wardrobe', {wardrobe: w.slug}); location.hash = '' } }), 'danger'))), async v => {
+      await tool('update_wardrobe', {wardrobe: w.slug, title: v.title, description: v.description, visibility: v.visibility}); toast('Saved.'); again('settings')
+    })],
+  }
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', w.title),
+      h('p.facts', `${w.items} piece${w.items === 1 ? '' : 's'}${w.total ? ' · ' + usd(w.total) : ''} · ${w.visibility} · ${w.views} view${w.views === 1 ? '' : 's'} · ${w.clicks} buy click${w.clicks === 1 ? '' : 's'}`)),
+    h('div.tabs.cluster', {role: 'tablist'}, [['pieces', 'Pieces'], ['share', 'Share'], ['settings', 'Settings']].map(([id, label]) => h('button', {type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => again(id)}, label))),
+    panes[tab]())
+}
+
+// ---------------------------------------------------------------- closet settings
+
+async function settingsView() {
+  const me = await tool('my_closet'), book = await api('/api/v1/bookmarklet').catch(() => null)
+  const profile = submit(h('form.card.stack', h('h2', 'Profile'),
+    field('Name', h('input', {name: 'name', required: true, maxLength: 60, value: me.name})),
+    field('About your style', h('textarea', {name: 'bio', maxLength: 300, rows: 2}, me.bio || '')),
+    field('Your link', h('input', {name: 'link', type: 'url', value: me.link || '', placeholder: 'https://instagram.com/you'})),
+    field('Amazon Associates tracking ID (optional)', h('input', {name: 'amazon_tag', value: me.amazon_tag || '', placeholder: 'yourname-20', autocapitalize: 'none', spellcheck: false}), 'With your ID, Amazon Buy buttons on your wardrobes carry your tag and Amazon pays you the commission.'),
+    h('button', 'Save')), async v => { await tool('update_closet', v); toast('Saved.') })
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', h('a', {href: '#'}, '← My closet')), h('h1', 'Settings')), profile,
+    h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Add clothes faster'), h('p', 'Drag this button to your bookmarks bar. On any product page at Amazon, Walmart or Target, click it and the piece comes here with its name, price and picture.'),
+      book && h('p', h('a.button', {href: book.href, 'data-variant': 'secondary', onclick: e => { e.preventDefault(); toast('Drag it to your bookmarks bar instead of clicking it here.') }}, 'Add to Wardrobe')),
+      h('p.muted.small', 'On a phone: install Wardrobe from your browser menu (Add to Home screen), then use Share in the store app.')),
+    h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Your key'), h('p', 'The key opens this closet on any device, in the command line and for AI agents. Anyone who has it can edit your closet.'),
+      h('div.cluster', button('Copy key', () => navigator.clipboard.writeText(store.key).then(() => toast('Key copied.'))), button('Sign out on this device', () => { if (confirm('Sign out? You need your key to get back in.')) { store.key = ''; location.hash = ''; render() } }, 'secondary'))),
+    h('section.card.stack', {'data-space': 'sm'}, h('h2', 'Delete closet'), h('p', 'Removes your profile, every wardrobe and every public page for good.'),
+      h('div.cluster', button('Delete closet', guard(async () => { if (prompt(`Type your handle (${me.handle}) to delete everything:`) === me.handle) { await api('/api/v1/closet', {confirm: me.handle}, 'DELETE'); store.key = ''; location.href = '/' } }), 'danger'))))
+}
+
+// ---------------------------------------------------------------- /add: from the browser button or the phone's share sheet
+
+async function addView() {
+  const q = new URLSearchParams(location.search)
+  const link = [q.get('url'), q.get('text'), q.get('title')].find(v => v && /https?:\/\//.test(v)) || q.get('url') || ''
+  const me = await tool('my_closet')
+  let p
+  try { p = await tool('preview_link', {url: link}) }
+  catch (e) { return show(h('h1', 'Add to Wardrobe'), h('p.alert', {'data-tone': 'warning'}, e.message), h('p', h('a.button', {href: '/closet'}, 'Open my closet'))) }
+  const price = (q.get('price') || '').replace(/[^\d.]/g, ''), fromPage = q.get('image') || q.get('price') ? {title: (q.get('title') || '').trim(), image: q.get('image') || '', price, brand: q.get('brand') || ''} : null
+  const d = {...(p.details || {}), ...Object.fromEntries(Object.entries(fromPage || {}).filter(([, v]) => v))}
+  const pick = h('select', {name: 'wardrobe'}, me.wardrobes.map(w => h('option', {value: w.slug}, w.title)), h('option', {value: ''}, '+ New wardrobe…'))
+  const fresh = h('input', {name: 'new_title', maxLength: 80, placeholder: 'Name of the new wardrobe', hidden: me.wardrobes.length > 0})
+  pick.addEventListener('change', () => { fresh.hidden = pick.value !== '' })
+  const form = submit(h('form.card.stack', h('div.preview', h('div.thumb', img(d.image)), h('p.muted.small', STORE[p.store], h('br'), d.title ? 'Check the details, then add.' : 'Type what it is, then add.')),
+    field('Wardrobe', pick), fresh, itemFields(d), h('button', 'Add to wardrobe')), async v => {
+    let slug = v.wardrobe
+    if (!slug) { if (!v.new_title) throw Error('Name the new wardrobe.'); slug = (await tool('create_wardrobe', {title: v.new_title})).slug }
+    await tool('add_item', {wardrobe: slug, url: p.url, ...clean(itemArgs(v))})
+    show(h('h1', 'Added.'), h('p.lede', 'It is in your wardrobe.'), h('p.cluster', h('a.button', {href: '/closet#w/' + slug, target: window.opener ? '_blank' : '_self'}, 'Open the wardrobe'), window.opener && button('Close', () => window.close(), 'secondary')))
+  })
+  show(h('header.stack', {'data-space': 'sm'}, h('p.eyebrow', 'Add to Wardrobe'), h('h1', 'Add this piece')), form)
+}
+
+async function render() {
+  if (!store.key) return welcome()
+  root.setAttribute('aria-busy', 'true')
+  try {
+    if (adding) return await addView()
+    const hash = location.hash.slice(1)
+    if (hash.startsWith('w/')) await wardrobeView(hash.slice(2)); else if (hash === 'settings') await settingsView(); else await closetView()
+  } catch (e) {
+    if (store.key) show(h('h1', 'Something went wrong'), h('p.alert', {'data-tone': 'danger'}, e.message), h('p', h('a.button', {href: '/closet', onclick: () => { location.hash = '' }}, 'Back to my closet')))
+  } finally { root.removeAttribute('aria-busy') }
+}
+addEventListener('hashchange', render)
+render()

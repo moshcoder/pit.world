@@ -1,0 +1,13 @@
+[app]
+name = "wardrobe"
+port = 8080
+health = "/healthz"
+memory_mb = 256
+cpus = 0.5
+replicas = 3
+domains = ["wardrobe.pit.world"]
+
+[app.env]
+NODE_ENV = "production"
+PORT = "8080"
+WARDROBE_ORIGIN = "https://wardrobe.pit.world"

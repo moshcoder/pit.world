@@ -1,0 +1,16 @@
+# Wardrobe
+
+> People pick clothes from Amazon, Walmart and Target, put them in named wardrobes, and share a page where others can buy every piece. Free, no account: a closet is a handle plus one key.
+
+- Public wardrobe page: /w/{slug} (schema.org ItemList of Products; Buy buttons go through /go/{item id} to the store)
+- A curator's closet: /u/{handle}
+- Browse: /explore?q=words&sort=newest|popular
+- API: GET /api/v1/tools lists every action; POST /api/v1/tools/{name} runs one with a JSON body
+- No key needed: explore, get_wardrobe, find_clothes, preview_link
+- With a closet key (Authorization: Bearer wd_...): create_wardrobe, add_item, update_item, reorder_items, remove_item, share_kit, write_caption, stats and more
+- Make a closet: POST /api/v1/closets {"handle": "you", "name": "You"}
+- MCP: POST /mcp (streamable HTTP, stateless)
+- CLI: npm install -g https://wardrobe.pit.world/wardrobe-cli.tgz
+- Help: /help
+
+Product names, pictures and prices belong to the stores and brands. Prices are what the curator saw when adding the item, not live. Wardrobe is not affiliated with Amazon, Walmart or Target.

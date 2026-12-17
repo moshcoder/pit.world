@@ -1,0 +1,220 @@
+import {test, before} from 'node:test'
+import assert from 'node:assert/strict'
+import {PGlite} from '@electric-sql/pglite'
+import {Db} from '../src/db.ts'
+import {build} from '../src/app.ts'
+import {parseLink, buyLink, readDetails, amazonTag, linkTemplate} from '../src/stores.ts'
+
+// The real SQL against a real Postgres, in process. Rows go through JSON like they do over the c0mpute gateway.
+const pg = new PGlite()
+const db = new Db(async (query, params = []) => JSON.parse(JSON.stringify((await pg.query(query, params)).rows)))
+const origin = 'https://wardrobe.test'
+const house = {amazonTag: 'house-20', walmartLink: 'https://goto.walmart.com/c/1/2/9383?u={url}'}
+const app = build(db, {origin, house, adminKey: 'admin-secret', footer: async () => '<footer>ring</footer>', ai: async () => ({text: '"A wool coat and black boots carry this whole look."', provider: 'test'})})
+
+// Stores are stubbed: the tests never touch the network.
+const PRODUCT = `<html><head><title>Amazon.com: Levi's Women's Trucker Jacket : Clothing, Shoes &amp; Jewelry</title><meta property="og:image" content="https://m.media-amazon.com/images/I/jacket.jpg">
+<script type="application/ld+json">{"@type":"Product","name":"Levi's Women's Trucker Jacket","brand":{"name":"Levi's"},"offers":{"price":"59.50","priceCurrency":"USD"}}</script></head></html>`
+const realFetch = globalThis.fetch
+let storeHits = 0
+globalThis.fetch = (async (input: any, init?: any) => {
+  const u = String(input instanceof Request ? input.url : input)
+  if (u === 'https://a.co/d/abc123') return new Response(null, {status: 301, headers: {location: 'https://www.amazon.com/dp/B07BJKRR25?ref=share&tag=someone-20'}})
+  if (u === 'https://amzn.to/evil') return new Response(null, {status: 301, headers: {location: 'https://evil.example/phish'}})
+  if (u.startsWith('https://www.amazon.com/dp/B07BJKRR25')) { storeHits++; return new Response(PRODUCT, {headers: {'content-type': 'text/html'}}) }
+  if (/^https:\/\/www\.(amazon|walmart|target)\.com\//.test(u)) { storeHits++; return new Response('<html><head><title>Robot or human?</title></head></html>', {headers: {'content-type': 'text/html'}}) }
+  return realFetch(input, init)
+}) as typeof fetch
+
+let key = ''
+const req = (path: string, init: {method?: string; body?: unknown; key?: string | null; headers?: Record<string, string>} = {}) => app.fetch(new Request(origin + path, {
+  method: init.method ?? (init.body === undefined ? 'GET' : 'POST'), redirect: 'manual',
+  headers: {'user-agent': 'Mozilla/5.0 test', ...(init.body === undefined ? {} : {'content-type': 'application/json'}), ...(init.key === null ? {} : {authorization: 'Bearer ' + (init.key ?? key)}), ...init.headers},
+  body: init.body === undefined ? undefined : JSON.stringify(init.body),
+}))
+const tool = async (name: string, args: unknown = {}, k?: string | null) => { const r = await req('/api/v1/tools/' + name, {body: args, key: k}); return {status: r.status, ...(await r.json() as any)} }
+const mcp = async (method: string, params?: unknown, k?: string | null) => (await (await req('/mcp', {body: {jsonrpc: '2.0', id: 1, method, params}, key: k})).json() as any)
+
+before(async () => {
+  await db.init(); await db.init() // a second boot must be harmless
+  const r = await req('/api/v1/closets', {body: {handle: 'Maya_Styles', name: 'Maya'}, key: null})
+  assert.equal(r.status, 201)
+  const made = await r.json() as any
+  key = made.key
+  assert.match(key, /^wd_[\w-]{43}$/); assert.equal(made.handle, 'maya_styles')
+})
+
+test('product links are reduced to the store\'s own clean address', () => {
+  assert.deepEqual(parseLink('https://www.amazon.com/Levis-Trucker/dp/B07BJKRR25/ref=sr_1_1?tag=someone-20&th=1'), {store: 'amazon', ref: 'B07BJKRR25', url: 'https://www.amazon.com/dp/B07BJKRR25'})
+  assert.equal(parseLink('Check this out! https://www.amazon.co.uk/gp/product/B07BJKRR25?psc=1 ').url, 'https://www.amazon.co.uk/dp/B07BJKRR25')
+  assert.equal(parseLink('https://www.walmart.com/ip/Wrangler-Jeans/123456789?athbdg=L1600').url, 'https://www.walmart.com/ip/Wrangler-Jeans/123456789')
+  assert.equal(parseLink('walmart.com/ip/123456789').url, 'https://www.walmart.com/ip/123456789')
+  assert.deepEqual(parseLink('https://www.target.com/p/women-s-tank-a-new-day/-/A-88410012?preselect=88410013#lnk=sametab'), {store: 'target', ref: '88410012', url: 'https://www.target.com/p/women-s-tank-a-new-day/-/A-88410012'})
+  for (const bad of ['https://www.amazon.com/s?k=jeans', 'https://www.target.com/c/women/-/N-5xtd3', 'https://evil.example/dp/B07BJKRR25', 'https://www.amazon.com.evil.example/dp/B07BJKRR25', 'javascript:alert(1)', 'not a link', ''])
+    assert.throws(() => parseLink(bad), {status: 400}, bad)
+})
+
+test('buy links carry a tag only where one is configured', () => {
+  assert.deepEqual(buyLink('amazon', 'https://www.amazon.com/dp/B07BJKRR25', {amazonTag: 'me-20'}), {href: 'https://www.amazon.com/dp/B07BJKRR25?tag=me-20', affiliate: true})
+  assert.equal(buyLink('amazon', 'https://www.amazon.co.uk/dp/B07BJKRR25', {amazonTag: 'me-20'}).affiliate, false, 'a US tag is not put on another country\'s store')
+  assert.equal(buyLink('walmart', 'https://www.walmart.com/ip/1234', house).href, 'https://goto.walmart.com/c/1/2/9383?u=https%3A%2F%2Fwww.walmart.com%2Fip%2F1234')
+  assert.deepEqual(buyLink('target', 'https://www.target.com/p/x/-/A-12345', house), {href: 'https://www.target.com/p/x/-/A-12345', affiliate: false})
+  assert.equal(amazonTag('Maya-20'), 'maya-20'); assert.equal(amazonTag('maya'), null); assert.equal(amazonTag('x"><script>-20'), null)
+  assert.equal(linkTemplate('https://evil.example/?u={url}&x={y}'), undefined)
+})
+
+test('a product page is read from schema.org and Open Graph, and a robot check is not mistaken for a product', () => {
+  assert.deepEqual(readDetails(PRODUCT), {title: "Levi's Women's Trucker Jacket", image: 'https://m.media-amazon.com/images/I/jacket.jpg', price: 59.5, currency: 'USD', brand: "Levi's"})
+  assert.equal(readDetails('<html><head><title>Robot or human?</title></head></html>'), null)
+  assert.equal(readDetails('<meta property="og:title" content="Tank &amp; Tee : Target"><meta property="og:image" content="//target.scene7.com/a.jpg">')?.image, 'https://target.scene7.com/a.jpg')
+})
+
+test('a closet key is required, handles are unique, and one closet cannot touch another', async () => {
+  assert.equal((await tool('my_closet', {}, null)).status, 401)
+  assert.equal((await tool('my_closet', {}, 'wd_' + 'x'.repeat(43))).status, 401)
+  assert.equal((await req('/api/v1/closets', {body: {handle: 'maya_styles'}, key: null})).status, 409)
+  assert.equal((await req('/api/v1/closets', {body: {handle: 'admin'}, key: null})).status, 409)
+  assert.equal((await req('/api/v1/closets', {body: {handle: 'a b'}, key: null})).status, 400)
+  const other = (await (await req('/api/v1/closets', {body: {handle: 'someone_else'}, key: null})).json() as any).key
+  const theirs = (await tool('create_wardrobe', {title: 'Theirs'}, other)).result
+  assert.equal((await tool('show_wardrobe', {wardrobe: theirs.slug})).status, 404)
+  assert.equal((await tool('add_item', {wardrobe: theirs.slug, url: 'https://www.walmart.com/ip/1234', title: 'Mine now'})).status, 404)
+  assert.equal((await tool('delete_wardrobe', {wardrobe: theirs.slug})).status, 404)
+  assert.deepEqual((await tool('list_wardrobes')).result, [])
+})
+
+let slug = '', coat: any
+test('the curator path: wardrobe, items from three stores, edit, reorder', async () => {
+  const w = (await tool('create_wardrobe', {title: 'Fall Capsule 2026!', description: 'Ten pieces, three weeks of outfits.'})).result
+  slug = w.slug
+  assert.match(slug, /^fall-capsule-2026-[0-9a-f]{5}$/); assert.equal(w.visibility, 'public'); assert.equal(w.url, `${origin}/w/${slug}`)
+
+  // Amazon let us read the page: nothing to type.
+  const pre = (await tool('preview_link', {url: 'https://a.co/d/abc123'}, null)).result
+  assert.equal(pre.url, 'https://www.amazon.com/dp/B07BJKRR25'); assert.equal(pre.details.price, 59.5)
+  const jacket = (await tool('add_item', {wardrobe: slug, url: 'https://www.amazon.com/Levis/dp/B07BJKRR25?tag=someone-20', category: 'outerwear', size: 'M'})).result
+  assert.equal(jacket.title, "Levi's Women's Trucker Jacket"); assert.equal(jacket.price, 59.5); assert.equal(jacket.brand, "Levi's"); assert.equal(jacket.url, 'https://www.amazon.com/dp/B07BJKRR25')
+  assert.deepEqual(jacket.missing, [])
+  assert.equal((await tool('add_item', {wardrobe: slug, url: 'https://www.amazon.com/dp/B07BJKRR25'})).status, 409, 'the same product twice')
+
+  // Walmart and Target refused the reader: the title has to be given, and the item says what is missing.
+  const refused = await tool('add_item', {wardrobe: slug, url: 'https://www.walmart.com/ip/Wool-Coat/55512345'})
+  assert.equal(refused.status, 400); assert.match(refused.error, /title/)
+  coat = (await tool('add_item', {wardrobe: slug, url: 'https://www.walmart.com/ip/Wool-Coat/55512345?x=1', title: 'Wool coat', price: '89', image: 'https://i5.walmartimages.com/coat.jpg'})).result
+  assert.equal(coat.price, 89); assert.equal(coat.store, 'walmart')
+  const boots = (await tool('add_item', {wardrobe: slug, url: 'https://www.target.com/p/ankle-boots/-/A-88410012', title: 'Black ankle boots <b>'})).result
+  assert.deepEqual(boots.missing, ['image', 'price'])
+  const before = storeHits
+  await tool('add_item', {wardrobe: slug, url: 'https://www.target.com/p/tee/-/A-77700001', title: 'White tee', price: 8, image: 'https://target.scene7.com/tee.jpg'})
+  assert.equal(storeHits, before, 'the store is not asked when nothing is missing')
+
+  for (const [args, why] of [[{image: 'http://plain.example/a.jpg'}, 'https only'], [{image: 'javascript:alert(1)'}, 'no script links'], [{price: -4}, 'price'], [{category: 'weapons'}, 'category'], [{}, 'nothing']] as const)
+    assert.equal((await tool('update_item', {item_id: boots.id, ...args})).status, 400, why)
+  const fixed = (await tool('update_item', {item_id: boots.id, price: 34.99, color: 'Black', note: 'Runs small'})).result
+  assert.equal(fixed.price, 34.99); assert.equal(fixed.color, 'Black')
+  assert.equal((await tool('update_item', {item_id: boots.id, color: ''})).result.color, null, 'an empty value clears a field')
+
+  const order = (await tool('reorder_items', {wardrobe: slug, item_ids: [boots.id, coat.id, jacket.id]})).result
+  assert.deepEqual(order.slice(0, 3).map((i: any) => i.title), ['Black ankle boots <b>', 'Wool coat', "Levi's Women's Trucker Jacket"])
+  const shown = (await tool('show_wardrobe', {wardrobe: slug})).result
+  assert.equal(shown.items, 4); assert.equal(shown.total, 191.49); assert.equal(shown.list[0].buy_url, `${origin}/go/${boots.id}`)
+  assert.equal((await tool('create_wardrobe', {title: 'x', bogus: 1})).status, 400)
+})
+
+test('the public page sells the wardrobe, escapes what people typed, and Buy counts a click and adds the tag', async () => {
+  const r = await req('/w/' + slug, {key: null})
+  assert.equal(r.status, 200)
+  const html = await r.text()
+  assert.match(html, /<h1[^>]*>Fall Capsule 2026!<\/h1>/); assert.match(html, /Buy at Walmart/); assert.match(html, /Buy at Target/); assert.match(html, /\$191\.49/)
+  assert.ok(html.includes('Black ankle boots &lt;b&gt;') && !html.includes('boots <b>'), 'titles are escaped')
+  assert.match(html, /rel="sponsored nofollow noopener"/); assert.match(html, /As an Amazon Associate, Wardrobe earns/); assert.match(html, /"@type":"ItemList"/); assert.match(html, /<footer>ring<\/footer>/)
+  assert.match(html, /<meta name="robots" content="index, follow/)
+  assert.ok(!html.includes('amazon.com/dp/'), 'store addresses stay behind /go so clicks are counted')
+
+  const go = await req('/go/' + coat.id, {key: null})
+  assert.equal(go.status, 302); assert.equal(go.headers.get('location'), 'https://goto.walmart.com/c/1/2/9383?u=https%3A%2F%2Fwww.walmart.com%2Fip%2FWool-Coat%2F55512345')
+  await req('/go/' + coat.id, {key: null}) // the same visitor again within the hour
+  await req('/go/' + coat.id, {key: null, headers: {'user-agent': 'Googlebot/2.1', 'x-forwarded-for': '9.9.9.9'}})
+  const stats = (await tool('stats')).result
+  assert.equal(stats.clicks, 1, 'one visitor, one click; crawlers are not counted'); assert.equal(stats.views, 1); assert.equal(stats.most_clicked[0].title, 'Wool coat')
+  assert.equal((await req('/go/not-an-id', {key: null})).status, 404)
+
+  // The curator's own Amazon tag replaces the site's, and the disclosure names them.
+  assert.equal((await tool('update_closet', {amazon_tag: 'nope'})).status, 400)
+  assert.equal((await tool('update_closet', {amazon_tag: 'maya-20', bio: 'Capsules on a budget.', link: 'https://example.com/maya'})).result.amazon_tag, 'maya-20')
+  const jacket = (await tool('show_wardrobe', {wardrobe: slug})).result.list.find((i: any) => i.store === 'amazon')
+  assert.equal((await req('/go/' + jacket.id, {key: null})).headers.get('location'), 'https://www.amazon.com/dp/B07BJKRR25?tag=maya-20')
+  assert.match(await (await req('/w/' + slug, {key: null})).text(), /@maya_styles earns from qualifying purchases/)
+  const pub = (await tool('get_wardrobe', {wardrobe: slug}, null)).result
+  assert.equal(pub.amazon_tag, undefined); assert.equal(pub.list.length, 4); assert.equal(pub.handle, 'maya_styles')
+})
+
+test('explore, profile, embed, sitemap and the home page list public wardrobes only', async () => {
+  const hidden = (await tool('create_wardrobe', {title: 'Secret santa ideas', visibility: 'private'})).result
+  await tool('add_item', {wardrobe: hidden.slug, url: 'https://www.target.com/p/socks/-/A-11100001', title: 'Socks'})
+  const unlisted = (await tool('create_wardrobe', {title: 'Bridesmaid picks', visibility: 'unlisted'})).result
+  const sock = (await tool('add_item', {wardrobe: unlisted.slug, url: 'https://www.target.com/p/dress/-/A-11100002', title: 'Sage dress'})).result
+  const found = (await tool('explore', {}, null)).result
+  assert.deepEqual(found.map((w: any) => w.title), ['Fall Capsule 2026!'])
+  assert.equal((await tool('explore', {q: 'levi'}, null)).result.length, 1); assert.equal((await tool('explore', {q: '100%_nothing'}, null)).result.length, 0)
+  assert.equal((await req('/w/' + hidden.slug, {key: null})).status, 404)
+  assert.equal((await tool('get_wardrobe', {wardrobe: hidden.slug}, null)).status, 404)
+  const hiddenItem = (await tool('show_wardrobe', {wardrobe: hidden.slug})).result.list[0]
+  assert.equal((await req('/go/' + hiddenItem.id, {key: null})).status, 404, 'a private wardrobe does not redirect')
+  const un = await req('/w/' + unlisted.slug, {key: null})
+  assert.equal(un.status, 200); assert.match(await un.text(), /noindex/)
+  assert.equal((await req('/go/' + sock.id, {key: null})).status, 302)
+  for (const path of ['/', '/explore', '/explore?q=capsule', '/u/maya_styles', '/u/@Maya_Styles', '/help', '/closet', '/add?url=https://www.amazon.com/dp/B07BJKRR25']) {
+    const r = await req(path, {key: null}), body = await r.text()
+    assert.equal(r.status, 200, path); assert.ok(!body.includes('Secret santa') && !body.includes('Bridesmaid'), path + ' leaks a non-public wardrobe')
+  }
+  assert.match(await (await req('/u/maya_styles', {key: null})).text(), /Capsules on a budget\./)
+  const embed = await req('/embed/' + slug, {key: null})
+  assert.match(embed.headers.get('content-security-policy')!, /frame-ancestors \*/); assert.match(await embed.text(), /Shop this wardrobe on Wardrobe/)
+  assert.match((await req('/w/' + slug, {key: null})).headers.get('content-security-policy')!, /frame-ancestors 'none'/)
+  const map = await (await req('/sitemap.xml', {key: null})).text()
+  assert.ok(map.includes(`/w/${slug}<`) && map.includes('/u/maya_styles<') && !map.includes(hidden.slug) && !map.includes(unlisted.slug))
+  assert.equal((await req('/u/nobody_here', {key: null})).status, 404); assert.equal((await req('/nope', {key: null})).status, 404)
+  for (const f of ['/style.css', '/app.js', '/site.js', '/sw.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/vendor/css/profullstack.css', '/vendor/css/tokens.css', '/vendor/modern/modern.css', '/vendor/modern/functions.css', '/robots.txt', '/llms.txt'])
+    assert.equal((await req(f, {key: null})).status, 200, f)
+  assert.equal((await req('/vendor/css/..%2f..%2fpackage.json', {key: null})).status, 404)
+})
+
+test('the share kit and caption give a curator what they need to promote', async () => {
+  const kit = (await tool('share_kit', {wardrobe: slug})).result
+  assert.equal(kit.url, `${origin}/w/${slug}`); assert.match(kit.networks.pinterest, /^https:\/\/www\.pinterest\.com\/pin\/create/); assert.match(kit.embed, new RegExp(`<iframe src="${origin}/embed/${slug}"`))
+  assert.match(kit.text, /4 pieces, \$191\.49 for the whole look/)
+  const cap = (await tool('write_caption', {wardrobe: slug})).result
+  assert.equal(cap.caption, `A wool coat and black boots carry this whole look. ${origin}/w/${slug}`); assert.equal(cap.written_by, 'test')
+  const links = (await tool('find_clothes', {q: "women's black boots"}, null)).result.stores
+  assert.deepEqual(links.map((s: any) => s.store), ['amazon', 'walmart', 'target']); assert.match(links[0].href, /amazon\.com\/s\?k=women%27s\+black\+boots&i=fashion&tag=house-20$/)
+  assert.match((await tool('find_clothes', {q: 'boots'})).result.stores[0].href, /tag=maya-20$/, 'a signed-in curator searches with their own tag')
+})
+
+test('MCP speaks the same tools', async () => {
+  assert.equal((await mcp('initialize', {protocolVersion: '2025-06-18'})).result.serverInfo.name, 'wardrobe')
+  const list = (await mcp('tools/list', undefined, null)).result.tools
+  assert.ok(list.length >= 17); assert.equal(list.find((t: any) => t.name === 'delete_wardrobe').annotations.destructiveHint, true)
+  const out = await mcp('tools/call', {name: 'explore', arguments: {}}, null)
+  assert.equal(JSON.parse(out.result.content[0].text)[0].title, 'Fall Capsule 2026!')
+  assert.equal((await mcp('tools/call', {name: 'my_closet', arguments: {}}, null)).result.isError, true)
+  assert.equal((await req('/mcp', {body: {jsonrpc: '2.0', method: 'notifications/initialized'}})).status, 202)
+})
+
+test('moderation hides a closet everywhere, and deleting a closet removes it', async () => {
+  assert.equal((await req('/api/v1/admin/hide', {body: {handle: 'maya_styles'}, key: 'wrong'})).status, 403)
+  assert.equal((await req('/api/v1/admin/hide', {body: {handle: 'maya_styles'}, key: 'admin-secret'})).status, 200)
+  assert.equal((await req('/w/' + slug, {key: null})).status, 404); assert.equal((await req('/u/maya_styles', {key: null})).status, 404); assert.equal((await req('/go/' + coat.id, {key: null})).status, 404)
+  assert.deepEqual((await tool('explore', {}, null)).result, [])
+  assert.equal((await tool('my_closet')).status, 200, 'the owner can still open it')
+  await req('/api/v1/admin/hide', {body: {handle: 'maya_styles', hidden: false}, key: 'admin-secret'})
+  assert.equal((await req('/w/' + slug, {key: null})).status, 200)
+  assert.equal((await req('/api/v1/closet', {method: 'DELETE', body: {confirm: 'wrong'}})).status, 400)
+  assert.equal((await req('/api/v1/closet', {method: 'DELETE', body: {confirm: 'maya_styles'}})).status, 200)
+  assert.equal((await tool('my_closet')).status, 401); assert.equal((await req('/w/' + slug, {key: null})).status, 404)
+})
+
+test('a short link that leads off the three stores is refused', async () => {
+  const r = await tool('preview_link', {url: 'https://amzn.to/evil'}, null)
+  assert.equal(r.status, 400); assert.match(r.error, /short link/)
+})

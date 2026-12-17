@@ -1,0 +1,26 @@
+{
+  "name": "@profullstack/wardrobe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Wardrobe: pick clothes from Amazon, Walmart and Target, put them in a wardrobe, and share a page where people can shop every piece",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.check.ts",
+    "pack-cli": "cd cli && npm pack --pack-destination ../web >/dev/null && mv ../web/wardrobe-*.tgz ../web/wardrobe-cli.tgz",
+    "dev": "node test/dev-server.ts"
+  },
+  "dependencies": {
+    "@profullstack/ai-providers": "0.3.3",
+    "@profullstack/css": "0.6.3",
+    "@profullstack/footer": "^0.7.13",
+    "@profullstack/modern-css": "0.2.0",
+    "hono": "4.13.14"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14"
+  }
+}

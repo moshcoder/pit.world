@@ -1,0 +1,159 @@
+import {esc, money, NAME} from './core.ts'
+import {STORES, buyLink, type Affiliates, type StoreId} from './stores.ts'
+import {shareKit} from './tools.ts'
+
+/** Pages people and search engines read. Everything a person typed goes through esc(). */
+type Shell = {title: string; description: string; body: string; footer: string; canonical?: string; image?: string; noindex?: boolean; active?: string; scripts?: string[]; head?: string; bare?: boolean}
+const HANGER = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9.2V8a2.2 2.2 0 1 0-2.2-2.2"/><path d="M12 9.2 3.4 15.4a1.4 1.4 0 0 0 .8 2.6h15.6a1.4 1.4 0 0 0 .8-2.6L12 9.2Z"/></svg>'
+
+export function shell(o: Shell) {
+  const nav = [['explore', '/explore', 'Explore'], ['help', '/help', 'How it works']]
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}"><meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}"><meta property="og:site_name" content="${NAME}"><meta property="og:type" content="website">${o.canonical ? `<meta property="og:url" content="${esc(o.canonical)}"><link rel="canonical" href="${esc(o.canonical)}">` : ''}${o.image ? `<meta property="og:image" content="${esc(o.image)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(o.image)}">` : '<meta name="twitter:card" content="summary">'}<meta name="robots" content="${o.noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large'}">
+<link rel="stylesheet" href="/vendor/css/profullstack.css"><link rel="stylesheet" href="/vendor/modern/modern.css"><link rel="stylesheet" href="/style.css"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1d1a17">${o.head ?? ''}</head>
+<body${o.bare ? ' class="bare"' : ''}>${o.bare ? '' : `<header class="stuck-header"><div class="stuck-header-bar"><div class="container cluster" data-justify="between">
+<a class="brand" href="/" aria-label="${NAME} home">${HANGER}<span>${NAME}</span></a>
+<nav aria-label="Main navigation"><ul class="cluster" role="list">${nav.map(([k, href, label]) => `<li><a href="${href}"${o.active === k ? ' aria-current="page"' : ''}>${label}</a></li>`).join('')}<li><a class="button" data-size="sm" href="/closet"${o.active === 'closet' ? ' aria-current="page"' : ''}>My closet</a></li></ul></nav>
+</div></div></header>`}
+${o.body}${o.bare ? '' : o.footer}<script src="/site.js" defer></script>${(o.scripts ?? []).map(s => `<script src="${s}" defer></script>`).join('')}${o.bare ? '' : '<script src="https://crawlproof.com/stats.js" defer></script>'}</body></html>`
+}
+
+const img = (src: string, alt = '') => `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+const pieces = (n: number) => `${n} piece${n === 1 ? '' : 's'}`
+const ld = (v: unknown) => `<script type="application/ld+json">${JSON.stringify(v).replace(/</g, '\\u003c')}</script>`
+
+/** A wardrobe in a grid: a collage of its first pictures, its name, who made it, and what it costs. */
+function wardrobeCard(w: any) {
+  const shots: string[] = (w.covers ?? '').split(' ').filter(Boolean)
+  return `<li class="subgrid-card look"><a class="collage squircle" data-n="${shots.length}" href="/w/${esc(w.slug)}" tabindex="-1" aria-hidden="true">${shots.length ? shots.map(s => img(s)).join('') : `<span class="noimg">${HANGER}</span>`}</a>
+<h3><a href="/w/${esc(w.slug)}">${esc(w.title)}</a></h3>
+<p class="muted small">${w.handle ? `<a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a> · ` : ''}${pieces(w.items)}${w.total ? ` · ${money(w.total)}` : ''}</p></li>`
+}
+export const wardrobeGrid = (list: any[]) => `<ul class="subgrid-cards looks" role="list" style="--card-rows:3">${list.map(wardrobeCard).join('')}</ul>`
+
+function pieceCard(i: any, embed = false) {
+  const store = STORES[i.store as StoreId]?.name ?? 'the store', go = `/go/${i.id}`, link = `href="${go}" target="_blank" rel="sponsored nofollow noopener"`
+  const facts = [i.brand, i.color, i.size && `Size ${i.size}`].filter(Boolean).map(esc).join(' · ')
+  return `<li class="subgrid-card piece"><a class="shot squircle" ${link} tabindex="-1" aria-hidden="true">${i.image ? img(i.image) : `<span class="noimg">${HANGER}</span>`}<span class="badge store" data-store="${esc(i.store)}">${store}</span></a>
+<h3><a ${link}>${esc(i.title)}</a></h3>
+<p class="muted small">${facts}${i.note && !embed ? `${facts ? '<br>' : ''}<q>${esc(i.note)}</q>` : ''}</p>
+<p class="buy"><strong>${i.price != null ? money(i.price, i.currency) : ''}</strong><a class="button" data-size="sm" ${link}>Buy at ${store}</a></p></li>`
+}
+
+const shareRow = (kit: ReturnType<typeof shareKit>) => `<div class="share cluster" aria-label="Share this wardrobe">
+<button type="button" data-variant="secondary" data-size="sm" data-share="${esc(kit.url)}" data-share-text="${esc(kit.text)}">Share</button>
+<button type="button" data-variant="secondary" data-size="sm" data-copy="${esc(kit.url)}">Copy link</button>
+${Object.entries({pinterest: 'Pinterest', x: 'X', facebook: 'Facebook', whatsapp: 'WhatsApp'}).map(([k, label]) => `<a class="button" data-variant="ghost" data-size="sm" href="${esc((kit.networks as any)[k])}" target="_blank" rel="noopener">${label}</a>`).join('')}</div>`
+
+function disclosure(w: any, house: Affiliates) {
+  const mine = Boolean(w.amazon_tag), a = {...house, amazonTag: w.amazon_tag || house.amazonTag}
+  const paid = (w.list as any[]).filter(i => buyLink(i.store, i.url, a).affiliate)
+  if (!paid.length) return '<p class="muted small">Buy buttons go straight to the store. Prices are what the curator saw when adding the item; the store has the current price.</p>'
+  const amazon = paid.some(i => i.store === 'amazon')
+  return `<p class="muted small">Some Buy buttons are affiliate links: ${mine ? `@${esc(w.handle)} or ${NAME}` : NAME} may earn a commission when you buy, at no extra cost to you.${amazon ? ` As an Amazon Associate, ${mine ? `@${esc(w.handle)} earns` : `${NAME} earns`} from qualifying purchases.` : ''} Prices are what the curator saw when adding the item; the store has the current price.</p>`
+}
+
+export function wardrobePage(w: any, o: {origin: string; footer: string; house: Affiliates}) {
+  const url = `${o.origin}/w/${w.slug}`, kit = shareKit(o.origin, w), list = w.list as any[]
+  const stores = [...new Set(list.map(i => STORES[i.store as StoreId]?.name).filter(Boolean))]
+  const description = (w.description || `${w.title}, a wardrobe by @${w.handle}: ${pieces(list.length)}${w.total ? ` for ${money(w.total)}` : ''}${stores.length ? ` from ${stores.join(', ')}` : ''}.`).slice(0, 300)
+  const body = `<main class="container stack section" data-space="lg">
+<header class="stack" data-space="sm"><p class="eyebrow">Wardrobe by <a href="/u/${esc(w.handle)}">@${esc(w.handle)}</a></p>
+<h1 class="text-balance">${esc(w.title)}</h1>${w.description ? `<p class="lede prose">${esc(w.description)}</p>` : ''}
+<p class="facts">${pieces(list.length)}${w.total ? ` · <strong>${money(w.total)}</strong> for everything` : ''}${stores.length ? ` · ${stores.join(', ')}` : ''}</p>${shareRow(kit)}</header>
+${list.length ? `<ul class="subgrid-cards pieces" role="list" style="--card-rows:4">${list.map(i => pieceCard(i)).join('')}</ul>` : '<p class="alert">Nothing in this wardrobe yet.</p>'}
+${disclosure(w, o.house)}
+<aside class="cta surface stack squircle" data-space="sm"><h2>Make your own</h2><p>Pick clothes from Amazon, Walmart and Target, put them in a wardrobe, and share one link people can shop. Free, and there is no account to make.</p><p><a class="button" href="/closet">Start your closet</a></p></aside></main>
+${ld({'@context': 'https://schema.org', '@type': 'ItemList', name: w.title, description, url, numberOfItems: list.length, author: {'@type': 'Person', name: w.curator, url: `${o.origin}/u/${w.handle}`},
+    itemListElement: list.slice(0, 100).map((i, n) => ({'@type': 'ListItem', position: n + 1, item: {'@type': 'Product', name: i.title, ...(i.image ? {image: i.image} : {}), ...(i.brand ? {brand: {'@type': 'Brand', name: i.brand}} : {}),
+      ...(i.price != null ? {offers: {'@type': 'Offer', price: i.price, priceCurrency: i.currency, url: `${o.origin}/go/${i.id}`}} : {})}}))})}`
+  return shell({title: `${w.title} · @${w.handle} on ${NAME}`, description, body, footer: o.footer, canonical: url, image: list.find(i => i.image)?.image, noindex: w.visibility !== 'public' || !list.length})
+}
+
+export function embedPage(w: any, o: {origin: string}) {
+  const list = w.list as any[]
+  return shell({bare: true, noindex: true, footer: '', title: w.title, description: w.title, head: '<base target="_blank">',
+    body: `<main class="embed stack" data-space="sm"><header class="cluster" data-justify="between"><h1><a href="${o.origin}/w/${esc(w.slug)}">${esc(w.title)}</a></h1><p class="muted small">by @${esc(w.handle)} · ${pieces(list.length)}${w.total ? ` · ${money(w.total)}` : ''}</p></header>
+<ul class="subgrid-cards pieces" role="list" style="--card-rows:4;--card-min:9.5rem">${list.map(i => pieceCard(i, true)).join('')}</ul>
+<p class="muted small"><a href="${o.origin}/w/${esc(w.slug)}">Shop this wardrobe on ${NAME}</a> · Buy buttons may be affiliate links.</p></main>`})
+}
+
+export function closetPage(c: any, o: {origin: string; footer: string}) {
+  const url = `${o.origin}/u/${c.handle}`, description = (c.bio || `Wardrobes by @${c.handle}: clothes picked from Amazon, Walmart and Target that you can shop.`).slice(0, 300)
+  return shell({title: `${c.name} (@${c.handle}) · ${NAME}`, description, footer: o.footer, canonical: url, noindex: !c.wardrobes.length, image: c.wardrobes[0]?.covers?.split(' ')[0],
+    body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Closet</p><h1>${esc(c.name)}</h1>
+<p class="facts">@${esc(c.handle)} · ${c.wardrobes.length} wardrobe${c.wardrobes.length === 1 ? '' : 's'}${c.link ? ` · <a href="${esc(c.link)}" rel="nofollow ugc noopener" target="_blank">${esc(new URL(c.link).hostname.replace(/^www\./, ''))}</a>` : ''}</p>
+${c.bio ? `<p class="lede prose">${esc(c.bio)}</p>` : ''}<div class="cluster"><button type="button" data-variant="secondary" data-size="sm" data-copy="${esc(url)}">Copy link</button></div></header>
+${c.wardrobes.length ? wardrobeGrid(c.wardrobes.map((w: any) => ({...w, handle: undefined}))) : '<p class="alert">No public wardrobes here yet.</p>'}</main>
+${ld({'@context': 'https://schema.org', '@type': 'ProfilePage', mainEntity: {'@type': 'Person', name: c.name, alternateName: '@' + c.handle, url, ...(c.bio ? {description: c.bio} : {})}})}`})
+}
+
+export function explorePage(list: any[], q: string, sort: string, o: {origin: string; footer: string}) {
+  return shell({title: q ? `"${q}" wardrobes · ${NAME}` : `Explore wardrobes · ${NAME}`, description: 'Wardrobes people put together from Amazon, Walmart and Target. Open one and shop every piece.', footer: o.footer, active: 'explore',
+    canonical: `${o.origin}/explore`, noindex: Boolean(q) || sort === 'popular' || !list.length,
+    body: `<main class="container stack section" data-space="lg"><header class="stack" data-space="sm"><p class="eyebrow">Explore</p><h1>Wardrobes to shop</h1>
+<form class="search cluster" method="get" action="/explore" role="search"><label class="sr" for="q">Search wardrobes</label><input id="q" name="q" type="search" value="${esc(q)}" placeholder="capsule, wedding guest, denim…" maxlength="80" enterkeyhint="search">
+<label class="sr" for="sort">Sort</label><select id="sort" name="sort"><option value="newest">Newest</option><option value="popular"${sort === 'popular' ? ' selected' : ''}>Most viewed</option></select><button>Search</button></form></header>
+${list.length ? wardrobeGrid(list) : `<div class="alert stack" data-space="sm"><p>${q ? `No wardrobes match "${esc(q)}" yet.` : 'No public wardrobes yet. Yours could be the first.'}</p><p><a class="button" href="/closet">Start your closet</a></p></div>`}</main>`})
+}
+
+export function homePage(latest: any[], o: {origin: string; footer: string}) {
+  const step = (n: number, h: string, p: string) => `<li class="subgrid-card card"><p class="num" aria-hidden="true">${n}</p><h3>${h}</h3><p class="muted">${p}</p></li>`
+  const faq: [string, string][] = [
+    ['Is it free?', 'Yes. Making a closet, building wardrobes and sharing them costs nothing, and there is no account or password. You get one key that opens your closet.'],
+    ['Which stores can I add clothes from?', 'Amazon, Walmart and Target. Paste a product link, share it from the store app, or use the Add to Wardrobe browser button while you shop.'],
+    ['How do people buy what I picked?', 'Your wardrobe has its own page. Every piece has a Buy button that opens that exact product at the store, where the shopper checks out as usual.'],
+    ['Can I earn from my wardrobes?', 'If you are an Amazon Associate, add your tracking ID in your closet settings and every Amazon Buy button on your wardrobes carries your tag. Without one, buttons are plain store links, or site affiliate links where the site has them.'],
+    ['Can I see what works?', 'Yes. Your closet shows page views and how many times each Buy button was clicked.'],
+  ]
+  return shell({title: `${NAME} · build a wardrobe from Amazon, Walmart and Target, and share it`, description: 'Pick clothes from Amazon, Walmart and Target, put them in a wardrobe, and share one page where people can shop every piece. Free, no account.', footer: o.footer, canonical: o.origin + '/',
+    image: latest.find(w => w.covers)?.covers.split(' ')[0],
+    body: `<main class="stack" data-space="lg">
+<section class="hero container section stack"><p class="eyebrow">Amazon · Walmart · Target</p><h1 class="text-balance">Build a wardrobe. Share one link. Let people shop it.</h1>
+<p class="lede prose">Pick the clothes you love, put them together as a wardrobe, and send people to a page where every piece has a Buy button.</p>
+<p class="cluster"><a class="button" href="/closet">Start your closet</a><a class="button" data-variant="secondary" href="/explore">Explore wardrobes</a></p><p class="muted small">Free. No account, no password.</p></section>
+<section class="container stack" aria-labelledby="how"><h2 id="how">How it works</h2><ol class="subgrid-cards how" role="list" style="--card-rows:3">
+${step(1, 'Choose your clothes', 'Shop Amazon, Walmart or Target the way you always do. When you find a piece, paste its link or tap Share.')}
+${step(2, 'Put them in a wardrobe', 'Name it: fall capsule, wedding guest under $150, first week at the new job. Add your size, color and a styling note.')}
+${step(3, 'Promote it', 'One link for your bio, share buttons for every network, embed code for a blog, and a count of every Buy click.')}</ol></section>
+${latest.length ? `<section class="container stack" aria-labelledby="latest"><div class="cluster" data-justify="between"><h2 id="latest">Fresh wardrobes</h2><a href="/explore">See all</a></div>${wardrobeGrid(latest)}</section>` : ''}
+<section class="container stack" aria-labelledby="faq"><h2 id="faq">Questions</h2><div class="stack prose" data-space="sm">${faq.map(([q, a]) => `<details class="accordion"><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>
+<section class="container section"><div class="cta surface stack squircle" data-space="sm"><h2>For agents and terminals</h2><p>Everything the web app does is also an <a href="/api/v1">API</a>, an <a href="/help#mcp">MCP server</a> and a <a href="/help#cli">command line tool with a live dashboard</a>.</p></div></section></main>
+${ld({'@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({'@type': 'Question', name: q, acceptedAnswer: {'@type': 'Answer', text: a}}))})}`})
+}
+
+/** The bookmark that reads the product page the shopper is looking at, in their own browser, and hands it to /add. */
+export const bookmarklet = (origin: string) => 'javascript:' + encodeURIComponent(`(()=>{const d=document,m=s=>d.querySelector(s)?.content||'',j=[...d.querySelectorAll('script[type="application/ld+json"]')].flatMap(s=>{try{const v=JSON.parse(s.textContent);return [].concat(v['@graph']||v)}catch(e){return[]}}).find(x=>x&&[].concat(x['@type']).some(t=>/^Product/.test(t)))||{},o=[].concat(j.offers||[])[0]||{},g=[].concat(j.image||[])[0],t=d.querySelector('#productTitle')?.textContent.trim()||j.name||m('meta[property="og:title"]')||d.title,i=d.querySelector('#landingImage')?.src||(g&&g.url)||g||m('meta[property="og:image"]'),p=o.price||o.lowPrice||m('meta[property="product:price:amount"]')||d.querySelector('.a-price .a-offscreen,[itemprop=price],[data-test=product-price]')?.textContent||'';open('${origin}/add?'+new URLSearchParams({url:location.href,title:String(t).slice(0,200),image:typeof i=='string'?i:'',price:String(p),brand:String(j.brand&&j.brand.name||'').slice(0,80)}),'wardrobe','width=520,height=760')})()`)
+
+export function helpPage(o: {origin: string; footer: string}) {
+  const host = new URL(o.origin).host
+  return shell({title: `How ${NAME} works`, description: 'How to add clothes from Amazon, Walmart and Target, share a wardrobe, earn with your own Amazon tag, and use the command line, API and MCP server.', footer: o.footer, active: 'help', canonical: o.origin + '/help',
+    body: `<main class="container section"><article class="prose stack" data-space="lg">
+<header class="stack" data-space="sm"><p class="eyebrow">Help</p><h1>How ${NAME} works</h1></header>
+<section class="stack" id="start"><h2>Start</h2><ol><li>Open <a href="/closet">My closet</a>, pick a handle and press <b>Create closet</b>.</li><li>Save the key you are shown (it starts with <code>wd_</code>). It is the only way into your closet: there is no password and no email. Paste it on another device to open the same closet there.</li><li>Press <b>New wardrobe</b> and give it a name.</li></ol></section>
+<section class="stack" id="links"><h2>Adding clothes</h2><p>Three ways, all of them start at the store:</p><ul>
+<li><b>Paste the link.</b> Open the product at Amazon, Walmart or Target, copy the address, paste it into your wardrobe.</li>
+<li><b>Share from your phone.</b> Install ${NAME} (browser menu, <i>Add to Home screen</i>). Then in the store app tap Share and choose ${NAME}.</li>
+<li><b>Browser button.</b> Drag this to your bookmarks bar, then click it on any product page: <a class="button" data-variant="secondary" data-size="sm" href="${esc(bookmarklet(o.origin))}" title="Drag me to your bookmarks bar">Add to ${NAME}</a></li></ul>
+<p>When you paste a link we ask the store once for the product's name, price and picture, the way a link preview does (as <code>WardrobeLinkPreview</code>). Stores often say no to that. Then you type the name and price yourself, or use the browser button, which reads the page you are already looking at. We do not get around a store's checks.</p>
+<p>Links are stored clean: tracking codes and anyone else's affiliate tags are removed.</p></section>
+<section class="stack" id="promote"><h2>Sharing and promoting</h2><p>Every wardrobe has a page at <code>${host}/w/…</code>. Open <b>Share</b> on a wardrobe for the link, share buttons, a caption draft, and embed code for a blog. <b>Public</b> wardrobes are listed on Explore and in search engines, <b>unlisted</b> ones open only with the link, <b>private</b> ones only for you. Your closet shows views and Buy clicks.</p></section>
+<section class="stack" id="earn"><h2>Affiliate links</h2><p>If you are an <a href="https://affiliate-program.amazon.com/" rel="noopener">Amazon Associate</a>, put your tracking ID (like <code>yourname-20</code>) in closet settings. Amazon Buy buttons on your wardrobes then carry your tag, and Amazon pays you. Follow the Associates rules: your page already shows the required disclosure.</p><p>Without your own tag, a Buy button is a plain store link, or carries the site's affiliate tag where the site has one. Either way the shopper pays the same, and the page says so.</p></section>
+<section class="stack" id="cli"><h2>Command line</h2><pre><code>npm install -g ${o.origin}/wardrobe-cli.tgz
+wardrobe setup                      # make a closet, or paste your key
+wardrobe create-wardrobe --title "Fall capsule"
+wardrobe add-item --wardrobe fall-capsule-ab12c --url https://www.amazon.com/dp/B0EXAMPLE1 --title "Wool coat" --price 89
+wardrobe share-kit --wardrobe fall-capsule-ab12c
+wardrobe tui                        # live dashboard: views and clicks
+wardrobe tools                      # every command</code></pre></section>
+<section class="stack" id="mcp"><h2>AI agents (MCP)</h2><p>Point an MCP client at <code>${o.origin}/mcp</code> (streamable HTTP) with <code>Authorization: Bearer wd_…</code>, or run <code>wardrobe mcp</code> for stdio. Browsing public wardrobes needs no key.</p></section>
+<section class="stack" id="api"><h2>API</h2><p>Every action is a tool: <code>GET ${o.origin}/api/v1/tools</code> lists them, <code>POST /api/v1/tools/&lt;name&gt;</code> runs one with a JSON body. Make a closet with <code>POST /api/v1/closets {"handle":"you"}</code>.</p></section>
+<section class="stack" id="rules"><h2>Rules and removal</h2><p>Wardrobes link only to Amazon, Walmart and Target product pages. Product names, pictures and prices belong to the stores and brands. ${NAME} is not affiliated with or endorsed by Amazon, Walmart or Target. To delete your closet, open settings and choose <b>Delete closet</b>. To report a page, write to <a href="mailto:abuse@profullstack.com">abuse@profullstack.com</a> with its link.</p></section>
+</article></main>`})
+}
+
+export const appPage = (o: {footer: string; add?: boolean}) => shell({title: o.add ? `Add to ${NAME}` : `My closet · ${NAME}`, description: 'Build and share your wardrobes.', footer: o.add ? '' : o.footer, noindex: true, active: 'closet', scripts: ['/app.js'], bare: o.add,
+  body: `<main id="app" class="container stack section" data-space="lg" aria-live="polite"><p class="muted">Loading…</p><noscript><p class="alert" data-tone="warning">The closet editor needs JavaScript. Public wardrobe pages work without it.</p></noscript></main>`})
+
+export const notFoundPage = (title: string, textLine: string, footer: string) => shell({title: `${title} · ${NAME}`, description: textLine, noindex: true, footer,
+  body: `<main class="container stack section"><h1>${esc(title)}</h1><p class="lede">${esc(textLine)}</p><p class="cluster"><a class="button" href="/explore">Explore wardrobes</a><a class="button" data-variant="secondary" href="/closet">Start your closet</a></p></main>`})
