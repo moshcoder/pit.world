@@ -22,3 +22,29 @@ test('redirects to HTTPS and rejects unlisted routes and writes', async () => {
   expect((await happyHourRequest(new Request(url, { method: 'POST' }), 'https')).status).toBe(405)
   expect((await happyHourRequest(new Request('https://' + HAPPY_HOUR_HOST + '/admin'), 'https')).status).toBe(404)
 })
+
+test('passes only the Happy Hour session on allowed JSON writes, and blocks cross-site writes', async () => {
+  const root = 'https://' + HAPPY_HOUR_HOST
+  const save = (origin: string, body = '{}') => new Request(root + '/api/v1/save', {
+    method: 'POST', headers: { cookie: 'other=1; __Host-hh=opaque; __Host-hh-login=unrelated', origin, 'content-type': 'application/json' }, body,
+  })
+  const fetcher = async (_url: string | URL | Request, options?: RequestInit) => {
+    expect(new Headers(options?.headers).get('cookie')).toBe('__Host-hh=opaque')
+    expect(await new Response(options?.body).text()).toBe('{}')
+    return new Response('{}', { headers: { 'set-cookie': 'other=bad' } })
+  }
+  const result = await happyHourRequest(save(root), 'https', fetcher as typeof fetch)
+  expect(result.status).toBe(200)
+  expect(result.headers.has('set-cookie')).toBe(false)
+  expect((await happyHourRequest(save('https://elsewhere.test'), 'https')).status).toBe(403)
+  expect((await happyHourRequest(save(root, 'x'.repeat(65537)), 'https')).status).toBe(413)
+  expect((await happyHourRequest(new Request(root + '/mcp'), 'https')).headers.get('allow')).toBe('POST')
+})
+
+test('passes the scoped login cookie and preserves callback redirects', async () => {
+  const fetcher = async (_url: string | URL | Request, _options?: RequestInit) => new Response(null, { status: 303, headers: { location: '/leaderboard', 'set-cookie': '__Host-hh=abc; Path=/; HttpOnly; Secure' } })
+  const res = await happyHourRequest(new Request('https://' + HAPPY_HOUR_HOST + '/auth/callback'), 'https', fetcher as typeof fetch)
+  expect(res.status).toBe(303)
+  expect(res.headers.get('location')).toBe('/leaderboard')
+  expect(res.headers.get('set-cookie')).toContain('__Host-hh=abc')
+})
