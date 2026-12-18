@@ -48,3 +48,19 @@ test('passes the scoped login cookie and preserves callback redirects', async ()
   expect(res.headers.get('location')).toBe('/leaderboard')
   expect(res.headers.get('set-cookie')).toContain('__Host-hh=abc')
 })
+
+test('accepts public restaurant submissions without forwarding private credentials', async () => {
+  const origin = 'https://' + HAPPY_HOUR_HOST
+  const req = new Request(origin + '/api/v1/submit', { method: 'POST', headers: {
+    'content-type': 'application/json', origin, cookie: '__Host-hh=not-needed', authorization: 'Bearer unrelated',
+  }, body: JSON.stringify({url: 'https://restaurant.example/menu'}) })
+  const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
+    expect(String(url)).toEndWith('/api/v1/submit')
+    const headers = new Headers(init?.headers)
+    expect(headers.has('cookie')).toBe(false)
+    expect(headers.has('authorization')).toBe(false)
+    expect(headers.get('origin')).toBe(origin)
+    return new Response('{}', {status: 202})
+  }
+  expect((await happyHourRequest(req, 'https', fetcher as typeof fetch)).status).toBe(202)
+})
