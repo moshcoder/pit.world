@@ -1,4 +1,5 @@
 import { AGENTIC_CRM_HOST, agenticCrmRequest } from './agentic-crm.js'
+import { HAPPY_HOUR_HOST, happyHourRequest } from './happy-hour.js'
 /**
  * The pit.world web server: pages, the JSON API, OpenSearch.
  *
@@ -2490,6 +2491,7 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
   // Provision its dedicated multi-label certificate before HSTS browsers connect.
   if (import.meta.main && !certs.has(DAILY_STITCHER_HOST)) certs.issue(DAILY_STITCHER_HOST)
   if (import.meta.main && !certs.has(AGENTIC_CRM_HOST)) certs.issue(AGENTIC_CRM_HOST)
+  if (import.meta.main && !certs.has(HAPPY_HOUR_HOST)) certs.issue(HAPPY_HOUR_HOST)
   // web.fetch.pit.world is pit.world's own page reader, not a relayed name: same dedicated certificate.
   if (import.meta.main && !certs.has(WEB_FETCH_HOST)) certs.issue(WEB_FETCH_HOST)
   // These are pit.world-owned hosts with explicit app routes, including the
@@ -2549,6 +2551,10 @@ export function serve(options: { port?: number; hostname?: string } = {}) {
       const forwarded = local ? request.headers.get('x-real-ip') : null
       const proto = (local && request.headers.get('x-forwarded-proto')) || 'http'
       const host = String(request.headers.get('host') ?? '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '')
+      if (host === HAPPY_HOUR_HOST) {
+        if (proto !== 'https' && !certs.has(host)) certs.issue(host, { visitor: true })
+        return happyHourRequest(request, proto)
+      }
       if (host === AGENTIC_CRM_HOST) {
         if (proto !== 'https' && !certs.has(host)) certs.issue(host, { visitor: true })
         return agenticCrmRequest(request, proto, forwarded || peer)
