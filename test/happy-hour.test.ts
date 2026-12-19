@@ -64,3 +64,19 @@ test('accepts public restaurant submissions without forwarding private credentia
   }
   expect((await happyHourRequest(req, 'https', fetcher as typeof fetch)).status).toBe(202)
 })
+
+test('keeps the account cookie scoped to private deal alert settings', async () => {
+  const origin = 'https://' + HAPPY_HOUR_HOST
+  for (const [path, method, privateRoute] of [['alerts', 'GET', true], ['alerts/update', 'POST', true], ['alerts/stop', 'POST', false]] as const) {
+    const req = new Request(origin + '/api/v1/' + path, {
+      method, headers: { origin, cookie: 'unrelated=bad; __Host-hh=session', 'content-type': 'application/json' },
+      body: method === 'POST' ? '{}' : undefined,
+    })
+    const fetcher = async (url: string | URL | Request, options?: RequestInit) => {
+      expect(String(url)).toEndWith('/api/v1/' + path)
+      expect(new Headers(options?.headers).get('cookie')).toBe(privateRoute ? '__Host-hh=session' : null)
+      return new Response('{}')
+    }
+    expect((await happyHourRequest(req, 'https', fetcher as typeof fetch)).status).toBe(200)
+  }
+})
