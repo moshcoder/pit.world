@@ -7,10 +7,10 @@ const reads = new Set([
   '/modern.css', '/functions.css', '/dashboard.css', '/dashboard.js', '/dm-sans.woff2', '/fraunces.woff2',
   '/community.js', '/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png',
   '/happy-hour.mjs', '/openapi.json', '/auth/login', '/auth/callback',
-  '/api/v1/restaurants', '/api/v1/leaderboard', '/api/v1/me',
+  '/api/v1/alerts', '/api/v1/restaurants', '/api/v1/leaderboard', '/api/v1/me',
 ])
-const writes = new Set(['/api/v1/submit', '/mcp', '/api/v1/session', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
-const privatePaths = new Set(['/api/v1/me', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
+const writes = new Set(['/api/v1/alerts/update', '/api/v1/alerts/stop', '/api/v1/submit', '/mcp', '/api/v1/session', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
+const privatePaths = new Set(['/api/v1/alerts', '/api/v1/alerts/update', '/api/v1/me', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
 const cap = 64 * 1024
 
 export async function happyHourRequest(
