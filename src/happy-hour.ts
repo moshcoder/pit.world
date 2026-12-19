@@ -7,10 +7,10 @@ const reads = new Set([
   '/modern.css', '/functions.css', '/dashboard.css', '/dashboard.js', '/dm-sans.woff2', '/fraunces.woff2',
   '/community.js', '/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png',
   '/happy-hour.mjs', '/openapi.json', '/auth/login', '/auth/callback',
-  '/api/v1/alerts', '/api/v1/restaurants', '/api/v1/leaderboard', '/api/v1/me',
+  '/api/v1/feedback', '/api/v1/photo', '/api/v1/alerts', '/api/v1/restaurants', '/api/v1/leaderboard', '/api/v1/me',
 ])
-const writes = new Set(['/api/v1/alerts/update', '/api/v1/alerts/stop', '/api/v1/submit', '/mcp', '/api/v1/session', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
-const privatePaths = new Set(['/api/v1/alerts', '/api/v1/alerts/update', '/api/v1/me', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
+const writes = new Set(['/api/v1/feedback/update', '/api/v1/alerts/update', '/api/v1/alerts/stop', '/api/v1/submit', '/mcp', '/api/v1/session', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
+const privatePaths = new Set(['/api/v1/feedback', '/api/v1/feedback/update', '/api/v1/alerts', '/api/v1/alerts/update', '/api/v1/me', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
 const cap = 64 * 1024
 
 export async function happyHourRequest(
@@ -44,12 +44,13 @@ export async function happyHourRequest(
         if (value) headers.set(key, value)
       }
       const reader = request.body?.getReader()
-      const bytes = new Uint8Array(cap)
+      const limit = pathname === '/api/v1/feedback/update' ? 512 * 1024 : cap
+      const bytes = new Uint8Array(limit)
       let size = 0
       while (reader) {
         const { value, done } = await reader.read()
         if (done) break
-        if (size + value.length > cap) {
+        if (size + value.length > limit) {
           void reader.cancel()
           return new Response('Request too large', { status: 413 })
         }
