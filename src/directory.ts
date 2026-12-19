@@ -89,6 +89,7 @@ export const FILED: Record<string, string[]> = {
   'family.tree.pit.world': ['society/genealogy', 'society/family'],
   'fineprint.agent.pit.world': ['reference/legal', 'computers/ai'],
   'group.call.pit.world': ['computers/communication', 'computers/ai'],
+  'happy.hour.pit.world': ['recreation/food'],
   'hawaiian.chicken.pit.world': ['recreation/food'],
   'live.streaming.pit.world': ['entertainment/radio', 'entertainment/music'],
   'mums.flower.pit.world': ['society/family', 'business/shopping'],

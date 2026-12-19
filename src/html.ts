@@ -119,6 +119,15 @@ const LOGO = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle c
 
 function layout(options: { title: string; description: string; path: string; body: string; bodyClass?: string; noindex?: boolean; track?: boolean; head?: string }): string {
   const url = `${SITE}${options.path}`
+  const imageAlt = 'pit.world private web search and Moshpit name lookup'
+  const site = options.path === '/' && !options.noindex ? {
+    '@context': 'https://schema.org', '@type': 'WebSite', '@id': SITE + '/#website',
+    name: 'pit.world', url, description: options.description, inLanguage: 'en',
+    potentialAction: {
+      '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: SITE + '/search?q={search_term_string}' },
+      'query-input': 'required name=search_term_string',
+    },
+  } : null
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -129,14 +138,24 @@ function layout(options: { title: string; description: string; path: string; bod
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#050505">
-${options.noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${esc(url)}">`}
+${options.noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${esc(url)}"><meta name="robots" content="index,follow,max-image-preview:large">`}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="pit.world">
 <meta property="og:title" content="${esc(options.title)}">
 <meta property="og:description" content="${esc(options.description)}">
 <meta property="og:url" content="${esc(url)}">
 <meta property="og:image" content="${SITE}/og.png">
+<meta property="og:locale" content="en_US">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${imageAlt}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(options.title)}">
+<meta name="twitter:description" content="${esc(options.description)}">
+<meta name="twitter:image" content="${SITE}/og.png">
+<meta name="twitter:image:alt" content="${imageAlt}">
+${site ? `<script type="application/ld+json">${JSON.stringify(site).replaceAll('<', '\\u003c')}</script>` : ''}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -240,8 +259,8 @@ function businessDirectoryHome(businesses: Listing[], view?: VoteView): string {
 
 export function homePage(stats: NetworkStats | null, options: { newsletter?: boolean; businesses?: Listing[]; votes?: VoteView } = {}): string {
   return layout({
-    title: 'pit.world: private search, and the doorway to the Moshpit network',
-    description: 'ICANN doesn\'t scale for the agentic web. Meet pit.world: search the web without being the product. No logs, no cookies, no profile, no JavaScript required. And search the Moshpit network, the namespace ICANN didn\'t sell you.',
+    title: 'pit.world · Private web search and Moshpit names',
+    description: 'Search the web and resolve Moshpit names with pit.world. No search logs, cookies or account required. Browse apps, games and local restaurant deals.',
     path: '/',
     bodyClass: 'home',
     body: `<main>
@@ -252,6 +271,7 @@ export function homePage(stats: NetworkStats | null, options: { newsletter?: boo
     ${searchForm('', true)}
     <p class="under-search"><a href="/directory">Browse the pit.world Directory →</a> <span>every *.pit.world site, by category</span></p>
     <p class="under-search"><a href="/games">Play our games →</a> <span>a daily trivia round and every game on pit.world</span></p>
+    <p class="under-search"><a href="https://happy.hour.pit.world/">Bay Area happy hours →</a> <span>Find restaurant deals and buffets or <a href="https://happy.hour.pit.world/leaderboard?ref=332CYD12" rel="sponsored">join the diner leaderboard by invite</a>.</span></p>
     <ol class="howto" aria-label="How pit.world works">
       <li><span>1</span> <b>Search the web</b>: Google, Bing, Brave and more, at once</li>
       <li><span>2</span> <b>Vote ▲ ▼</b> to move results for everyone</li>

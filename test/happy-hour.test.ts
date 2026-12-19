@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { HAPPY_HOUR_HOST, happyHourRequest } from '../src/happy-hour.js'
 
 test('serves Happy Hour reports and assets from the fixed gateway without visitor credentials', async () => {
-  for (const path of ['/crawler', '/status', '/dashboard.css', '/healthz']) {
+  for (const path of ['/crawler', '/status', '/dashboard.css', '/healthz', '/robots.txt', '/sitemap.xml', '/llms.txt', '/og.png', '/og-leaderboard.png']) {
     const req = new Request(`https://${HAPPY_HOUR_HOST}${path}?x=1`, { headers: { cookie: 'session=private' } })
     const fetcher = async (url: string | URL | Request, options?: RequestInit) => {
       expect(String(url)).toBe('http://127.0.0.1:7777/a/ca9fd765ba8013448cce' + path + '?x=1')

@@ -2,7 +2,8 @@
 export const HAPPY_HOUR_HOST = 'happy.hour.pit.world'
 const gateway = 'http://127.0.0.1:7777/a/ca9fd765ba8013448cce'
 const reads = new Set([
-  '/', '/crawler', '/crawler/', '/status', '/status/', '/healthz', '/leaderboard', '/apps',
+  '/', '/robots.txt', '/sitemap.xml', '/llms.txt', '/og.png', '/og-leaderboard.png',
+  '/crawler', '/crawler/', '/status', '/status/', '/healthz', '/leaderboard', '/apps',
   '/modern.css', '/functions.css', '/dashboard.css', '/dashboard.js', '/dm-sans.woff2', '/fraunces.woff2',
   '/community.js', '/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png',
   '/happy-hour.mjs', '/openapi.json', '/auth/login', '/auth/callback',
