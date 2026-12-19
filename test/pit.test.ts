@@ -283,6 +283,21 @@ describe('why pit.world exists', () => {
     expect(home).toContain('<a href="/search?q=deadman.switch">deadman.switch</a>')
   })
 
+  it('links diners to Happy Hour and keeps referral codes out of search and social metadata', async () => {
+    const { request } = app()
+    const home = await (await request('/')).text()
+    const head = home.split('</head>')[0]!
+    expect(home).toContain('href="https://happy.hour.pit.world/"')
+    expect(home).toContain('href="https://happy.hour.pit.world/leaderboard?ref=332CYD12" rel="sponsored"')
+    expect(head).not.toContain('332CYD12')
+    expect(head).toContain('<meta name="twitter:image" content="https://pit.world/og.png">')
+    expect(head).toContain('<meta property="og:image:width" content="1200">')
+    const site = JSON.parse(head.split('<script type="application/ld+json">')[1]!.split('</script>')[0]!)
+    expect(site['@type']).toBe('WebSite')
+    expect(site.url).toBe('https://pit.world/')
+    expect(await (await request('/llms.txt')).text()).toContain('https://happy.hour.pit.world/leaderboard')
+  })
+
   it('links the home page ICANN line to the official explanation, and serves it', async () => {
     const { request } = app()
     const home = await (await request('/')).text()

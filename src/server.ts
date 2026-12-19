@@ -1428,6 +1428,7 @@ export function createApp(deps: Deps) {
 
 - [API docs](https://pit.world/api): JSON, CORS open, no key for search.
 - [Search API](https://pit.world/api#search): GET /api/search?q=
+- [Happy Hour](https://happy.hour.pit.world/): San Francisco Bay Area restaurant deals, happy hours and buffets. [Public diner leaderboard](https://happy.hour.pit.world/leaderboard).
 - [Training corpus](https://pit.world/api#corpus): GET /api/corpus?q=saas,business,crypto&limit=100&cursor= (full page text, keyset paging; commas = any of the terms). Free preview 20 pages a day, then $1 per 1,000 pages by x402 (per request or credit pack) or CoinPay invoice. GET /api/corpus/stats is free.
 - [Training opt-outs](https://pit.world/api#corpus-policy): pages with noai (X-Robots-Tag or meta robots), TDMRep reservations, or robots.txt rules against AI-training crawlers are never in the corpus.
 - [pitbot](https://pit.world/bot): the crawler, and how to keep it out.
