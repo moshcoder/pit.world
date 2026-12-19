@@ -80,3 +80,16 @@ test('keeps the account cookie scoped to private deal alert settings', async () 
     expect((await happyHourRequest(req, 'https', fetcher as typeof fetch)).status).toBe(200)
   }
 })
+
+test('accepts a bounded photo only on the feedback endpoint', async () => {
+  const origin = 'https://' + HAPPY_HOUR_HOST
+  const send = (size: number) => happyHourRequest(new Request(origin + '/api/v1/feedback/update', {
+    method: 'POST', headers: { origin, cookie: '__Host-hh=diner; other=no', 'content-type': 'application/json' },
+    body: JSON.stringify({ photo: 'a'.repeat(size) }),
+  }), 'https', (async (_, options) => {
+    expect(new Headers(options?.headers).get('cookie')).toBe('__Host-hh=diner')
+    return new Response('{}')
+  }) as typeof fetch)
+  expect((await send(96000)).status).toBe(200)
+  expect((await send(524288)).status).toBe(413)
+})
