@@ -13,8 +13,73 @@ const writes = new Set(['/api/v1/feedback/update', '/api/v1/alerts/update', '/ap
 const privatePaths = new Set(['/api/v1/feedback', '/api/v1/feedback/update', '/api/v1/alerts', '/api/v1/alerts/update', '/api/v1/me', '/api/v1/save', '/api/v1/join', '/api/v1/logout'])
 const cap = 64 * 1024
 
+// Generate only fixed, anonymous public pages. Never save visitor responses,
+// arbitrary query strings, health reports, sessions, API calls or writes.
+const pages = ['/', '/leaderboard', '/leaderboard?period=all', '/leaderboard?period=week', '/leaderboard?period=month']
+const assets = ['/modern.css', '/dashboard.css', '/functions.css', '/dashboard.js', '/community.js', '/dm-sans.woff2', '/fraunces.woff2']
+const lifetime = 6 * 60_000
+export class PublicCopies {
+  private copies = new Map<string, { at: number, bytes: Uint8Array<ArrayBuffer>, headers: Headers }>()
+  constructor(private now = Date.now) {}
+  async refresh(get: typeof fetch = fetch) {
+    for (const path of [...pages, ...assets]) {
+      if (assets.includes(path) && this.age(path) < 240_000) continue
+      try {
+        const headers = {'accept-encoding':'identity', 'x-forwarded-host':HAPPY_HOUR_HOST, 'x-forwarded-proto':'https'}
+        // threatcrush-disable-next-line js-ssrf-outbound-request  fixed loopback gateway and fixed public paths
+        const res = await get(gateway + path, {headers, redirect:'manual', signal:AbortSignal.timeout(8000)})
+        const type = res.headers.get('content-type') ?? ''
+        if (res.status !== 200 || !res.body || res.headers.getSetCookie().some(c => !c.startsWith('c0mpute_app_aff='))) continue
+        const reader = res.body.getReader()
+        const bytes = new Uint8Array(512 * 1024)
+        let size = 0
+        for (;;) {
+          const {value, done} = await reader.read()
+          if (done) break
+          if (size + value.length > bytes.length) { await reader.cancel(); size = 0; break }
+          bytes.set(value, size)
+          size += value.length
+        }
+        if (!size) continue
+        let copy = bytes.slice(0, size)
+        if (pages.includes(path)) {
+          const text = new TextDecoder().decode(copy)
+          if (!type.startsWith('text/html') || !text.includes('<body>') || !text.includes('</html>') ||
+              !text.includes(path === '/' ? '<article class="venue ' : 'Top diners') ||
+              text.includes('Rankings are temporarily unavailable')) continue
+          copy = new TextEncoder().encode(text.replace('<body>', '<body><p role="status">Live updates interrupted. Showing a saved page. Reload to try again.</p>'))
+        } else if (!/^(text\/css|text\/javascript|application\/javascript|font\/woff2)/i.test(type)) continue
+        const out = new Headers({'content-type':type, 'cache-control':'no-store', 'x-content-type-options':'nosniff'})
+        const policy = res.headers.get('content-security-policy')
+        if (policy) out.set('content-security-policy', policy)
+        this.copies.set(path, {at:this.now(), bytes:copy, headers:out})
+      } catch { /* keep the previous copy until its original expiry */ }
+    }
+  }
+  age(key: string) {
+    const entry = this.copies.get(key)
+    return entry ? this.now() - entry.at : Infinity
+  }
+  read(key: string, method: string) {
+    const entry = this.copies.get(key)
+    if (!entry || this.age(key) >= lifetime || !['GET','HEAD'].includes(method)) return
+    const headers = new Headers(entry.headers)
+    headers.set('x-happy-hour-snapshot', new Date(entry.at).toISOString())
+    return new Response(method === 'HEAD' ? null : entry.bytes, {headers})
+  }
+}
+
+const copies = new PublicCopies()
+export function startHappyHourCopies() {
+  const run = async () => {
+    await copies.refresh()
+    setTimeout(run, 60_000).unref()
+  }
+  void run()
+}
+
 export async function happyHourRequest(
-  request: Request, protocol: string, fetchImpl: typeof fetch = fetch,
+  request: Request, protocol: string, fetchImpl: typeof fetch = fetch, backup = copies,
 ): Promise<Response> {
   const { pathname, search } = new URL(request.url)
   if (protocol !== 'https') return Response.redirect(`https://${HAPPY_HOUR_HOST}${pathname}${search}`, 301)
@@ -34,6 +99,8 @@ export async function happyHourRequest(
     const auth = request.headers.get('authorization')
     if (auth && privatePaths.has(pathname)) headers.set('authorization', auth)
   }
+  const key = assets.includes(pathname) ? pathname : pathname + search
+  const fallback = () => backup.read(key, request.method)
   try {
     let body: Uint8Array<ArrayBuffer> | undefined
     if (post) {
@@ -61,9 +128,17 @@ export async function happyHourRequest(
     }
     // threatcrush-disable-next-line js-ssrf-outbound-request  fixed loopback gateway, signed app ID and allowlisted paths
     const upstream = await fetchImpl(gateway + pathname + search, {
-      method: request.method, redirect: 'manual', signal: AbortSignal.timeout(15_000), headers, body,
+      method: request.method, redirect: 'manual', signal: AbortSignal.timeout(backup.age(key) < lifetime ? 5000 : 15_000), headers, body,
     })
+    if (upstream.status >= 500) {
+      const saved = fallback()
+      if (saved) {
+        void upstream.body?.cancel().catch(() => {})
+        return saved
+      }
+    }
     const out = new Headers(upstream.headers)
+    if (backup.age(key) < lifetime) out.set('x-happy-hour-backup', 'ready')
     for (const key of ['connection', 'transfer-encoding', 'content-encoding', 'content-length', 'set-cookie']) out.delete(key)
     if (['/auth/login', '/auth/callback', '/api/v1/logout'].includes(pathname)) {
       for (const cookie of upstream.headers.getSetCookie()) {
@@ -72,6 +147,6 @@ export async function happyHourRequest(
     }
     return new Response(upstream.body, { status: upstream.status, headers: out })
   } catch {
-    return new Response('Happy Hour is temporarily unavailable', { status: 502, headers: { 'cache-control': 'no-store' } })
+    return fallback() ?? new Response('Happy Hour is temporarily unavailable', { status: 502, headers: { 'cache-control': 'no-store' } })
   }
 }

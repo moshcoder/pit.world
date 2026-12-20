@@ -93,3 +93,37 @@ test('accepts a bounded photo only on the feedback endpoint', async () => {
   expect((await send(96000)).status).toBe(200)
   expect((await send(524288)).status).toBe(413)
 })
+
+test('gateway restarts preserve only fresh anonymous pages and never mask failed health or replay writes', async () => {
+  const { PublicCopies } = await import('../src/happy-hour.js')
+  let now = 100
+  const copies = new PublicCopies(() => now)
+  const site = 'https://' + HAPPY_HOUR_HOST
+  const warm = async (url: string | URL | Request, init?: RequestInit) => {
+    if (new Headers(init?.headers).has('cookie')) throw Error('unexpected cookie')
+    const body = String(url).endsWith('/') ? '<article class="venue x">' : 'Top diners ' + String(url).split('?').pop()
+    return new Response('<html><body>' + body + '</body></html>', {headers:{'content-type':'text/html','set-cookie':'c0mpute_app_aff=peer'}})
+  }
+  await copies.refresh(warm as typeof fetch)
+  let attempts = 0
+  const down = async (_url: string | URL | Request): Promise<Response> => { attempts++; throw Error('gateway offline') }
+  const unavailable = async (_url: string | URL | Request) => new Response('down', {status:503})
+  const read = (path: string, method='GET', fetcher: typeof fetch = down as typeof fetch) =>
+    happyHourRequest(new Request(site + path, { method, headers:{'content-type':'application/json'} }), 'https', fetcher, copies)
+  const home = await read('/')
+  expect(home.status).toBe(200)
+  expect(home.headers.has('set-cookie')).toBe(false)
+  expect(await home.text()).toContain('Showing a saved page')
+  expect(await (await read('/leaderboard?period=week','GET',unavailable as typeof fetch)).text()).toContain('period=week')
+  expect((await read('/leaderboard','HEAD')).body).toBeNull()
+  for (const path of ['/healthz','/api/v1/me','/auth/callback','/?near=94102','/leaderboard?ref=private']) {
+    expect((await read(path)).status).toBe(502)
+  }
+  const before = attempts
+  expect((await read('/api/v1/save','POST')).status).toBe(502)
+  expect(attempts - before).toBe(1)
+  await copies.refresh(unavailable as typeof fetch)
+  expect((await read('/leaderboard')).status).toBe(200)
+  now += 360_000
+  expect((await read('/leaderboard')).status).toBe(502)
+})
