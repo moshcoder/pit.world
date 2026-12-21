@@ -266,7 +266,7 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect(names).not.toContain('acme-plumbing.com')
     expect((await h.listings.get('acme-plumbing.com'))!.ring).toBe(false)
     expect(await (await h.request('/b/acme-plumbing.com/edit')).text()).not.toContain('Leave the ring')
-    expect(names.slice(0, 34)).toEqual([
+    expect(names.slice(0, 35)).toEqual([
       'pit.world',
       'seo.rank',
       'family.ancestry',
@@ -343,7 +343,7 @@ describe('the pit.world ring: claimed listings join it', () => {
     const ok = await (await h.form('/b/acme.bakery/verify', { claim: start.claimId })).text()
     expect(ok).toContain('pit.world/ring/next?from=https%3A%2F%2Facme.bakery%2F')
     expect(ok).toContain('https://rssamplifier.com/ring/pit-world')
-    expect(neighbors('wardrobe.pit.world').next).toMatchObject({ name: 'acme.bakery', moshpit: true })
+    expect(neighbors('msg2reminder.pit.world').next).toMatchObject({ name: 'acme.bakery', moshpit: true })
   })
 })
 
