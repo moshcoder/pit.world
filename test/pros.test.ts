@@ -301,6 +301,7 @@ describe('the pit.world ring: claimed listings join it', () => {
       'hqvm.pwa.pit.world',
       'hqdesign.pwa.pit.world',
       'wardrobe.pit.world',
+      'msg2reminder.pit.world',
     ])
     expect(ring.sites.at(-1)).toMatchObject({ name: 'acme.pit.world', listing: true, moshpit: false, feed: 'https://acme.pit.world/rss.xml' })
     expect((await h.request('/ring/next?from=https%3A%2F%2Fmy.ip%2F&direct=1')).headers.get('location')).toBe('https://auctions.pit.world/')
@@ -320,9 +321,10 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect((await h.request('/ring/next?from=https%3A%2F%2Fproperty.pit.world%2F&direct=1')).headers.get('location')).toBe('https://reddttytui.pwa.pit.world/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Fhqvm.pwa.pit.world%2F&direct=1')).headers.get('location')).toBe('https://hqdesign.pwa.pit.world/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Fhqdesign.pwa.pit.world%2F&direct=1')).headers.get('location')).toBe('https://wardrobe.pit.world/')
-    expect((await h.request('/ring/next?from=https%3A%2F%2Fwardrobe.pit.world%2F&direct=1')).headers.get('location')).toBe('https://acme.pit.world/')
+    expect((await h.request('/ring/next?from=https%3A%2F%2Fwardrobe.pit.world%2F&direct=1')).headers.get('location')).toBe('https://msg2reminder.pit.world/')
+    expect((await h.request('/ring/next?from=https%3A%2F%2Fmsg2reminder.pit.world%2F&direct=1')).headers.get('location')).toBe('https://acme.pit.world/')
     expect((await h.request('/ring/next?from=acme.pit.world')).headers.get('location')).toBe('https://pit.world/')
-    expect((await h.request('/ring/prev', { headers: { referer: 'https://www.acme.pit.world/about' } })).headers.get('location')).toBe('https://wardrobe.pit.world/')
+    expect((await h.request('/ring/prev', { headers: { referer: 'https://www.acme.pit.world/about' } })).headers.get('location')).toBe('https://msg2reminder.pit.world/')
     expect((await h.request('/ring/random?from=acme.pit.world')).headers.get('cache-control')).toBe('no-store')
     const page = await (await h.request('/ring')).text()
     expect(page).toContain('href="/b/acme.pit.world"')
