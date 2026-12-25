@@ -20,6 +20,21 @@ import { bundledTemplate, latestTemplate, renderFooter, sanitizeCss, subscribeFo
 
 type FooterOptions = Parameters<typeof renderFooter>[1]
 
+/** The only outside hosts a footer icon may load from; server.ts puts them in img-src. */
+export const FOOTER_IMG_HOSTS = ['https://built.indie.pit.world', 'https://pwamart.com', 'https://profullstack.com', 'https://logicsrc.com'] as const
+
+/**
+ * The shared footer's directory badges are pictures on a dozen outside hosts. pit.world never sends a
+ * searcher's address to one, so img-src blocks them; show each badge's words as the link instead.
+ */
+export function wordsForOutsideBadges(footer: string): string {
+  return footer.replace(/<img\b[^>]*>/g, (img) => {
+    const src = img.match(/\ssrc="(https?:\/\/[^/"]+)/)?.[1]
+    if (!src || (FOOTER_IMG_HOSTS as readonly string[]).includes(src)) return img
+    return `<span>${img.match(/\salt="([^"]*)"/)?.[1] ?? ''}</span>`
+  }).replace(/<a class="[^"]*"([^>]*)><span>/g, '<a$1><span>')
+}
+
 /**
  * The CSP source for the footer's inline newsletter script (wireSubscribe, since 0.4.0), as
  * 'sha256-...'. Our CSP has no 'unsafe-inline' and the footer is a cached string, so a per-request
@@ -55,7 +70,7 @@ function setCss(next: string): void {
 
 export function setRingFooterOptions(next: FooterOptions): void {
   options = next
-  html = renderFooter(bundledTemplate, next)
+  html = wordsForOutsideBadges(renderFooter(bundledTemplate, next))
   setCss(sanitizeCss(bundledTemplate.css))
 }
 
@@ -77,7 +92,7 @@ export function ringFooterCssUrl(): string {
 /** Accept a rendered footer only when it still links the ring. */
 export function setRingFooter(next: unknown, nextCss?: unknown): boolean {
   if (typeof next !== 'string' || !next.includes('/ring/profullstack') || next.length > 64_000) return false
-  html = next
+  html = wordsForOutsideBadges(next)
   if (typeof nextCss === 'string' && nextCss.includes('.pfs-footer') && nextCss.length <= 64_000) setCss(sanitizeCss(nextCss))
   return true
 }
