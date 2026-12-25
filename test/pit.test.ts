@@ -336,7 +336,10 @@ describe('crawlproof analytics and ads', () => {
     // load. The PwaMart link is also pit.world's PwaMart ownership proof.
     expect(footer).toContain('href="https://pwamart.com/for?site=https://pit.world/"')
     expect(footer).toContain('href="https://built.indie.pit.world/for?site=https://pit.world/"')
-    expect(footer).toContain('https://logicsrc.com/openicon/set/hq/svg/pwamart.svg')
+    expect(footer).toContain('src="https://pwamart.com/icon.svg"')
+    // Directory badges are words here: no picture from a host img-src blocks, and the links are followed ones.
+    for (const [, host] of footer.matchAll(/<img src="(https:\/\/[^/"]+)/g)) expect(csp).toContain(`${host} `.trim())
+    expect(footer).toContain('<a href="https://twelve.tools" rel="noopener"><span>Featured on Twelve Tools</span></a>')
     expect(csp).toContain("img-src 'self' data: https://built.indie.pit.world https://pwamart.com https://profullstack.com https://logicsrc.com;")
   })
 
@@ -1150,7 +1153,9 @@ describe('the Profullstack footer', () => {
     expect(body).toContain('.pfs-footer__hp{')
     expect(body).toContain('.pfs-footer__badge--site img')
     const footer = html.slice(html.indexOf('<footer class="pfs-footer"'))
-    const labels = [...footer.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => m[1])
+    // The badge and directory strip is left out: two different launch directories are both called Super Launch.
+    const own = footer.replace(/<nav class="pfs-footer__strip"[\s\S]*?<\/nav>/, '')
+    const labels = [...own.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => m[1])
     expect(labels.filter((l, i) => labels.indexOf(l) !== i)).toEqual([])
   })
 })

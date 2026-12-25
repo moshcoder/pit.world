@@ -124,7 +124,8 @@ describe('listing page: title, description, structured data, content', () => {
     expect(html).toContain('Questions about Plumbing &amp; HVAC SEO')
     expect(html).toContain('How does the owner of plumberseo.net claim this listing?')
     expect(html).toContain('aria-label="Breadcrumb"')
-    expect(html).not.toMatch(/★|stars?\b|rated \d/i)
+    // The page itself, not the shared footer (one directory there is called HypeStar).
+    expect(html.slice(0, html.indexOf('<footer class="pfs-footer"'))).not.toMatch(/★|stars?\b|rated \d/i)
     expect(html).not.toContain('noindex')
   })
 
