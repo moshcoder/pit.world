@@ -266,7 +266,7 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect(names).not.toContain('acme-plumbing.com')
     expect((await h.listings.get('acme-plumbing.com'))!.ring).toBe(false)
     expect(await (await h.request('/b/acme-plumbing.com/edit')).text()).not.toContain('Leave the ring')
-    expect(names.slice(0, 35)).toEqual([
+    expect(names.slice(0, 36)).toEqual([
       'pit.world',
       'seo.rank',
       'family.ancestry',
@@ -302,6 +302,7 @@ describe('the pit.world ring: claimed listings join it', () => {
       'hqdesign.pwa.pit.world',
       'wardrobe.pit.world',
       'msg2reminder.pit.world',
+      'signleaf.pwa.pit.world',
     ])
     expect(ring.sites.at(-1)).toMatchObject({ name: 'acme.pit.world', listing: true, moshpit: false, feed: 'https://acme.pit.world/rss.xml' })
     expect((await h.request('/ring/next?from=https%3A%2F%2Fmy.ip%2F&direct=1')).headers.get('location')).toBe('https://auctions.pit.world/')
@@ -322,9 +323,9 @@ describe('the pit.world ring: claimed listings join it', () => {
     expect((await h.request('/ring/next?from=https%3A%2F%2Fhqvm.pwa.pit.world%2F&direct=1')).headers.get('location')).toBe('https://hqdesign.pwa.pit.world/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Fhqdesign.pwa.pit.world%2F&direct=1')).headers.get('location')).toBe('https://wardrobe.pit.world/')
     expect((await h.request('/ring/next?from=https%3A%2F%2Fwardrobe.pit.world%2F&direct=1')).headers.get('location')).toBe('https://msg2reminder.pit.world/')
-    expect((await h.request('/ring/next?from=https%3A%2F%2Fmsg2reminder.pit.world%2F&direct=1')).headers.get('location')).toBe('https://acme.pit.world/')
+    expect((await h.request('/ring/next?from=https%3A%2F%2Fsignleaf.pwa.pit.world%2F&direct=1')).headers.get('location')).toBe('https://acme.pit.world/')
     expect((await h.request('/ring/next?from=acme.pit.world')).headers.get('location')).toBe('https://pit.world/')
-    expect((await h.request('/ring/prev', { headers: { referer: 'https://www.acme.pit.world/about' } })).headers.get('location')).toBe('https://msg2reminder.pit.world/')
+    expect((await h.request('/ring/prev', { headers: { referer: 'https://www.acme.pit.world/about' } })).headers.get('location')).toBe('https://signleaf.pwa.pit.world/')
     expect((await h.request('/ring/random?from=acme.pit.world')).headers.get('cache-control')).toBe('no-store')
     const page = await (await h.request('/ring')).text()
     expect(page).toContain('href="/b/acme.pit.world"')
@@ -343,7 +344,7 @@ describe('the pit.world ring: claimed listings join it', () => {
     const ok = await (await h.form('/b/acme.bakery/verify', { claim: start.claimId })).text()
     expect(ok).toContain('pit.world/ring/next?from=https%3A%2F%2Facme.bakery%2F')
     expect(ok).toContain('https://rssamplifier.com/ring/pit-world')
-    expect(neighbors('msg2reminder.pit.world').next).toMatchObject({ name: 'acme.bakery', moshpit: true })
+    expect(neighbors('signleaf.pwa.pit.world').next).toMatchObject({ name: 'acme.bakery', moshpit: true })
   })
 })
 
