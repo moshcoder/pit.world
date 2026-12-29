@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decorate, isCrawlerFile, joinFooter, liveCerts, namesFromSitemap, proxiedName, proxyRequest, rewriteCookie, rewriteUrls, sweepCerts, Targets, unrewriteUrl, type Certs } from '../src/proxy.ts'
+import { footerMarkup } from '../src/footer.ts'
 
 describe('certificate sweep', () => {
   const sitemap = `<?xml version="1.0"?><urlset>
@@ -100,6 +101,26 @@ describe('<name>.pit.world', () => {
     expect(decorate(own, 'a.b', 'a.b.pit.world').match(/data-pit-footer/g)?.length).toBe(1)
     const profullstack = '<html><body><footer data-pfs-footer="0.6.15"></footer></body></html>'
     expect(decorate(profullstack, 'a.b', 'a.b.pit.world')).not.toContain('class="pit-foot"')
+  })
+
+  it('starts the footer links with Pricing on a proxied host in pricing-hosts.json, and on no other', () => {
+    const page = '<html><head><title>x</title></head><body><p>hi</p></body></html>'
+    // ghost.writer.pit.world is listed: the proxied page links that host's own /pricing, like /snippets/footer.html does.
+    const listed = decorate(page, 'ghost.writer', 'ghost.writer.pit.world')
+    expect(listed).toContain('<span class="pit-foot-links"><a href="https://ghost.writer.pit.world/pricing">Pricing</a><a href="https://pit.world/">Search</a>')
+    expect(listed.match(/>Pricing<\/a>/g)?.length).toBe(1)
+    expect(listed).toContain('data-pit-footer')
+    expect(joinFooter('ghost.writer')).toBe(footerMarkup({ name: 'ghost.writer', moshpit: true, host: 'ghost.writer.pit.world' }))
+    // The link is the only thing added to the footer a host that is not listed gets.
+    expect(joinFooter('ghost.writer').replace('<a href="https://ghost.writer.pit.world/pricing">Pricing</a>', '')).toBe(footerMarkup({ name: 'ghost.writer', moshpit: true, host: 'not-listed.example' }))
+    // family.ancestry.pit.world is not listed, and b1dz.com.pit.world is not the listed b1dz.com.
+    for (const name of ['family.ancestry', 'a.b', 'b1dz.com']) {
+      expect(decorate(page, name, `${name}.pit.world`)).not.toContain('Pricing')
+      expect(joinFooter(name)).not.toContain('/pricing')
+    }
+    // A site that prints the footer itself still keeps just its own copy.
+    const own = '<html><body><nav class="pit-foot" data-pit-footer></nav></body></html>'
+    expect(decorate(own, 'ghost.writer', 'ghost.writer.pit.world')).not.toContain('Pricing')
   })
 })
 

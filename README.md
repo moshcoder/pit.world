@@ -242,6 +242,12 @@ Subscribers by property: `/admin/subscribers` (signed-in admin, `PIT_ADMIN_SUBS`
 
 The CLI, TUI and MCP talk to `https://pit.world` (or `PIT_URL`), so they need no keys.
 
+## The global footer (`/snippets/footer.html`)
+
+`GET /snippets/footer.html?site=<host>` (alias `.tmpl`) is the one line every fleet site prints last in `<body>`, from `src/footer.ts`: the pit.world template for pit.world, `*.pit.world` hosts and Moshpit names, the clearnet template ("part of the Profullstack network", no pit.world or Moshpit wording) for every ICANN domain. The `*.pit.world` proxy adds the same markup to relayed pages that do not print it themselves.
+
+**Pricing link.** Both templates start their links with `Pricing`, pointing at `https://<host>/pricing`, only for the hosts in [`src/pricing-hosts.json`](src/pricing-hosts.json): a sorted JSON array of lowercase hosts, read once when the server starts. A host is added to that file only after its own `/pricing` page passes a live check (answers 200 with a price and a buy button); the server never fetches or probes a site to decide. The match is exact on the host the footer is rendered for, as the footer already reads it (lowercase, no `www.`; a Moshpit name stands for its `<name>.pit.world` copy). A domain that merely redirects to a listed host is not listed, and every host not in the file gets the footer unchanged. A site that fetches the snippet picks up a change when its cache expires (the response is cacheable for an hour); a static site that saved the snippet at deploy shows it after its next deploy.
+
 ## Run your own
 
 ```bash
