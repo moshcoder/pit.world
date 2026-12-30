@@ -127,3 +127,34 @@ test('gateway restarts preserve only fresh anonymous pages and never mask failed
   now += 360_000
   expect((await read('/leaderboard')).status).toBe(502)
 })
+
+test('Happy Hour goes to the listed gateways first, moves on when one fails and rests it', async () => {
+  const { Routes, parseGateways } = await import('../src/happy-hour.js')
+  expect(parseGateways('http://10.0.0.1:7777/, https://evil.example, http://10.0.0.2:7777')).toEqual(['http://10.0.0.1:7777', 'http://10.0.0.2:7777', 'http://127.0.0.1:7777'])
+  expect(parseGateways('')).toEqual(['http://127.0.0.1:7777'])
+  let now = 1000
+  const seen: string[] = []
+  const via = new Routes(['http://a:1', 'http://b:1'], () => now)
+  const get = (answers: Record<string, () => Response>) => (async (url: string) => {
+    const at = new URL(url).hostname
+    seen.push(at)
+    return answers[at]!()
+  }) as unknown as typeof fetch
+  const ok = () => new Response('ok'), down = () => new Response('', { status: 503 })
+  const lost = () => { throw new Error('The operation timed out') }
+  const no = () => { throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' }) }
+  expect((await via.fetch('/', { method: 'GET' }, 9000, get({ a: ok, b: ok }))).status).toBe(200)
+  expect((await via.fetch('/', { method: 'GET' }, 9000, get({ a: down, b: ok }))).status).toBe(200)
+  expect(seen).toEqual(['a', 'a', 'b'])
+  await via.fetch('/', { method: 'GET' }, 9000, get({ a: ok, b: ok }))
+  expect(seen.at(-1)).toBe('b')
+  now += 16_000
+  await via.fetch('/', { method: 'GET' }, 9000, get({ a: ok, b: ok }))
+  expect(seen.at(-1)).toBe('a')
+  // A write that may have arrived is never repeated. One that was refused is.
+  await expect(via.fetch('/mcp', { method: 'POST' }, 9000, get({ a: lost, b: ok }))).rejects.toThrow('timed out')
+  now += 16_000
+  expect((await via.fetch('/mcp', { method: 'POST' }, 9000, get({ a: no, b: ok }))).status).toBe(200)
+  now += 16_000
+  expect((await via.fetch('/', { method: 'GET' }, 9000, get({ a: down, b: down }))).status).toBe(503)
+})
