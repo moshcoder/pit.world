@@ -337,9 +337,11 @@ describe('crawlproof analytics and ads', () => {
     expect(footer).toContain('href="https://pwamart.com/for?site=https://pit.world/"')
     expect(footer).toContain('href="https://built.indie.pit.world/for?site=https://pit.world/"')
     expect(footer).toContain('src="https://pwamart.com/icon.svg"')
-    // Directory badges are words here: no picture from a host img-src blocks, and the links are followed ones.
-    for (const [, host] of footer.matchAll(/<img src="(https:\/\/[^/"]+)/g)) expect(csp).toContain(`${host} `.trim())
-    expect(footer).toContain('<a href="https://twelve.tools" rel="noopener"><span>Featured on Twelve Tools</span></a>')
+    // Launch-directory icons come from our own host: no visitor's address reaches a favicon service or a directory.
+    for (const [, src] of footer.matchAll(/<img\b[^>]*\ssrc="([^"]+)"/g))
+      expect(src!.startsWith('/pfs-icon/') || csp.includes(` ${new URL(src!).origin}`)).toBe(true)
+    expect(footer.match(/class="pfs-footer__dir-ico" src="\/pfs-icon\/[0-9a-f]{16}"/g)!.length).toBeGreaterThan(400)
+    expect(footer).toContain('href="https://twelve.tools" rel="noopener"')
     expect(csp).toContain("img-src 'self' data: https://built.indie.pit.world https://pwamart.com https://profullstack.com https://logicsrc.com;")
   })
 
