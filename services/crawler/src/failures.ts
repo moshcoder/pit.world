@@ -6,11 +6,12 @@
  * dead host's every page three times). The host or page is flagged instead and gets
  * exactly one recheck after CRAWL_RECHECK_MS: success clears the flag, failure sets it
  * another 30 days. A 429 parks the host for its Retry-After, capped at the same 30 days.
+ * A page nested so deep that parsing it would freeze the worker (a crawler trap) is parked too.
  * Every other 4xx keeps its old meaning (the page is dropped, robots.txt reads as no rules).
  */
 import { CRAWL_RECHECK_MS } from './config.ts'
 
-export type FailureKind = 'timeout' | 'dns' | 'tls' | 'connection' | 'http5xx' | 'http429'
+export type FailureKind = 'timeout' | 'dns' | 'tls' | 'connection' | 'http5xx' | 'http429' | 'trap'
 
 /** Kinds that are the host's, not one page's: every page of it would fail the same way. */
 export const HOST_KINDS: ReadonlySet<FailureKind> = new Set(['dns', 'tls', 'connection', 'http429'])
@@ -30,6 +31,7 @@ export function failureKind(error: unknown): FailureKind | null {
   // Our own service failed (src/obscura.ts ObscuraError): not the target's doing.
   if (e.ours === true) return null
   const name = String(e.name ?? '')
+  if (name === 'TrapError') return 'trap'
   const code = String(e.code ?? '')
   const message = String(e.message ?? '')
   if (name === 'TimeoutError' || name === 'AbortError' || /\btimed? ?out\b|timeout/i.test(message)) return 'timeout'

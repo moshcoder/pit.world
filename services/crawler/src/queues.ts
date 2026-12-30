@@ -320,6 +320,8 @@ export async function startWorkers(config: Config, log: (line: string) => void =
   if (role('publish')) {
     await runtime.queues.publish.upsertJobScheduler('flush', { every: 5_000 }, { name: 'flush', opts: { removeOnComplete: true, removeOnFail: 100 } })
     await runtime.queues.publish.upsertJobScheduler('recrawl', { every: 3_600_000 }, { name: 'recrawl', opts: { removeOnComplete: true, removeOnFail: 100 } })
+    if (config.leadsUrl) await runtime.queues.publish.upsertJobScheduler('leads', { every: 30_000 }, { name: 'leads', opts: { removeOnComplete: true, removeOnFail: 100 } })
+    else await runtime.queues.publish.removeJobScheduler('leads')
     if (config.reprice) await runtime.queues.publish.upsertJobScheduler('reprice', { every: 3_600_000 }, { name: 'reprice', opts: { removeOnComplete: true, removeOnFail: 100 } })
     else await runtime.queues.publish.removeJobScheduler('reprice')
     workers.push(
@@ -332,6 +334,11 @@ export async function startWorkers(config: Config, log: (line: string) => void =
             if (!(await runtime.frontier.claimOnce(`reprice:${day}`, 26 * 3_600_000))) return
             const out = await crawler.reprice()
             log(`reprice: ${out.pages} product pages on ${out.sites} sites queued`)
+            return
+          }
+          if (job.name === 'leads') {
+            const n = await crawler.sendLeads()
+            if (n) log(`leads: ${n} likely directories to SubmitFleet`)
             return
           }
           if (job.name === 'recrawl') {

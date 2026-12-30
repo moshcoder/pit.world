@@ -110,6 +110,8 @@ export type Config = {
    */
   indexMinFreeBytes: number
   indexDiskPath: string
+  /** Where likely directories are handed over (SubmitFleet's public submit API). CRAWL_LEADS_URL; empty turns it off. */
+  leadsUrl: string
   /** How often the publish role checks the mirror against its budget. */
   indexTrimMs: number
   userAgent: string
@@ -171,6 +173,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     indexMaxBytes: num(env.CRAWL_INDEX_MAX_BYTES, 60 * 1024 ** 3, 0),
     indexMinFreeBytes: num(env.CRAWL_INDEX_MIN_FREE_BYTES, 0, 0),
     indexDiskPath: env.CRAWL_INDEX_DISK_PATH ?? '/',
+    leadsUrl: env.CRAWL_LEADS_URL ?? 'https://submitfleet.pwa.pit.world/api/v1/submit',
     indexTrimMs: num(env.CRAWL_INDEX_TRIM_MS, 300_000, 1_000),
     userAgent: env.CRAWL_USER_AGENT ?? USER_AGENT,
   }
