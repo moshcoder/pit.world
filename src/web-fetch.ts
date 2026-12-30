@@ -24,6 +24,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { bridgeSecret } from './accounts.js'
 import { footerSnippet } from './footer.js'
 import { RateLimiter } from './ratelimit.js'
+import { footerIconResponse } from './footer-icons.js'
 import { ringFooter, ringFooterCss, ringFooterCssUrl } from './ring-footer.js'
 import { fetchRead, type Read } from './summarize.js'
 import { liveBrowserUrl, normalizeTarget } from './web-fetch-url.js'
@@ -307,6 +308,8 @@ export function createWebFetch(options: WebFetchOptions = {}) {
   app.get('/pfs-footer.css', (c) =>
     c.body(ringFooterCss(), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }),
   )
+  // Its launch-directory icons and badges, fetched by us so a visitor's address never reaches those hosts.
+  app.get('/pfs-icon/:id', (c) => footerIconResponse(c.req.param('id')))
 
   // CoinPay sign-in (OAuth 2.1 + PKCE at pit.world, relayed to this host by the bridge).
   app.get('/signin', async (c) => {

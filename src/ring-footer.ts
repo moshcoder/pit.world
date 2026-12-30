@@ -17,22 +17,30 @@
  */
 import { createHash } from 'node:crypto'
 import { bundledTemplate, latestTemplate, renderFooter, sanitizeCss, subscribeForm } from '@profullstack/footer'
+import { footerIconPath } from './footer-icons.js'
 
 type FooterOptions = Parameters<typeof renderFooter>[1]
 
-/** The only outside hosts a footer icon may load from; server.ts puts them in img-src. */
+/** The only hosts besides our own a footer icon may load from; server.ts puts them in img-src. */
 export const FOOTER_IMG_HOSTS = ['https://built.indie.pit.world', 'https://pwamart.com', 'https://profullstack.com', 'https://logicsrc.com'] as const
 
 /**
- * The shared footer's directory badges are pictures on a dozen outside hosts. pit.world never sends a
- * searcher's address to one, so img-src blocks them; show each badge's words as the link instead.
+ * Sanity cap on a refreshed footer. The template carries 480+ launch-directory icons since 0.10
+ * (~145 KB); at 64 KB every refresh was dropped and the page kept an old footer.
  */
-export function wordsForOutsideBadges(footer: string): string {
-  return footer.replace(/<img\b[^>]*>/g, (img) => {
-    const src = img.match(/\ssrc="(https?:\/\/[^/"]+)/)?.[1]
-    if (!src || (FOOTER_IMG_HOSTS as readonly string[]).includes(src)) return img
-    return `<span>${img.match(/\salt="([^"]*)"/)?.[1] ?? ''}</span>`
-  }).replace(/<a class="[^"]*"([^>]*)><span>/g, '<a$1><span>')
+const MAX_FOOTER = 1_000_000
+
+/**
+ * The shared footer's launch-directory icons and badges are pictures on outside hosts. pit.world never
+ * sends a searcher's address to one, so img-src blocks them and the pictures come from /pfs-icon here.
+ */
+export function ownOutsideIcons(footer: string): string {
+  return footer.replace(/(<img\b[^>]*\ssrc=")(https:\/\/[^"]+)"/g, (whole, before: string, src: string) => {
+    const url = src.replace(/&amp;/g, '&')
+    const origin = URL.canParse(url) ? new URL(url).origin : ''
+    if (!origin || (FOOTER_IMG_HOSTS as readonly string[]).includes(origin)) return whole
+    return `${before}${footerIconPath(url)}"`
+  })
 }
 
 /**
@@ -70,7 +78,7 @@ function setCss(next: string): void {
 
 export function setRingFooterOptions(next: FooterOptions): void {
   options = next
-  html = wordsForOutsideBadges(renderFooter(bundledTemplate, next))
+  html = ownOutsideIcons(renderFooter(bundledTemplate, next))
   setCss(sanitizeCss(bundledTemplate.css))
 }
 
@@ -91,8 +99,8 @@ export function ringFooterCssUrl(): string {
 
 /** Accept a rendered footer only when it still links the ring. */
 export function setRingFooter(next: unknown, nextCss?: unknown): boolean {
-  if (typeof next !== 'string' || !next.includes('/ring/profullstack') || next.length > 64_000) return false
-  html = wordsForOutsideBadges(next)
+  if (typeof next !== 'string' || !next.includes('/ring/profullstack') || next.length > MAX_FOOTER) return false
+  html = ownOutsideIcons(next)
   if (typeof nextCss === 'string' && nextCss.includes('.pfs-footer') && nextCss.length <= 64_000) setCss(sanitizeCss(nextCss))
   return true
 }

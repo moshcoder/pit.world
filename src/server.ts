@@ -16,6 +16,7 @@ import { FEATURED_USD, GameSubmissions, prefillGame, SUBMIT_KINDS, type GamePref
 import { handleSubmission, mountSubmit } from './submit-routes.js'
 import { featureNetwork, networkPagesFromIndex, W3bsNetwork } from './w3bs-network.js'
 import { type CrawlStatus, createCrawlStatus } from './crawl-status.js'
+import { footerIconResponse } from './footer-icons.js'
 import { FOOTER_IMG_HOSTS, FOOTER_SCRIPT_SRC, ringFooter, ringFooterCss, startRingFooterRefresh } from './ring-footer.js'
 import { Hono, type Context } from 'hono'
 import { parseBang, BANGS } from './bangs.js'
@@ -2021,6 +2022,8 @@ export function createApp(deps: Deps) {
   app.get('/pfs-footer.css', (c) =>
     c.body(ringFooterCss(), 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=3600' }),
   )
+  // Its launch-directory icons and badges, fetched by us so a visitor's address never reaches those hosts.
+  app.get('/pfs-icon/:id', (c) => footerIconResponse(c.req.param('id'), deps.fetch))
   // @profullstack/player, bundled once on first use (src/player-bundle.ts); app.js loads it only to play something.
   app.get('/pf-player.js', async (c) => {
     try {
