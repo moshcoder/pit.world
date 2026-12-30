@@ -90,6 +90,9 @@ export interface Frontier {
   /** Records waiting to be published. */
   outboxLength(): Promise<number>
   take(count: number): Promise<string[]>
+  /** Likely directories on their way to SubmitFleet (src/directories.ts); over `max` the oldest go. */
+  pushLeads(urls: string[], max: number): Promise<void>
+  takeLeads(count: number): Promise<string[]>
   giveBack(raw: string[]): Promise<void>
   /** A counter, kept as a total and in minute and hour buckets for rates. */
   bump(field: string, by?: number): Promise<void>
@@ -126,6 +129,7 @@ const K = {
   pageDown: (id: string) => `pitcrawl:pdown:${id}`,
   fails: (s: string) => `pitcrawl:fails:${s}`,
   outbox: 'pitcrawl:outbox',
+  leads: 'pitcrawl:leads',
   stats: 'pitcrawl:stats',
   mcp: 'pitcrawl:mcp',
   social: 'pitcrawl:social',
@@ -309,6 +313,14 @@ export class RedisFrontier implements Frontier {
     return (await this.redis.lpop(K.outbox, count)) ?? []
   }
 
+  async pushLeads(urls: string[], max: number) {
+    if (urls.length) await this.redis.multi().rpush(K.leads, ...urls).ltrim(K.leads, -max, -1).exec()
+  }
+
+  async takeLeads(count: number) {
+    return (await this.redis.lpop(K.leads, count)) ?? []
+  }
+
   async giveBack(raw: string[]) {
     if (raw.length) await this.redis.lpush(K.outbox, ...[...raw].reverse())
   }
@@ -383,6 +395,7 @@ export class MemoryFrontier implements Frontier {
   leases = new Map<string, number>()
   robots = new Map<string, Robots>()
   outbox: string[] = []
+  leads: string[] = []
   counters: Record<string, number> = {}
   constructor(private readonly maxPages: number) {}
   async admit(site: string, url: string) {
@@ -485,6 +498,12 @@ export class MemoryFrontier implements Frontier {
   }
   async outboxLength() {
     return this.outbox.length
+  }
+  async pushLeads(urls: string[], max: number) {
+    this.leads = [...this.leads, ...urls].slice(-max)
+  }
+  async takeLeads(count: number) {
+    return this.leads.splice(0, count)
   }
   async take(count: number) {
     return this.outbox.splice(0, count)

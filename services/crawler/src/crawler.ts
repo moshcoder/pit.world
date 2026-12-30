@@ -6,6 +6,7 @@
  */
 import { CRAWL_RECHECK_MS, type Config } from './config.ts'
 import { failureKind, HOST_KINDS, HOST_PAGE_FAILURE_WINDOW_MS, HOST_PAGE_FAILURES, parkFor, statusKind, type FailureKind } from './failures.ts'
+import { directoryLeads } from './directories.ts'
 import { extract, needsRender, type Extracted } from './extract.ts'
 import { politeGet, readSitemapXml } from './fetcher.ts'
 import { endpointsIn, handshake, mcpRecord, type McpJob, WELL_KNOWN } from './mcp.ts'
@@ -92,6 +93,10 @@ export type PageOutcome = { delayMs?: number; outcome: string }
 const LINKS_PER_PAGE = 300
 const SITES_PER_PAGE = 25
 const SITEMAP_DOCS = 6
+/** Directory leads for SubmitFleet: a site is handed over once in this long, this many wait at most, this many go in a call. */
+const LEAD_ONCE_MS = 90 * 86_400_000
+const LEADS_MAX = 100_000
+const LEADS_BATCH = 1_000
 const BATCH = 200
 /** The longest a page waits for its turn at a busy site before asking again. */
 const MAX_SPREAD_MS = 30 * 60_000
@@ -487,7 +492,39 @@ export function createCrawler(deps: Deps) {
     })
     if (config.discover && !job.reprice && doc.external.length) await scheduleSites(doc.external.slice(0, SITES_PER_PAGE), 'link')
     await noteMcps(doc.mcp, doc.record.url)
+    if (!job.reprice) await noteDirectories(doc, job.site)
     return doc.noindex ? 'noindex' : 'indexed'
+  }
+
+  /** Likely directories, once a site in LEAD_ONCE_MS, kept until the publish role hands them to SubmitFleet. */
+  async function noteDirectories(doc: Extracted, site: string): Promise<void> {
+    if (!config.leadsUrl) return
+    const fresh: string[] = []
+    for (const lead of directoryLeads(doc, site)) if (await frontier.claimOnce(`lead:${lead.site}`, LEAD_ONCE_MS)) fresh.push(lead.url)
+    if (!fresh.length) return
+    await frontier.pushLeads(fresh, LEADS_MAX)
+    await frontier.bump('leads_found', fresh.length)
+  }
+
+  /** Hand the waiting leads to SubmitFleet, one call. A failed call puts them back. */
+  async function sendLeads(): Promise<number> {
+    if (!config.leadsUrl) return 0
+    const urls = await frontier.takeLeads(LEADS_BATCH)
+    if (!urls.length) return 0
+    try {
+      const response = await (deps.fetch ?? fetch)(config.leadsUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': config.userAgent },
+        body: JSON.stringify({ urls, via: 'pitbot' }),
+        signal: AbortSignal.timeout(60_000),
+      })
+      if (!response.ok) throw new Error(`SubmitFleet answered HTTP ${response.status}`)
+    } catch (error) {
+      await frontier.pushLeads(urls, LEADS_MAX)
+      throw error
+    }
+    await frontier.bump('leads_sent', urls.length)
+    return urls.length
   }
 
   async function crawlPage(job: PageJob): Promise<PageOutcome> {
@@ -534,7 +571,13 @@ export function createCrawler(deps: Deps) {
     }
     if (!/html/.test(r.contentType)) return { outcome: `not a page (${r.contentType || 'no type'})` }
     const finalUrl = normalizeUrl(r.finalUrl) ?? job.url
-    const doc = extract(r.body, finalUrl, { depth: job.depth, crawler: config.userAgent })
+    let doc: Extracted
+    try {
+      doc = extract(r.body, finalUrl, { depth: job.depth, crawler: config.userAgent })
+    } catch (error) {
+      if (failureKind(error) !== 'trap') throw error
+      return await flagPage(job, 'trap', errorText(error))
+    }
     const optOut = headerOptOut(r.optOut)
     if (!job.rendered && deps.renderer?.size && needsRender(r.body, doc.textLength)) {
       await enqueue.render({ ...job, rendered: true, ...(optOut ? { optOut } : {}) })
@@ -578,7 +621,13 @@ export function createCrawler(deps: Deps) {
     }
     const landed = normalizeUrl(rendered.url) ?? job.url
     if (!sameSite(landed, job.site)) return { outcome: `rendered onto ${siteOf(landed)}` }
-    const doc = extract(rendered.html, landed, { depth: job.depth, rendered: true, crawler: config.userAgent })
+    let doc: Extracted
+    try {
+      doc = extract(rendered.html, landed, { depth: job.depth, rendered: true, crawler: config.userAgent })
+    } catch (error) {
+      if (failureKind(error) !== 'trap') throw error
+      return await flagPage(job, 'trap', errorText(error))
+    }
     return { outcome: await accept(doc, { ...job, rendered: true }, robots) }
   }
 
@@ -814,7 +863,7 @@ export function createCrawler(deps: Deps) {
     return out
   }
 
-  return { scheduleSites, crawlSite, crawlPage, renderPage, probeMcp, fillCards, identifySocial, searchSocial, publish, recrawl, reprice, submit, robotsFor }
+  return { scheduleSites, crawlSite, crawlPage, renderPage, probeMcp, fillCards, identifySocial, searchSocial, publish, sendLeads, recrawl, reprice, submit, robotsFor }
 }
 
 export type Crawler = ReturnType<typeof createCrawler>

@@ -331,11 +331,43 @@ function visibleText(root: HTMLElement): { all: string; main: string } {
   return { all, main: focused || all }
 }
 
+/** Open tags a page may have at once. Real pages stay under a few hundred. */
+export const MAX_NESTING = 1_500
+/** Never closed by the author, or never open: they say nothing about depth. */
+const FLAT = new Set('area base br col embed hr img input link meta param source track wbr p li dt dd td th tr tbody thead tfoot option optgroup colgroup path circle rect line polygon use g'.split(' '))
+
+export class TrapError extends Error {
+  override name = 'TrapError'
+}
+
+/**
+ * Refuse a page nested deeper than MAX_NESTING, in one pass over the text. The parser's time
+ * grows with the square of the depth: a 2 GB gzip bomb of <div>s, cut at the fetcher's 2 MB,
+ * is 350,000 deep and held the event loop for about an hour, and every job of that worker with
+ * it (2026-12-30: two such pages, handed from worker to worker, stopped all of pitbot).
+ */
+export function refuseTrap(html: string, max = MAX_NESTING): void {
+  const tag = /<(\/?)([a-z][a-z0-9-]*)/gi
+  let depth = 0
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    const name = m[2]!.toLowerCase()
+    if (FLAT.has(name)) continue
+    if (m[1]) depth = Math.max(0, depth - 1)
+    else if (name === 'script' || name === 'style') {
+      // Text that looks like tags inside a script is not markup.
+      const end = html.indexOf(`</${m[2]}`, tag.lastIndex)
+      if (end < 0) return
+      tag.lastIndex = end + m[2]!.length + 2
+    } else if (++depth > max) throw new TrapError(`nested more than ${max} tags deep`)
+  }
+}
+
 export function extract(
   html: string,
   url: string,
   options: { fetchedAt?: Date; rendered?: boolean; depth?: number; crawler?: string } = {},
 ): Extracted {
+  refuseTrap(html)
   const root = parse(html, { comment: false, blockTextElements: { script: true, style: true, noscript: true, pre: true } })
   const metas = metaMap(root)
   const jsonld = jsonLdOf(root)
