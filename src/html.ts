@@ -271,7 +271,7 @@ export function homePage(stats: NetworkStats | null, options: { newsletter?: boo
     ${searchForm('', true)}
     <p class="under-search"><a href="/directory">Browse the pit.world Directory →</a> <span>every *.pit.world site, by category</span></p>
     <p class="under-search"><a href="/games">Play our games →</a> <span>a daily trivia round and every game on pit.world</span></p>
-    <p class="under-search"><a href="https://happy.hour.pit.world/">Bay Area happy hours →</a> <span>Find restaurant deals and buffets or <a href="https://happy.hour.pit.world/leaderboard?ref=332CYD12" rel="sponsored">join the diner leaderboard by invite</a>.</span></p>
+    <p class="under-search"><a href="https://happy.hour.pit.world/">Happy hours worldwide →</a> <span>Find restaurant deals and buffets or <a href="https://happy.hour.pit.world/leaderboard?ref=332CYD12" rel="sponsored">join the diner leaderboard by invite</a>.</span></p>
     <ol class="howto" aria-label="How pit.world works">
       <li><span>1</span> <b>Search the web</b>: Google, Bing, Brave and more, at once</li>
       <li><span>2</span> <b>Vote ▲ ▼</b> to move results for everyone</li>

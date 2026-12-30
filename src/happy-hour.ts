@@ -1,6 +1,54 @@
 /** Happy Hour's directory and clients share one signed c0mpute application. */
 export const HAPPY_HOUR_HOST = 'happy.hour.pit.world'
-const gateway = 'http://127.0.0.1:7777/a/ca9fd765ba8013448cce'
+const app = '/a/ca9fd765ba8013448cce'
+// Any c0mpute gateway can serve the app. HAPPY_HOUR_GATEWAYS lists them in order
+// of preference, the machine that runs the app first. The gateway on this machine
+// reaches the app over the shared network, which drops out under load, so it is
+// always the last resort.
+const local = 'http://127.0.0.1:7777'
+export function parseGateways(text = process.env.HAPPY_HOUR_GATEWAYS ?? ''): string[] {
+  const listed = text.split(',').map(x => x.trim().replace(/\/+$/, '')).filter(x => /^http:\/\/[a-z0-9.:-]+$/i.test(x))
+  return [...new Set([...listed, local])]
+}
+const refused = /ECONNREFUSED|ConnectionRefused|EHOSTUNREACH|ENETUNREACH/
+
+export class Routes {
+  private restUntil = new Map<string, number>()
+  constructor(readonly gateways = parseGateways(), private now = Date.now) {}
+  /** Rested gateways go last instead of out: a request always has somewhere to go. */
+  order() {
+    const resting = (g: string) => (this.restUntil.get(g) ?? 0) > this.now()
+    return [...this.gateways.filter(g => !resting(g)), ...this.gateways.filter(resting)]
+  }
+  /** Reads move on after a failure or a 5xx. A write is sent again only if it never arrived. */
+  async fetch(path: string, init: RequestInit, totalMs: number, get: typeof fetch = fetch): Promise<Response> {
+    const end = this.now() + totalMs
+    const order = this.order()
+    const read = !init.method || init.method === 'GET' || init.method === 'HEAD'
+    let last: Response | undefined, error: unknown
+    for (const [i, gateway] of order.entries()) {
+      const left = end - this.now()
+      if (left < 250) break
+      const ms = read && i < order.length - 1 ? Math.min(left, Math.max(2500, totalMs * 0.45)) : left
+      try {
+        // threatcrush-disable-next-line js-ssrf-outbound-request  configured gateways, signed app ID and allowlisted paths
+        const response = await get(gateway + app + path, { ...init, signal: AbortSignal.timeout(ms) })
+        if (response.status < 500) { this.restUntil.delete(gateway); void last?.body?.cancel().catch(() => {}); return response }
+        this.restUntil.set(gateway, this.now() + 15_000)
+        void last?.body?.cancel().catch(() => {})
+        last = response
+        if (!read) return response
+      } catch (e) {
+        this.restUntil.set(gateway, this.now() + 15_000)
+        error = e
+        if (!read && !refused.test(String((e as { code?: string }).code ?? '') + ' ' + String(e))) break
+      }
+    }
+    if (last) return last
+    throw error ?? new Error('No gateway answered')
+  }
+}
+const routes = new Routes()
 const reads = new Set([
   '/', '/robots.txt', '/sitemap.xml', '/llms.txt', '/og.png', '/og-leaderboard.png',
   '/crawler', '/crawler/', '/status', '/status/', '/healthz', '/leaderboard', '/apps',
@@ -21,13 +69,12 @@ const lifetime = 6 * 60_000
 export class PublicCopies {
   private copies = new Map<string, { at: number, bytes: Uint8Array<ArrayBuffer>, headers: Headers }>()
   constructor(private now = Date.now) {}
-  async refresh(get: typeof fetch = fetch) {
+  async refresh(get: typeof fetch = fetch, via = routes) {
     for (const path of [...pages, ...assets]) {
       if (assets.includes(path) && this.age(path) < 240_000) continue
       try {
         const headers = {'accept-encoding':'identity', 'x-forwarded-host':HAPPY_HOUR_HOST, 'x-forwarded-proto':'https'}
-        // threatcrush-disable-next-line js-ssrf-outbound-request  fixed loopback gateway and fixed public paths
-        const res = await get(gateway + path, {headers, redirect:'manual', signal:AbortSignal.timeout(8000)})
+        const res = await via.fetch(path, {headers, redirect:'manual'}, 12_000, get)
         const type = res.headers.get('content-type') ?? ''
         if (res.status !== 200 || !res.body || res.headers.getSetCookie().some(c => !c.startsWith('c0mpute_app_aff='))) continue
         const reader = res.body.getReader()
@@ -79,7 +126,7 @@ export function startHappyHourCopies() {
 }
 
 export async function happyHourRequest(
-  request: Request, protocol: string, fetchImpl: typeof fetch = fetch, backup = copies,
+  request: Request, protocol: string, fetchImpl: typeof fetch = fetch, backup = copies, via = routes,
 ): Promise<Response> {
   const { pathname, search } = new URL(request.url)
   if (protocol !== 'https') return Response.redirect(`https://${HAPPY_HOUR_HOST}${pathname}${search}`, 301)
@@ -126,10 +173,8 @@ export async function happyHourRequest(
       }
       body = bytes.subarray(0, size)
     }
-    // threatcrush-disable-next-line js-ssrf-outbound-request  fixed loopback gateway, signed app ID and allowlisted paths
-    const upstream = await fetchImpl(gateway + pathname + search, {
-      method: request.method, redirect: 'manual', signal: AbortSignal.timeout(backup.age(key) < lifetime ? 5000 : 15_000), headers, body,
-    })
+    const upstream = await via.fetch(pathname + search, { method: request.method, redirect: 'manual', headers, body },
+      backup.age(key) < lifetime ? 8000 : 20_000, fetchImpl)
     if (upstream.status >= 500) {
       const saved = fallback()
       if (saved) {
