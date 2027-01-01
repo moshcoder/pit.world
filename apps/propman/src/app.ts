@@ -62,7 +62,7 @@ export function build(db: Db, o: Options) {
   })
   app.use('*', async (c, next) => {
     c.header('Referrer-Policy', 'no-referrer'); c.header('X-Content-Type-Options', 'nosniff')
-    c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://nichedb.dev; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://pit.world")
+    c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https://nichedb.dev; frame-src https://crawlproof.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://pit.world")
     if (c.req.path.startsWith('/api/') || c.req.path === '/mcp') c.header('Cache-Control', 'no-store')
     await next()
   })
@@ -162,7 +162,7 @@ export function build(db: Db, o: Options) {
       return c.html(searchPage(r, await footer(), o.origin, {
         title: `${O.label} in ${where}: ${count.toLocaleString('en-US')} listings${s?.median ? `, median ${money(s.median)}${per}` : ''}`,
         h1: `${O.label} in ${where}`, description: (qa.slice(0, 2).map(f => f.a).join(' ') || `${count} ${O.noun} in ${where} with photos, prices and a map.`).slice(0, 300),
-        canonical: o.origin + path, base: path, intro, after, noindex: !r.homes.length,
+        canonical: o.origin + path, base: path, intro, after, noindex: !r.homes.length, ad: true,
         ld: [breadcrumbs(o.origin, crumbs), ...(qa.length ? [faqLd(qa)] : [])]}))
     })
   }
