@@ -19,6 +19,8 @@ export type ListingHooks = {
   remember?: (rows: Array<{ url: string; title: string; host: string; description: string }>) => void
   /** Something about ring membership may have changed (a claim, an edit). */
   ringChanged?: () => void
+  /** Signed in to pit.world: the listing page then carries no ad. */
+  signedIn?: (c: Context<Env>) => boolean
   /** A listing page was served (promotion measurement; src/promotion-routes.ts decides what counts). */
   viewed?: (c: Context<Env>, domain: string) => void
   /** A quote request went to the owner. */
@@ -129,7 +131,7 @@ export function mountListings(
     if (c.req.method === 'GET') hooks.viewed?.(c, listing.domain)
     if (hasOpenProfile(listing)) c.header('link', `<${openProfilePath(listing.domain)}>; rel="openprofile"; type="text/markdown"`)
     const votes = views([listing.domain], `/b/${encodeURIComponent(listing.domain)}`)
-    return c.html(listingPage(listing, { via: viaOf(c), similar: listings.similar(listing.domain), ...(votes ? { votes } : {}) }))
+    return c.html(listingPage(listing, { via: viaOf(c), similar: listings.similar(listing.domain), ad: !hooks.signedIn?.(c), ...(votes ? { votes } : {}) }))
   })
 
   // The listing as an OpenProfile.md (Kind organization), for directory listings only: a bare unclaimed

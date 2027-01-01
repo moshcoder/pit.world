@@ -1,5 +1,5 @@
 /** Pages for business listings (/b) and the pro directory (/pros). Every value is escaped; links carry no referrer. */
-import { docPage, esc, rowActions, sideThumb, type RowTools } from './html.js'
+import { adUnit, docPage, esc, rowActions, sideThumb, type RowTools } from './html.js'
 import { isIndexable, type ClaimStart, type ContactStatus, type Listing } from './listings.js'
 import { CATEGORIES, PRICES, categoryOf, operatorHref, priceLabel, ringEligible } from './pros.js'
 import { proxyUrl, ringSnippet, RSS_RING } from './ring.js'
@@ -368,7 +368,7 @@ function faqBlock(l: Listing, faq: Faq[]): string {
 </section>`
 }
 
-export function listingPage(l: Listing, options: { quote?: QuoteState; via?: string; votes?: VoteView; similar?: Listing[] } = {}): string {
+export function listingPage(l: Listing, options: { quote?: QuoteState; via?: string; votes?: VoteView; similar?: Listing[]; ad?: boolean } = {}): string {
   const title = displayName(l)
   const via = options.via ?? ''
   const cat = categoryOf(l.category)
@@ -397,6 +397,8 @@ export function listingPage(l: Listing, options: { quote?: QuoteState; via?: str
 <p class="lede">${esc(l.description)}</p>
 <p class="small">${l.claimed ? `Written by the owner of ${esc(l.domain)}.` : l.seeded ? 'Written by pit.world from public information.' : `In its own words, from the homepage of ${esc(l.domain)}.`}${cat ? ` Listed under <a href="/pros/${p(cat.slug)}">${esc(cat.label)}</a>.` : ''}${where ? ` Serves ${esc(where)}.` : ''}</p>`
     : l.claimed ? '' : '<p class="small">Nothing here yet beyond the name.</p>'
+  // One text line, on pages search engines index; never on a placement its owner pays for.
+  const ad = options.ad && indexable && !l.sponsoredUntil ? adUnit() : ''
   const crumbs = `<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">pit.world</a></li><li><a href="/pros">Business directory</a></li>${cat ? `<li><a href="/pros/${p(cat.slug)}">${esc(cat.label)}</a></li>` : ''}<li aria-current="page">${esc(title)}</li></ol></nav>`
   return docPage({
     title: listingTitle(l),
@@ -411,6 +413,7 @@ export function listingPage(l: Listing, options: { quote?: QuoteState; via?: str
 <p class="row"><a href="${esc(websiteHref(l, via))}" rel="noreferrer noopener nofollow">${esc(l.domain)}</a>${cat ? ` <a class="chip" href="/pros/${p(cat.slug)}">${esc(cat.label)}</a>` : ''}${place(l) ? ` <span class="small">${esc(place(l))}</span>` : ''} ${voteBox('listing', l.domain, options.votes, title)}</p>
 ${topClaim}
 ${about}
+${ad}
 ${details(l, { domain: l.domain, via })}
 ${services(l)}
 ${l.claimed ? quoteForm(l, options.quote) : ''}
