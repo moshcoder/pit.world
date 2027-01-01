@@ -11,6 +11,20 @@
 import type { Context, Hono } from 'hono'
 import { createThrottle } from '@profullstack/throttle'
 import { paymentRequiredHeader } from '@profullstack/x402-gateway'
+
+/**
+ * The x402 v2 PaymentRequired object carries one top-level `resource` {url, description, mimeType}.
+ * The gateway's offer body keeps the older per-accept fields for v1 readers; add the v2 `resource`
+ * (taken from the PAYMENT-REQUIRED header we just built, so body and header never disagree) so a
+ * client or catalog that reads the body also sees a valid v2 quote.
+ */
+const v2Resource = (header: string): unknown => {
+  try {
+    return JSON.parse(Buffer.from(header, 'base64').toString('utf8')).resource
+  } catch {
+    return undefined
+  }
+}
 import type { Account, Accounts } from './accounts.js'
 import { SESSION_COOKIE } from './accounts.js'
 import { parseCookies } from './accounts-routes.js'
@@ -89,12 +103,15 @@ export function mountCorpus(app: Hono<Env>, d: CorpusDeps) {
   /** A self-explanatory 402: price, the x402 offer (body + PAYMENT-REQUIRED), and the other ways to pay. */
   const paymentRequired = (c: Context<Env>, pages: number, error: string, extra: Record<string, unknown> = {}) => {
     const offer = billing.offer(pages, '/api/corpus', `pit.world corpus: up to ${pages} pages of full text (${usd(billing.priceCents(1))} a page)`)
+    let resource: unknown
     if (offer) {
-      c.header('payment-required', paymentRequiredHeader(offer, { error, url: `${d.site}${c.req.path}?${new URL(c.req.url).searchParams}` }))
+      const header = paymentRequiredHeader(offer, { error, url: `${d.site}${c.req.path}?${new URL(c.req.url).searchParams}` })
+      resource = v2Resource(header)
+      c.header('payment-required', header)
       c.header('access-control-expose-headers', `PAYMENT-REQUIRED, PAYMENT-RESPONSE, ${CORPUS_HEADER}`)
     }
     c.header('cache-control', 'no-store')
-    return c.json({ ...(offer ?? {}), status: 'payment_required', error, price: priceBlock(pages), free_preview: { pages_per_day: FREE_PAGES_PER_DAY, text_chars: PREVIEW_CHARS }, how_to_pay: howToPay(pages), docs, ...extra }, 402)
+    return c.json({ ...(offer ?? {}), ...(resource ? { resource } : {}), status: 'payment_required', error, price: priceBlock(pages), free_preview: { pages_per_day: FREE_PAGES_PER_DAY, text_chars: PREVIEW_CHARS }, how_to_pay: howToPay(pages), docs, ...extra }, 402)
   }
 
   const upstream = async (c: Context<Env>, limit: number): Promise<Upstream | Response> => {
@@ -255,9 +272,10 @@ export function mountCorpus(app: Hono<Env>, d: CorpusDeps) {
     const proof = c.req.header('payment-signature') || c.req.header('x-payment')
     const offerFor = (error: string) => {
       const offer = billing.offer(pages, `${CREDITS_PATH}?pages=${pages}`, `pit.world corpus credits: ${pages.toLocaleString('en-US')} pages of full text`)!
-      c.header('payment-required', paymentRequiredHeader(offer, { error }))
+      const header = paymentRequiredHeader(offer, { error })
+      c.header('payment-required', header)
       c.header('access-control-expose-headers', `PAYMENT-REQUIRED, PAYMENT-RESPONSE, ${CORPUS_HEADER}`)
-      return c.json({ ...offer, status: 'payment_required', error, price: priceBlock(pages), how_to_pay: howToPay(pages), docs }, 402)
+      return c.json({ ...offer, resource: v2Resource(header), status: 'payment_required', error, price: priceBlock(pages), how_to_pay: howToPay(pages), docs }, 402)
     }
     if (!proof) return offerFor(`${usd(billing.priceCents(pages))} buys a key holding ${pages.toLocaleString('en-US')} pages. ?pages=${PACK_MIN} to ${PACK_MAX}.`)
     const sale = await billing.settle(proof, pages, `${CREDITS_PATH}?pages=${pages}`, 'corpus-credits', c.req.header('user-agent') ?? '')

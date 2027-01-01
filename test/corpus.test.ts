@@ -78,6 +78,10 @@ describe('/api/corpus', () => {
     expect(offer.how_to_pay.x402).toContain('PAYMENT-SIGNATURE')
     expect(offer.how_to_pay.credits_coinpay).toContain('/account#corpus-credits')
     expect(third.headers.get('payment-required')).toBeTruthy()
+    const v2 = JSON.parse(Buffer.from(third.headers.get('payment-required')!, 'base64').toString('utf8'))
+    expect(v2.x402Version).toBe(2)
+    expect(v2.resource.url).toContain('/api/corpus')
+    expect(offer.resource).toEqual(v2.resource)
     // Another address still has its preview; stats are always free.
     expect((await s.get('/api/corpus?q=saas', {}, '8.8.8.8')).status).toBe(200)
     const stats = await s.get('/api/corpus/stats', {}, '9.9.9.9')
