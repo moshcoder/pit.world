@@ -2104,6 +2104,7 @@ export function createApp(deps: Deps) {
       writeLimited: (c, action, body, fallback) => writeLimited(c, action, body, fallback),
       voteView: (domains, back) => voteView(domains.map((d) => ['listing', d]), back),
       rowTools,
+      signedIn: (c) => Boolean(gameMember(c)),
       ...(deps.summarizer ? { remember: (rows: Array<{ url: string; title: string; host: string; description: string }>) => deps.summarizer!.remember(rows) } : {}),
       ...(promoHooks ?? {}),
     })
