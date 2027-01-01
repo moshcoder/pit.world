@@ -15,6 +15,18 @@ document.addEventListener('error', e => { if (e.target instanceof HTMLImageEleme
 // Photos that failed before this deferred script ran.
 for (const img of document.querySelectorAll('.hc-img img, .gallery img')) if (img.complete && img.naturalWidth === 0 && img.src) photoFailed(img)
 
+// The one sponsored line: a frame served by crawlproof.com. Skipped in the desktop app and for anyone holding a workspace key.
+const ad = $('.ad-line[data-ad]')
+let member = Boolean(window.propmanDesktop)
+try { member ||= Boolean(localStorage.getItem('propman-key')) } catch {}
+if (ad && !member) {
+  const f = document.createElement('iframe')
+  Object.assign(f, {src: ad.dataset.ad, title: 'Advertisement', loading: 'lazy', height: 40})
+  f.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox')
+  f.setAttribute('scrolling', 'no')
+  ad.append(f)
+}
+
 const form = $('form.filters')
 if (form) for (const el of form.querySelectorAll('select, input[type=radio]')) el.addEventListener('change', () => form.requestSubmit())
 

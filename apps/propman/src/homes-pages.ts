@@ -70,7 +70,11 @@ ${q.has?.length ? `<input type="hidden" name="has" value="${esc(q.has.join(','))
 const metroPath = (m: Metro, status: string) => `/metros/${m.slug}${status === 'for-rent' ? '/rent' : status === 'sold' ? '/sold' : ''}`
 const metroStrip = (status: string, current?: string) => `<nav class="metros-strip" aria-label="Largest metro areas">${METROS.map(m => `<a class="chip${m.slug === current ? ' on' : ''}" href="${metroPath(m, status)}">${esc(m.short)}</a>`).join('')}</nav>`
 
-export type Seo = {title?: string; h1?: string; description?: string; canonical?: string; intro?: string; after?: string; ld?: object[]; noindex?: boolean; base?: string; active?: string}
+export type Seo = {title?: string; h1?: string; description?: string; canonical?: string; intro?: string; after?: string; ld?: object[]; noindex?: boolean; base?: string; active?: string; ad?: boolean}
+/** One quiet sponsored line (CrawlProof text_link) for the city, state and home pages only: never the app, the hubs or a search.
+ *  /homes.js adds the frame, and only when this browser holds no workspace key, so a landlord using the app never sees it. */
+export const AD_SLOT = process.env.CRAWLPROOF_AD_SLOT ?? '9deff200-45fc-4e12-b9e1-0296989877ce'
+const adLine = () => AD_SLOT === 'off' ? '' : `<aside class="ad-line" aria-label="Advertisement" data-ad="https://crawlproof.com/api/ads/frame?slot=${encodeURIComponent(AD_SLOT)}&amp;format=text_link"></aside>`
 const pager = (base: string, page: number, pages: number) => pages < 2 ? '' : `<nav class="pager" aria-label="Pages">${page > 1 ? `<a rel="prev" href="${base}${page > 2 ? (base.includes('?') ? '&' : '?') + 'page=' + (page - 1) : ''}">← Previous</a>` : ''}${Array.from({length: pages}, (_, i) => i + 1).map(n => n === page ? `<span aria-current="page">${n}</span>` : `<a href="${base}${n > 1 ? (base.includes('?') ? '&' : '?') + 'page=' + n : ''}">${n}</a>`).join('')}${page < pages ? `<a rel="next" href="${base}${base.includes('?') ? '&' : '?'}page=${page + 1}">Next →</a>` : ''}</nav>`
 
 /** The amenity chips: each toggles one facet and says how many homes that leaves. */
@@ -107,7 +111,7 @@ export function searchPage(r: {query: any; metro?: Metro; where: any; count: num
 <p>Try ${tries.map(([where, st]) => `<a href="/listings?q=${encodeURIComponent(where)}&status=${st}">${esc(where)} (${STATUS[st].toLowerCase()})</a>`).join(' · ')}</p>
 ${q.status === 'for-rent' ? '<p><a class="button" href="/">List your rental free</a></p>' : ''}</div>`
   const body = `<main class="search-main">${filters(q)}
-<div class="split"><section class="results" aria-label="Results">${seo.intro ? '' : metroStrip(q.status, r.metro?.slug)}<h1>${esc(seo.h1 ?? label + place)}</h1>${seo.intro ?? ''}
+<div class="split"><section class="results" aria-label="Results">${seo.intro ? '' : metroStrip(q.status, r.metro?.slug)}<h1>${esc(seo.h1 ?? label + place)}</h1>${seo.intro ?? ''}${seo.ad && r.homes.length ? adLine() : ''}
 ${facetBar(q, r.metro, r.facets)}
 <p class="muted count">${r.more ? `The ${r.homes.length} most recent of ${r.count.toLocaleString('en-US')}+ ${q.status === 'sold' ? 'sales' : 'homes'}; narrow the search to see the rest` : `${r.count.toLocaleString('en-US')} ${r.count === 1 ? 'result' : 'results'}${r.count > r.homes.length ? `, showing ${r.homes.length}` : ''}`}${q.status === 'sold' ? ' · from public sale records' : ''}</p>
 ${r.homes.length ? `<div class="cards">${r.homes.map(card).join('')}</div>${pager(seo.base ?? '/listings?' + new URLSearchParams(Object.entries({status: q.status, q: q.q, metro: q.metro}).filter(([, v]) => v) as [string, string][]), r.page ?? 1, r.pages ?? 1)}` : empty}${seo.after ?? ''}</section>
@@ -168,6 +172,7 @@ ${gallery}
 ${pay ? `<p><a href="#payment">Est. ${usd(pay.total)}/mo</a></p>` : ''}</header>
 ${h.openHouses.length ? `<section class="open"><h2>Open house</h2><ul>${h.openHouses.map(o => `<li>${esc(when(o))}</li>`).join('')}</ul></section>` : ''}
 ${h.description ? `<section><h2>About this home</h2><p class="description">${esc(h.description)}</p></section>` : h.note ? `<section><p class="muted">${esc(h.note)}</p></section>` : ''}
+${h.status === 'off-market' ? '' : adLine()}
 <section><h2>Facts</h2><dl class="facts">${rows.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section>
 ${details(h)}
 ${calc}${rent}
@@ -203,10 +208,10 @@ export function hubPage(o: {offer: Offer; state?: string; states: [string, numbe
 <h1>${esc(O.label)} in ${esc(where)}</h1>
 <p class="lede">${o.total.toLocaleString('en-US')} ${O.noun} listed now${o.state ? '' : ` across ${o.states.length} states`}, from brokers, property managers and landlords. Every listing links to its source. Updated every few hours.</p>
 ${o.state ? '' : `<h2>By state</h2><p class="chips">${o.states.map(([s, n]) => `<a class="chip" href="${statePath(o.offer, s)}">${esc(STATE_NAMES[s] ?? s)} <span class="muted">${n.toLocaleString('en-US')}</span></a>`).join(' ')}</p>`}
-<h2>${o.state ? 'Cities' : 'Top cities'}</h2><ul class="city-list">${o.cities.map(c => `<li><a href="${cityPath(o.offer, c.state, c.city)}">${esc(O.label)} in ${esc(c.city)}, ${c.state}</a> <span class="muted">${c.count.toLocaleString('en-US')}</span></li>`).join('')}</ul>
+${o.state ? adLine() : ''}<h2>${o.state ? 'Cities' : 'Top cities'}</h2><ul class="city-list">${o.cities.map(c => `<li><a href="${cityPath(o.offer, c.state, c.city)}">${esc(O.label)} in ${esc(c.city)}, ${c.state}</a> <span class="muted">${c.count.toLocaleString('en-US')}</span></li>`).join('')}</ul>
 <p><a href="${o.state ? statePath(other, o.state) : '/' + OFFERS[other].path}">${esc(OFFERS[other].label)} in ${esc(where)} →</a> · <a href="/metros">The 20 largest metro areas →</a></p></main>`
   return shell({title: `${O.label} in ${where} · ${o.total.toLocaleString('en-US')} listings · Property Manager`, description: `${o.total.toLocaleString('en-US')} ${O.noun} in ${where} by city, with photos, prices, maps and market figures. Listings from brokers, property managers and landlords, updated every few hours.`,
-    body, footer, active: o.offer, canonical: origin + (o.state ? statePath(o.offer, o.state) : '/' + O.path), noindex: !o.total, head: ld(breadcrumbs(origin, crumbs))})
+    body, footer, active: o.offer, canonical: origin + (o.state ? statePath(o.offer, o.state) : '/' + O.path), noindex: !o.total, head: ld(breadcrumbs(origin, crumbs)), scripts: o.state ? ['/homes.js'] : []})
 }
 
 const dist = (d: number) => d < 0.95 ? `${Math.round(d * 1000 / 10) * 10} m` : `${d.toFixed(1)} km`
